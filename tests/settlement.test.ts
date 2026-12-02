@@ -1,0 +1,288 @@
+import assert from "node:assert/strict";
+import { test, type TestContext } from "node:test";
+import {
+  blockhash,
+  generateKeyPairSigner,
+  getSignatureFromTransaction,
+  partiallySignTransactionWithSigners,
+  unixTimestamp,
+} from "@solana/kit";
+import { getSysvarClockEncoder, SYSVAR_CLOCK_ADDRESS } from "@solana/sysvars";
+import { COLLATERAL_MINT, DEVNET_GENESIS, DEVNET_RPC_URL, PREDICT_PROGRAM, SYSTEM_PROGRAM } from "../lib/devnet";
+import { getMarketEncoder } from "../lib/predict-generated/accounts/market";
+import { findMarketPda } from "../lib/predict-generated/pdas/market";
+import { findMarketReceipt, getReceipt, reviewSettlement, submitSettlement } from "../lib/settlement";
+import { buildSettlementTransaction, wireTransaction } from "../lib/transaction";
+import type { BlockEvidence } from "../lib/evidence";
+
+const marketId = 987_654_321n;
+const endTime = 1_791_000_060;
+const target = 1042;
+const fixedHash = "11111111111111111111111111111111";
+const unrelatedSignature = "1".repeat(64);
+const context = { slot: 1_234 };
+const snapshot: BlockEvidence = {
+  witnessSlot: String(target), parentSlot: String(target - 1), blockhash: fixedHash, transactionCount: 9,
+};
+
+async function setup(t: TestContext) {
+  const payer = await generateKeyPairSigner();
+  const [market] = await findMarketPda({ marketId });
+  const state = {
+    now: endTime + 22,
+    resolved: false,
+    winningSide: 0,
+    count: 9,
+    witnessAvailable: true,
+    sendCount: 0,
+    finalized: false,
+    settlementSlot: context.slot,
+    contextLag: false,
+    failed: false,
+    sendResponseLost: false,
+    receiptRpcUnavailable: false,
+    signedTx: "",
+    transactionId: "",
+  };
+
+  function account() {
+    const name = Buffer.alloc(64);
+    name.write("SD2 SLOT 1042 TX >= 10");
+    return {
+      data: [Buffer.from(getMarketEncoder().encode({
+        authority: payer.address,
+        marketId,
+        collateralMint: COLLATERAL_MINT,
+        yesMint: SYSTEM_PROGRAM,
+        noMint: SYSTEM_PROGRAM,
+        vault: SYSTEM_PROGRAM,
+        startTs: endTime - 420,
+        endTs: endTime,
+        lZero: 0,
+        reserveYes: 0,
+        reserveNo: 0,
+        lastAccrualTs: endTime - 420,
+        cumYesPerShare: 0,
+        cumNoPerShare: 0,
+        totalYesDistributed: 0,
+        totalNoDistributed: 0,
+        totalLpShares: 0,
+        resolved: state.resolved,
+        winningSide: state.winningSide,
+        bump: 0,
+        name,
+        initialPriceBps: 5_000,
+        group: SYSTEM_PROGRAM,
+        unclaimedExcessYes: 0,
+        unclaimedExcessNo: 0,
+      })).toString("base64"), "base64"],
+      executable: false,
+      lamports: 10,
+      owner: PREDICT_PROGRAM,
+      rentEpoch: 0,
+      space: 429,
+    };
+  }
+
+  t.mock.method(globalThis, "fetch", async (input: string | URL | Request, init?: RequestInit) => {
+    const url = new URL(input instanceof Request ? input.url : input);
+    assert.equal(url.hostname, new URL(process.env.PREDICT_DEVNET_RPC_URL || DEVNET_RPC_URL).hostname);
+    const { id, method, params } = JSON.parse(String(init?.body));
+    let result: unknown;
+    switch (method) {
+      case "getGenesisHash":
+        result = DEVNET_GENESIS;
+        break;
+      case "getMultipleAccounts":
+        assert.equal(params[0][1], SYSVAR_CLOCK_ADDRESS);
+        if (state.contextLag && params[1].minContextSlot) {
+          return Response.json({ jsonrpc: "2.0", id, error: {
+            code: -32_016, message: "Minimum context slot has not been reached", data: { contextSlot: context.slot - 1 },
+          } });
+        }
+        result = { context, value: [params[0][0] === market ? account() : null, {
+          ...account(),
+          data: [Buffer.from(getSysvarClockEncoder().encode({
+            slot: 1_234n, epochStartTimestamp: unixTimestamp(0n), epoch: 0n, leaderScheduleEpoch: 0n, unixTimestamp: unixTimestamp(BigInt(state.now)),
+          })).toString("base64"), "base64"],
+        }] };
+        break;
+      case "getBlocksWithLimit":
+        assert.equal(params[0], target);
+        result = state.witnessAvailable ? [target] : [];
+        break;
+      case "getBlock":
+        assert.equal(params[0], target);
+        assert.equal(params[1].transactionDetails, "signatures");
+        result = {
+          blockhash: fixedHash,
+          previousBlockhash: fixedHash,
+          parentSlot: target - 1,
+          blockTime: endTime - 80,
+          signatures: new Array(state.count).fill("1".repeat(64)),
+        };
+        break;
+      case "getLatestBlockhash":
+        result = { context, value: { blockhash: fixedHash, lastValidBlockHeight: 40 } };
+        break;
+      case "simulateTransaction":
+        result = { context, value: { err: null } };
+        break;
+      case "sendTransaction":
+        state.sendCount += 1;
+        state.signedTx = params[0];
+        if (state.sendResponseLost) return new Response(null, { status: 504 });
+        result = state.transactionId;
+        break;
+      case "getTransaction":
+        if (state.receiptRpcUnavailable) return new Response(null, { status: 503 });
+        if (params[0] === unrelatedSignature) {
+          assert.equal(params[1].maxSupportedTransactionVersion, 1);
+          result = { slot: context.slot + 1, version: 1, meta: { err: null }, transaction: ["", "base64"] };
+          break;
+        }
+        result = state.finalized ? {
+          slot: state.settlementSlot,
+          version: "legacy",
+          blockTime: endTime + 22,
+          meta: { err: null },
+          transaction: [state.signedTx, "base64"],
+        } : null;
+        break;
+      case "getSignaturesForAddress":
+        assert.equal(params[0], market);
+        result = [
+          { signature: unrelatedSignature, slot: context.slot + 1, err: null, memo: null },
+          { signature: state.transactionId, slot: state.settlementSlot, err: null, memo: null },
+        ];
+        break;
+      case "getSignatureStatuses":
+        result = { context, value: [state.failed ? { err: "AccountNotFound" } : state.signedTx ? { err: null } : null] };
+        break;
+      default:
+        assert.fail(`Unexpected RPC method: ${method}`);
+    }
+    return Response.json({ jsonrpc: "2.0", id, result });
+  });
+
+  async function signed(outcome: "YES" | "NO", evidence = snapshot) {
+    const transaction = buildSettlementTransaction(market, payer.address, outcome, evidence, {
+      blockhash: blockhash(fixedHash), lastValidBlockHeight: 40n,
+    });
+    const envelope = await partiallySignTransactionWithSigners([payer], transaction);
+    state.transactionId = getSignatureFromTransaction(envelope);
+    return wireTransaction(envelope);
+  }
+
+  return { market, payer, state, signed };
+}
+
+test("refuses a wrong side even when simulation passes and refuses signing with the wrong wallet", async t => {
+  const { market, payer, state } = await setup(t);
+  state.now = endTime - 1;
+  await assert.rejects(reviewSettlement(market, "YES", payer.address), /still open/);
+  state.now = endTime + 4;
+  state.witnessAvailable = false;
+  await assert.rejects(reviewSettlement(market, "YES", payer.address), /waiting for a finalized block/i);
+  state.witnessAvailable = true;
+  const wrong = await reviewSettlement(market, "YES", payer.address);
+  assert.equal(wrong.decision, "blocked");
+  assert.equal(wrong.simulation, "passed");
+  assert.equal(wrong.transaction, undefined);
+  const noAuthority = await reviewSettlement(market, "NO", SYSTEM_PROGRAM);
+  assert.equal(noAuthority.decision, "needs-authority");
+  assert.equal(noAuthority.transaction, undefined);
+  const correct = await reviewSettlement(market, "NO", payer.address);
+  assert.equal(correct.decision, "ready");
+  assert.equal(typeof correct.transaction, "string");
+});
+
+test("rejects a signed wrong outcome and snapshots that differ from the live source", async t => {
+  const { signed, state } = await setup(t);
+  await assert.rejects(submitSettlement(await signed("YES")), /outcome conflicts/);
+  const valid = await signed("NO");
+  const corrupted = Buffer.from(valid, "base64");
+  corrupted[1] ^= 0x01;
+  await assert.rejects(submitSettlement(corrupted.toString("base64")), /valid signature/);
+  state.count = 8;
+  await assert.rejects(submitSettlement(valid), /witness differs from the finalized chain/i);
+  assert.equal(state.sendCount, 0);
+});
+
+test("recovers a lost send response and verifies the finalized receipt on repeat", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const { market, signed, state } = await setup(t);
+  const valid = await signed("NO");
+  assert.equal(await getReceipt(state.transactionId), null);
+  state.sendResponseLost = true;
+  assert.equal(await submitSettlement(valid), state.transactionId);
+  assert.equal(state.sendCount, 1);
+  assert.equal(await getReceipt(state.transactionId), null);
+  state.finalized = true;
+  state.contextLag = true;
+  assert.equal(await getReceipt(state.transactionId), null);
+  state.contextLag = false;
+  state.resolved = true;
+  state.winningSide = 2;
+  assert.equal(await submitSettlement(valid), state.transactionId);
+  assert.equal(state.sendCount, 1);
+  const receipt = await getReceipt(state.transactionId);
+  assert.equal(receipt?.kind, "block");
+  assert.equal(receipt.market.address, market);
+  assert.equal(receipt.observation.outcome, "NO");
+  assert.equal(receipt.sourceCheck, "matches");
+  t.mock.timers.tick(60_001);
+  state.count = 8;
+  await assert.rejects(getReceipt(state.transactionId), /witness conflicts with the finalized chain/i);
+  state.witnessAvailable = false;
+  const unverified = await getReceipt(state.transactionId);
+  assert.equal(unverified?.kind, "block");
+  assert.equal(unverified.sourceCheck, "unavailable");
+  state.winningSide = 1;
+  await assert.rejects(getReceipt(state.transactionId), /does not record this outcome/);
+});
+
+test("refuses a failed transaction in the receipt route", async t => {
+  const { signed, state } = await setup(t);
+  await signed("NO");
+  state.failed = true;
+  await assert.rejects(getReceipt(state.transactionId), /transaction failed/i);
+});
+
+test("serves a verified receipt to another reader during a temporary RPC outage", async t => {
+  const { signed, state } = await setup(t);
+  state.signedTx = await signed("NO");
+  state.finalized = true;
+  state.resolved = true;
+  state.winningSide = 2;
+  const receipt = await getReceipt(state.transactionId);
+  assert.equal(receipt?.kind, "block");
+  assert.equal(receipt.sourceCheck, "matches");
+  state.receiptRpcUnavailable = true;
+  assert.deepEqual(await getReceipt(state.transactionId), receipt);
+});
+
+test("refuses a settlement receipt whose evidence is from the settlement slot or later", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const { signed, state } = await setup(t);
+  state.signedTx = await signed("NO");
+  state.finalized = true;
+  state.resolved = true;
+  state.winningSide = 2;
+  state.settlementSlot = target + 1;
+  assert.equal((await getReceipt(state.transactionId))?.kind, "block");
+  t.mock.timers.tick(60_001);
+  state.settlementSlot = target;
+  await assert.rejects(getReceipt(state.transactionId), /block witness must precede/);
+  state.settlementSlot = target - 1;
+  await assert.rejects(getReceipt(state.transactionId), /block witness must precede/);
+});
+
+test("finds the settlement in market history after a newer version 1 transaction", async t => {
+  const { market, signed, state } = await setup(t);
+  state.signedTx = await signed("NO");
+  state.finalized = true;
+  state.resolved = true;
+  state.winningSide = 2;
+  assert.equal(await findMarketReceipt(market), state.transactionId);
+});

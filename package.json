@@ -1,0 +1,45 @@
+{
+  "name": "settlement-check",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.25.1",
+  "engines": {
+    "node": ">=26 <27"
+  },
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "generate": "node scripts/generate-predict.mjs",
+    "typecheck": "next typegen && tsc --noEmit",
+    "test": "node --import tsx --test tests/*.test.ts",
+    "test:e2e": "playwright test",
+    "demo:create": "tsx scripts/create-demo.ts",
+    "test:fork": "next build && tsx scripts/run-scenario.ts fork",
+    "test:devnet": "next build && tsx scripts/run-scenario.ts devnet"
+  },
+  "dependencies": {
+    "@solana/kit": "8.6.0",
+    "@solana/kit-plugin-wallet": "0.23.0",
+    "@solana/program-client-core": "8.6.0",
+    "@solana/react": "8.6.0",
+    "@solana/sysvars": "8.6.0",
+    "next": "16.4.6",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@codama/nodes-from-anchor": "1.5.6",
+    "@codama/renderers-js": "2.9.1",
+    "@playwright/test": "1.65.2",
+    "@tailwindcss/postcss": "4.3.5",
+    "@types/node": "26.6.11",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "codama": "1.11.0",
+    "tailwindcss": "4.3.5",
+    "tsx": "4.23.15",
+    "typescript": "7.0.2"
+  }
+}

@@ -1,0 +1,119 @@
+# Settlement Check
+
+Review PREDICT market outcomes before the authority signs. A public receipt ties the final outcome to the evidence and the finalized Solana transaction.
+
+## Start
+
+Use Node.js 26 and pnpm 12.25.1 from `packageManager`. With Corepack installed, `corepack enable` exposes the configured pnpm version. The app uses the public Solana devnet endpoint by default.
+
+```sh
+pnpm install --frozen-lockfile
+pnpm dev
+```
+
+Open [the local app](http://localhost:3000). Import a PREDICT account address, numeric market ID, or a supported devnet Explorer or PREDICT URL. **See a finalized Pyth settlement on devnet** opens a historical receipt without a wallet. The same receipt route recognizes finalized transactions from the supported Pyth resolver, finds its earlier rule and Pyth update, and verifies the PREDICT outcome on public devnet.
+
+On that historical receipt, **Test this rule** runs the same observation checks used to verify the receipt. The actual update passes. The simulated cases demonstrate how an early timestamp or a different feed is rejected. The recorded settlement and its transaction links stay visible throughout.
+
+Set the optional values from [the environment example](.env.example) in `.env.local` for the web app. Keep custom RPC credentials on the server.
+
+## Create and fund a market
+
+Open **Create a market** and connect a Wallet Standard wallet on devnet. Select a Solana transaction threshold or a Coinbase price threshold, set the close time, and enter initial liquidity in test mUSDC. The form shows the committed rule, cutoff and deposit amount before the wallet opens.
+
+Settlement Check simulates the transaction first. It creates the market and deposits initial liquidity in one transaction at an opening YES price of 50%. The server validates the signed instruction and deposit before broadcasting. If you reload while waiting for finalization, the same browser tab recovers the original signature. After finalization the market opens in the review workspace. A zero deposit creates an unseeded market. **Browse PREDICT markets** opens the protocol’s devnet trading app. [PREDICT Builder Kit](https://predict-pm-amm.dev/hackathon.md)
+
+Use **Track this market** in the review workspace to keep a queue of up to 20 markets in the current browser. **Refresh statuses** reads their finalized accounts in one request. Select a saved market to return to its rule or find its receipt.
+
+**Private draft** saves the proposed outcome and a review note per market in this browser. Reopening a draft restores those inputs. The source and approval are recalculated before signing. Public receipts are rebuilt from finalized transactions and contain the on-chain evidence.
+
+## Review and sign
+
+The signing path supports standalone PREDICT markets on devnet with the official test mUSDC mint and a rule in the market's on-chain name. Other PREDICT accounts can be imported for their basic metadata. A missing or ambiguous rule prevents signing.
+
+| Name committed at creation | YES condition |
+| --- | --- |
+| `SD3 FROM 528721953 TX >= 100` | Find the first finalized block whose Solana timestamp reaches the cutoff. Its next finalized child records at least 100 transactions. |
+| `SD3 CB SOL-USD > 100` | The last trade in the first full UTC minute on Coinbase after the cutoff is above $100. SOL/USD, BTC/USD and ETH/USD are supported. |
+| `SD2 SLOT 528540987 PRODUCED` | That slot produced a finalized block. |
+| `SD2 SLOT 528540987 TX >= 10` | That slot produced a finalized block containing at least 10 recorded transactions. |
+
+New markets use SD3. The Solana witness uses the child so its contents follow the cutoff boundary. All recorded signatures count, including vote and failed transactions. The Coinbase rule waits until the exact minute ends and requires the candle for that bucket. A missing, ambiguous or unavailable source leaves review pending. Coinbase supplies HTTPS data and the Solana receipt records the selected bucket and price for independent comparison. Older SD2 markets still use their original fixed-slot rules. [Coinbase candle API](https://docs.cdp.coinbase.com/api-reference/exchange-api/rest-api/products/get-product-candles)
+
+To create a disposable test market, use a separate funded devnet wallet in Solana CLI JSON format. A creation run consumed about 0.034 SOL in a local devnet fork. Keep the keypair file outside this workspace and reuse it only for devnet tests.
+
+```sh
+PREDICT_DEVNET_KEYPAIR=/absolute/path/to/devnet-wallet.json pnpm demo:create produced
+# Or create a rule on the count of recorded transactions.
+PREDICT_DEVNET_KEYPAIR=/absolute/path/to/devnet-wallet.json pnpm demo:create transactions 10
+```
+
+Import the printed market address. After close, select the outcome that disagrees with the rule and click **Check proposed outcome**. Solana can successfully simulate it, while the app blocks the transition to signing. Switch to the matching outcome. Connect the market authority through a Wallet Standard wallet that supports `solana:signTransaction` and legacy transactions. The app verifies the evidence, simulates the exact action and invokes the wallet. It compares the wallet's returned message byte for byte with the approved message. The server independently verifies the signature, programs, outcome and committed source before submitting.
+
+Once the transaction finalizes, open the receipt by signature or use **Find public receipt** on the imported market. The route and its JSON endpoint verify PREDICT's finalized account state and recalculate the result from the signed Memo. A Solana witness must precede the settlement slot. The card refetches the source and includes links to the source and the on-chain resolution. A failed, pending, unrelated or inconsistent transaction cannot produce a confirmed receipt.
+
+**Open my latest receipt** reopens the most recent signed submission in the same browser profile. It stores only the transaction signature in browser storage.
+
+A pending receipt or temporary RPC error triggers a short series of read-only retries on the same signature.
+
+The check applies to transactions sent through Settlement Check. A PREDICT authority using another client still exercises the permissions granted by the underlying program. The historical Pyth example is a separate, existing resolver flow. [PREDICT resolution instruction](https://github.com/sparkfun-labs/pm-amm/blob/main/anchor/programs/pm_amm/src/instructions/resolve_market.rs)
+
+## Verify
+
+```sh
+pnpm test
+pnpm build
+pnpm exec playwright install chromium
+pnpm test:e2e
+```
+
+The default browser tests use the public devnet RPC for read-only import, tracked markets and two historical Pyth receipts with opposite outcomes. The state-changing tests are opt-in. To test creation and a 5 mUSDC deposit through the form, set `SETTLEMENT_CREATE_E2E_KEYPAIR` to a disposable devnet keypair with test SOL and mUSDC. Set `SETTLEMENT_CREATE_E2E_RULE=coinbase` to test the external price rule. To test resolution, set `SETTLEMENT_E2E_MARKET`, `SETTLEMENT_E2E_KEYPAIR` and `SETTLEMENT_E2E_EXPECTED=YES` or `NO` for a funded authority and its expired market. The resolution test verifies the resulting receipt from a separate browser context. The emulated Wallet Standard wallet uses the key only inside the isolated test context.
+
+Public devnet block 528549304 records 11 transactions and names slot 528549299 as its parent. The block proves `SD2 SLOT 528549303 PRODUCED` yields NO, `SD2 SLOT 528549304 TX >= 11` yields YES, and `SD2 SLOT 528549304 TX >= 12` yields NO. [Block in Solana Explorer](https://explorer.solana.com/block/528549304?cluster=devnet)
+
+Run the state-changing public devnet scenario from creation through receipt with a funded test-only authority:
+
+```sh
+PREDICT_DEVNET_KEYPAIR=/absolute/path/to/devnet-wallet.json pnpm test:devnet produced
+```
+
+With `SETTLEMENT_E2E_FUNDING_DEADLINE` set to an ISO timestamp, the same command waits until the test wallet has at least 0.035 devnet SOL or the deadline passes. Market creation occurs only after the funds and devnet genesis are verified. After expiry, the runner waits up to two minutes for finalized evidence before running the browser workflow. Devnet SOL is available from test faucets. [Solana devnet funding guide](https://solana.com/developers/cookbook/development/airdrops-and-faucets)
+
+If the creation RPC loses its response, the script checks the original signature. A retry sends the same signed bytes for the same market. If confirmation still times out, check the printed transaction before rerunning.
+
+The runner records the market and signature in `.settlement/devnet-submissions/<signature>.json` before the browser sends them. The file identifies an unverified submission attempt. Its `receiptPath` can be used to recover the result if the browser exits. Once the card opens without a wallet and Solana's public devnet RPC independently confirms finality, the runner saves the confirmed outcome and links in `.settlement/devnet-receipts/<signature>.json` and updates `.settlement/devnet-receipt.json` to the latest verification. These files contain only public information. Open `receiptPath` from an app instance that uses public devnet.
+
+If the transaction finalized and the browser stopped before saving the receipt, the read-only verification can be replayed against the same signature with a production build.
+
+```sh
+SETTLEMENT_E2E_SUBMISSION_REPORT='.settlement/devnet-submissions/<signature>.json' \
+  pnpm test:e2e --grep 'verifies a saved public devnet submission'
+```
+
+A completed Settlement Check run recorded YES for `SD2 SLOT 528674453 PRODUCED` in public devnet slot 528675981. Its receipt uses the same market account, finalized block witness, and transaction as the automated verification. [Market account](https://explorer.solana.com/address/ATCfJeK27Tnq859u5X2svhHruTHM96d9PgfZ8UTsRR2j?cluster=devnet) · [Finalized transaction](https://explorer.solana.com/tx/4nSiPn8Yvf2rkknFAKsL8mVDtY7TbCempPuaypUzi2mnDrgujZ7Bvth8PpHjeoKGQoKknb55x8LZ5PWpeQHCyaHN?cluster=devnet)
+
+A second public run recorded NO for `SD2 SLOT 528700028 TX >= 100`. The finalized target block records 42 transactions. Its card and JSON receipt can be reopened by the finalized signature. [Witness block](https://explorer.solana.com/block/528700028?cluster=devnet) · [Finalized transaction](https://explorer.solana.com/tx/4CEqW5gQKqsbEzPwq1WEfhRK4NZre5ZZ9ZaYdWxN3ei1B3A3fvQUDyX8P7ZzAuYf5uUvJmXkp8QbNtTAdVCBRpvp?cluster=devnet)
+
+A legacy fixed-slot market created from the browser received 5 mUSDC and settled YES against 106 transactions at a threshold of 100. The browser blocked NO before signing. The target block occurred eight seconds before market close, exposing the limit addressed by the SD3 rules. [Creation and deposit](https://explorer.solana.com/tx/5at8p7rc8tAxh32SiaZfnGCStQNPn5eBiQYU8RuVhTgiFxrThF6yupQcwQcJEe6oHNoX3oVzi9q41piEVqAeAFWZ?cluster=devnet) · [Finalized settlement](https://explorer.solana.com/tx/TH4d6q32XHz6TEovWWk1ydnzY7oFuxR2ZkRPZbRmxd5dZfcW7nLRPfMvdDnnn3tyHxEprv7xxE9surBimhpBVci?cluster=devnet)
+
+The SD3 Solana market's closing-boundary child at slot 528723459 contained 16 transactions against a threshold of 100. The browser blocked YES and verified the confirmed NO receipt in a separate wallet-free session. [Witness block](https://explorer.solana.com/block/528723459?cluster=devnet) · [Finalized settlement](https://explorer.solana.com/tx/5fRwufugEMuuBdP7KFtTGwf6RGPqUuaNSe5khH6jQMs2YHDuMZfoZVaWbsmN96crVzikjZC8KzftnU9qWq2ccq3C?cluster=devnet)
+
+The SD3 Coinbase market closed at 16:26:45 UTC on 2 December 2026. After trading closed, the app waited for the 16:27 UTC candle to finish. SOL/USD closed at $72.05, below the test threshold of $100,000. The browser blocked YES and verified the confirmed NO receipt and source from a separate session on the hosted app. [Market creation and deposit](https://explorer.solana.com/tx/5Apfm9NCjvEHXs7zhMFzEAgEmiw2r4iGTUBRQ1GMCEX1hWGod1K2PfnZqd3GfkQPUZksR2H7ySheGjMBsrUiynQE?cluster=devnet) · [Finalized settlement](https://explorer.solana.com/tx/3SVv91fUVVN2Se5MMpuMq5oLYunKaDm1LNqxktmpCuRcr89wPNDZDdSWVE2fbwwanof6GSF4sBLugf9y4ZefXAYE?cluster=devnet)
+
+For a zero-cost rehearsal, [Surfpool](https://github.com/solana-foundation/surfpool) can execute the same PREDICT program on a local devnet fork. Run `pnpm test:fork` once Surfpool and Playwright Chromium are installed. This builds the app, creates and funds a disposable fork authority, creates a market, waits for the local block witness, advances only the fork clock past expiry, runs the browser tests and shuts the fork down. The transaction-count scenario can be run with `pnpm test:fork transactions 1`. The process usually takes under one minute. Fork transactions are visible only inside that fork.
+
+The fork test also simulates an unavailable witness just before signing. It verifies that the app withdraws approval without opening the wallet. It then drops the submission response after the server receives the signed transaction and checks that the original signature still opens the finalized receipt without a second submission.
+
+To keep a fork running for a manual demo:
+
+```sh
+surfpool start --network devnet --host 127.0.0.1 --no-deploy --no-tui --no-studio \
+  --airdrop-keypair-path /absolute/path/to/devnet-wallet.json --airdrop-amount 1000000000
+export PREDICT_DEVNET_RPC_URL=http://127.0.0.1:8899
+export PREDICT_DEVNET_KEYPAIR=/absolute/path/to/devnet-wallet.json
+pnpm demo:create produced
+```
+
+Start the app against the fork. Set `SETTLEMENT_E2E_RPC_KIND=fork` to skip the public devnet tests. Set `SETTLEMENT_E2E_URL` to use an already running local app. Wait for the created market to expire before running the browser test.
+
+The TypeScript protocol bindings in `lib/predict-generated` come from the pinned PREDICT Anchor IDL in `idl/pm_amm.json`. Run `pnpm generate` after changing the IDL or selected instructions. The web app uses Solana Kit and Wallet Standard.

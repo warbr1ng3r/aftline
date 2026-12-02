@@ -1,0 +1,415 @@
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { dirname } from "node:path";
+import { expect, test, type BrowserContext, type Page } from "@playwright/test";
+import { address, createKeyPairSignerFromBytes, getSignatureFromTransaction, signature as parseSignature } from "@solana/kit";
+import { DEVNET_RPC_URL, explorerUrl, getDevnetRpc, rpcRequest } from "../../lib/devnet";
+import { findVaultPda } from "../../lib/predict-generated/pdas/vault";
+import type { Receipt } from "../../lib/settlement";
+import { readWireTransaction } from "../../lib/transaction";
+
+test.use({ trace: "off" });
+
+type Registration = { register(wallet: unknown): void };
+declare global {
+  interface Window {
+    settlementTestSigns: number;
+    settlementTestChangeNextMessage: boolean;
+  }
+}
+
+async function installTestWallet(context: BrowserContext, keypairFile: string) {
+  const keys: number[] = JSON.parse(await readFile(keypairFile, "utf8"));
+  const signer = await createKeyPairSignerFromBytes(Uint8Array.from(keys));
+  await context.addInitScript(({ publicAddress, keypair }) => {
+    window.settlementTestSigns = 0;
+    window.settlementTestChangeNextMessage = false;
+    const chain = "solana:devnet";
+    const signFeature = "solana:signTransaction";
+    const account = Object.freeze({
+      address: publicAddress,
+      publicKey: new Uint8Array(keypair.slice(32)),
+      chains: [chain],
+      features: [signFeature],
+    });
+    let accounts: readonly typeof account[] = [];
+    const wallet = {
+      version: "1.0.0",
+      name: "Settlement Test Wallet",
+      icon: "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciPjwvc3ZnPg==",
+      chains: [chain],
+      get accounts() { return accounts; },
+      features: {
+        "standard:connect": { version: "1.0.0", connect: async () => ({ accounts: (accounts = [account]) }) },
+        "standard:disconnect": { version: "1.0.0", disconnect: async () => { accounts = []; } },
+        "standard:events": { version: "1.0.0", on: () => () => {} },
+        [signFeature]: {
+          version: "1.0.0",
+          supportedTransactionVersions: ["legacy"],
+          async signTransaction(...inputs: { transaction: Uint8Array; chain?: string }[]) {
+            window.settlementTestSigns += 1;
+            const key = await crypto.subtle.importKey("pkcs8", new Uint8Array([
+              0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20,
+              ...keypair.slice(0, 32),
+            ]), { name: "Ed25519" }, false, ["sign"]);
+            return Promise.all(inputs.map(async input => {
+              if (input.chain !== chain || input.transaction[0] !== 1) throw new Error("Unexpected settlement transaction");
+              const signedTransaction = Uint8Array.from(input.transaction);
+              if (window.settlementTestChangeNextMessage) {
+                window.settlementTestChangeNextMessage = false;
+                signedTransaction[signedTransaction.length - 1] ^= 0x01;
+              }
+              const signature = await crypto.subtle.sign("Ed25519", key, signedTransaction.slice(65));
+              signedTransaction.set(new Uint8Array(signature), 1);
+              return { signedTransaction };
+            }));
+          },
+        },
+      },
+    };
+    const register = (api: Registration) => api.register(wallet);
+    window.addEventListener("wallet-standard:app-ready", event => register((event as CustomEvent<Registration>).detail));
+    window.dispatchEvent(new CustomEvent("wallet-standard:register-wallet", { detail: register }));
+  }, { publicAddress: signer.address, keypair: keys });
+}
+
+async function saveReport(path: string, report: Record<string, string>) {
+  const temporaryPath = `${path}.${process.pid}.tmp`;
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(temporaryPath, `${JSON.stringify(report, null, 2)}\n`);
+  await rename(temporaryPath, path);
+}
+
+async function saveDevnetReceipt(receipt: Receipt) {
+  await expect.poll(async () => {
+    const response = await fetch(DEVNET_RPC_URL, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "getSignatureStatuses",
+        params: [[receipt.signature], { searchTransactionHistory: true }],
+      }),
+      signal: AbortSignal.timeout(5_000),
+    }).catch(() => null);
+    if (!response?.ok) return null;
+    const body = await response.json().catch(() => null);
+    const status = body?.result?.value?.[0];
+    return status?.confirmationStatus === "finalized" && status.err === null ? String(status.slot) : null;
+  }, { message: "The public devnet RPC independently confirms the settlement slot" }).toBe(receipt.slot);
+
+  const reportPath = `.settlement/devnet-receipts/${parseSignature(receipt.signature)}.json`;
+  const report = {
+    cluster: "devnet",
+    market: receipt.market.address,
+    signature: receipt.signature,
+    finalizedSlot: receipt.slot,
+    outcome: receipt.observation.outcome,
+    witnessDigest: receipt.observation.digest,
+    receiptPath: `/receipts/${receipt.signature}`,
+    explorerUrl: receipt.chainUrl,
+  };
+  await saveReport(reportPath, report);
+  await saveReport(".settlement/devnet-receipt.json", report);
+  console.log("Verified public devnet receipt saved to", reportPath);
+}
+
+async function checkPublicReceipt(page: Page, signature: string, market: string, expected: string) {
+  await expect(page.getByRole("heading", { name: "Settlement confirmed" })).toBeVisible();
+  await expect(page.getByText(/Block witness verified on Solana|Closing price matches the published Coinbase candle/)).toBeVisible();
+  const json = page.getByRole("link", { name: "Open machine-readable receipt" });
+  await expect(json).toBeVisible();
+  const receiptUrl = await json.getAttribute("href");
+  const response = await page.request.get(new URL(receiptUrl!, page.url()).href);
+  expect(response.status()).toBe(200);
+  const receipt: Receipt = await response.json();
+  expect(receipt).toMatchObject({
+    signature,
+    market: { address: market, winningSide: expected },
+    observation: { outcome: expected },
+    sourceCheck: "matches",
+  });
+  return receipt;
+}
+
+async function findPublicReceipt(page: Page, market: string, confirmedUrl: string) {
+  await page.goto("/");
+  await page.getByLabel("PREDICT market address or link").fill(market);
+  await page.getByRole("button", { name: "Import market" }).click();
+  await page.getByRole("button", { name: "Find public receipt" }).click();
+  await expect(page).toHaveURL(confirmedUrl);
+  await expect(page.getByRole("heading", { name: "Settlement confirmed" })).toBeVisible();
+}
+
+test("imports a public devnet market in read-only mode", async ({ page }) => {
+  test.skip(process.env.SETTLEMENT_E2E_RPC_KIND === "fork", "Run this check against the public devnet endpoint.");
+  await page.goto("/");
+  await page.getByLabel("PREDICT market address or link").fill("v6bXtQemZiofKUbs79gVgc9kwBBqZRvQ413cm1oAMCi");
+  await page.getByRole("button", { name: "Import market" }).click();
+  await expect(page.getByText("Authority", { exact: true })).toBeVisible();
+  await expect(page.getByText("The market name does not commit to a supported rule.", { exact: false })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Sign and submit to devnet" })).toHaveCount(0);
+});
+
+test("tracks multiple markets and refreshes the queue after reload", async ({ page }) => {
+  test.skip(process.env.SETTLEMENT_E2E_RPC_KIND === "fork", "Run this check against the public devnet endpoint.");
+  const queue = page.getByRole("region", { name: "Tracked markets" });
+  const markets = [
+    { address: "ATCfJeK27Tnq859u5X2svhHruTHM96d9PgfZ8UTsRR2j", status: "Settled · YES" },
+    { address: "VGy51t84VLQBNHL9WHfcr1VCbjvdmFY4FQQ11mmF7ke", status: "Settled · NO" },
+  ];
+  await page.goto("/");
+  for (const market of markets) {
+    await page.getByLabel("PREDICT market address or link").fill(market.address);
+    await page.getByRole("button", { name: "Import market" }).click();
+    await queue.getByRole("button", { name: "Track this market" }).click();
+  }
+  await page.reload();
+  await expect(queue.getByRole("listitem")).toHaveCount(2);
+  await expect(queue.getByText(markets[0].status)).toBeVisible();
+  await expect(queue.getByText(markets[1].status)).toBeVisible();
+  await queue.getByRole("button", { name: /^SD2 SLOT .* PRODUCED$/ }).click();
+  await expect(page.getByRole("heading", { name: /SD2 SLOT/ })).toBeVisible();
+  await queue.getByRole("button", { name: "Refresh statuses" }).click();
+  await queue.getByRole("button", { name: /^Remove SD2 SLOT .* PRODUCED/ }).click();
+  await expect(queue.getByRole("listitem")).toHaveCount(1);
+});
+
+test("creates and funds a market from the organizer interface", async ({ browser, page }) => {
+  const keypairFile = process.env.SETTLEMENT_CREATE_E2E_KEYPAIR;
+  const createWithPrice = process.env.SETTLEMENT_CREATE_E2E_RULE === "coinbase";
+  test.skip(!keypairFile, "Provide a funded devnet test wallet with SOL and mUSDC.");
+  await installTestWallet(page.context(), keypairFile!);
+  await page.goto("/create");
+  await page.getByRole("button", { name: "Connect Settlement Test Wallet" }).click();
+  if (createWithPrice) {
+    await page.getByRole("combobox", { name: "Rule" }).selectOption("coinbase-price");
+    await page.getByLabel("Price threshold in USD").fill("100000");
+  }
+  await page.getByLabel("Close in minutes").fill("6");
+  await page.getByLabel("Initial liquidity in mUSDC").fill("5");
+  await page.getByRole("button", { name: "Review market creation" }).click();
+  await expect(page.getByRole("heading", { name: "Review committed rule" })).toBeVisible();
+  await page.evaluate(() => { window.settlementTestChangeNextMessage = true; });
+  await page.getByRole("button", { name: "Sign and create market" }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "The wallet changed the approved transaction." })).toBeVisible();
+
+  let submitted: string | undefined;
+  const statusRequest = /\/api\/markets\/create\?signature=/;
+  await page.route(statusRequest, route => route.fulfill({ json: { status: "pending" } }));
+  await page.route("**/api/markets/create", async route => {
+    const body = route.request().postDataJSON();
+    if (typeof body?.transaction !== "string") return route.continue();
+    submitted = getSignatureFromTransaction(readWireTransaction(body.transaction));
+    console.log("Market creation signature:", submitted);
+    const tampered = await route.fetch({ postData: { ...body, plan: { ...body.plan, liquidity: 6 } } });
+    expect(tampered.status()).toBe(422);
+    await route.continue();
+  });
+  const accepted = page.waitForResponse(response => new URL(response.url()).pathname === "/api/markets/create" &&
+    response.request().method() === "POST");
+  await page.getByRole("button", { name: "Sign and create market" }).click();
+  expect((await accepted).status()).toBe(200);
+  expect(await page.evaluate(() => window.settlementTestSigns)).toBe(2);
+  await page.unroute(statusRequest);
+  await page.reload();
+  await expect(page).toHaveURL(/\?market=/, { timeout: 65_000 });
+  await expect(page.getByRole("heading", { name: createWithPrice ? "SD3 CB SOL-USD > 100000" : /^SD3 FROM \d+ TX >= 100$/ })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Browse PREDICT markets" })).toBeVisible();
+  const market = address(new URL(page.url()).searchParams.get("market")!);
+  const early = await page.request.post("/api/review", { data: { market, candidate: "YES", wallet: null } });
+  expect(early.status()).toBe(409);
+  const [vault] = await findVaultPda({ market });
+  const rpc = await getDevnetRpc();
+  const { value: balance } = await rpc.getTokenAccountBalance(vault, { commitment: "finalized" }).send(rpcRequest());
+  expect(balance.amount).toBe("5000000");
+  await page.getByRole("button", { name: "NO", exact: true }).click();
+  await page.getByText("Private draft", { exact: true }).click();
+  await page.getByLabel("Review note").fill("Recheck the observed transaction count.");
+  await page.getByRole("button", { name: "Save draft" }).click();
+  await expect(page.getByText("Draft saved in this browser.")).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("button", { name: "NO", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await page.getByText("Private draft", { exact: true }).click();
+  await expect(page.getByLabel("Review note")).toHaveValue("Recheck the observed transaction count.");
+  const visitor = await browser.newPage();
+  try {
+    await visitor.goto(page.url());
+    await visitor.getByText("Private draft", { exact: true }).click();
+    await expect(visitor.getByLabel("Review note")).toHaveValue("");
+  } finally {
+    await visitor.close();
+  }
+  const id = parseSignature(submitted!);
+  await saveReport(createWithPrice ? ".settlement/devnet-market-created-coinbase.json" : ".settlement/devnet-market-created-closing.json", {
+    market, signature: id, liquidity: "5 mUSDC", marketUrl: explorerUrl("address", market), transactionUrl: explorerUrl("tx", id),
+  });
+});
+
+test("blocks the wrong side, signs the correct side, and opens a public receipt", async ({ browser, page }) => {
+  const market = process.env.SETTLEMENT_E2E_MARKET;
+  const keypairFile = process.env.SETTLEMENT_E2E_KEYPAIR;
+  test.skip(!market || !keypairFile, "Set SETTLEMENT_E2E_MARKET and SETTLEMENT_E2E_KEYPAIR for a funded, expired test market.");
+
+  const expected = process.env.SETTLEMENT_E2E_EXPECTED ?? "NO";
+  const wrong = expected === "NO" ? "YES" : "NO";
+  const isFork = process.env.SETTLEMENT_E2E_RPC_KIND === "fork";
+  const isPublicDevnet = process.env.SETTLEMENT_E2E_RPC_KIND === "devnet";
+  let submissionReportPath = test.info().outputPath("submission.json");
+  await installTestWallet(page.context(), keypairFile!);
+  await page.goto("/");
+  await page.getByLabel("PREDICT market address or link").fill(market!);
+  await page.getByRole("button", { name: "Import market" }).click();
+  await expect(page.getByRole("heading", { name: /SD[23]/ })).toBeVisible();
+  await page.getByRole("button", { name: "Connect Settlement Test Wallet" }).click();
+  await expect(page.getByRole("button", { name: "Disconnect" })).toBeVisible();
+  await page.getByRole("button", { name: wrong, exact: true }).click();
+  await page.getByRole("button", { name: "Check proposed outcome" }).click();
+  await expect(page.getByRole("heading", { name: "Blocked before signing" })).toBeVisible();
+  await expect(page.getByText("Passed", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Sign and submit to devnet" })).toHaveCount(0);
+  expect(await page.evaluate(() => window.settlementTestSigns)).toBe(0);
+  await page.getByRole("button", { name: expected, exact: true }).click();
+  await page.getByRole("button", { name: "Check proposed outcome" }).click();
+  await expect(page.getByRole("heading", { name: "Approved for signing" })).toBeVisible();
+  let submissions = 0;
+  page.on("request", req => { if (new URL(req.url()).pathname === "/api/submit") submissions += 1; });
+  if (isFork) {
+    const unavailable = "The finalized block witness is temporarily unavailable.";
+    await page.route("**/api/review", route => route.fulfill({ status: 503, json: { error: unavailable } }), { times: 1 });
+    await page.getByRole("button", { name: "Sign and submit to devnet" }).click();
+    await expect(page.getByRole("alert").filter({ hasText: unavailable })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Sign and submit to devnet" })).toHaveCount(0);
+    expect(await page.evaluate(() => window.settlementTestSigns)).toBe(0);
+    expect(submissions).toBe(0);
+    await page.getByRole("button", { name: "Check proposed outcome" }).click();
+    await expect(page.getByRole("heading", { name: "Approved for signing" })).toBeVisible();
+  }
+  await page.evaluate(() => { window.settlementTestChangeNextMessage = true; });
+  await page.getByRole("button", { name: "Sign and submit to devnet" }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "The wallet changed the approved transaction." })).toBeVisible();
+  expect(submissions).toBe(0);
+  let serverSubmissionStatus: number | undefined;
+  await page.route("**/api/submit", async route => {
+    const { transaction } = route.request().postDataJSON();
+    const signature = getSignatureFromTransaction(readWireTransaction(transaction));
+    if (isPublicDevnet) submissionReportPath = `.settlement/devnet-submissions/${signature}.json`;
+    await saveReport(submissionReportPath, {
+      cluster: isFork ? "fork" : "devnet",
+      market: market!,
+      signature,
+      status: "unverified",
+      expectedOutcome: expected,
+      receiptPath: `/receipts/${signature}`,
+      ...(isFork ? {} : { explorerUrl: explorerUrl("tx", signature) }),
+    });
+    if (!isFork) {
+      console.log("Unverified public devnet submission:", signature);
+      await route.continue();
+      return;
+    }
+    try {
+      serverSubmissionStatus = (await route.fetch()).status();
+    } finally {
+      // The server received the signed transaction, but the browser lost the response.
+      await route.abort("connectionreset");
+    }
+  }, { times: 1 });
+  await page.getByRole("button", { name: "Sign and submit to devnet" }).click();
+  await expect(page.getByRole("heading", { name: "Settlement confirmed" })).toBeVisible({ timeout: 55_000 });
+  expect(await page.evaluate(() => window.settlementTestSigns)).toBe(2);
+  expect(submissions).toBe(1);
+  if (isFork) expect(serverSubmissionStatus).toBe(200);
+  const signedSubmission = JSON.parse(await readFile(submissionReportPath, "utf8"));
+  expect(signedSubmission).toMatchObject({ market, status: "unverified", receiptPath: new URL(page.url()).pathname });
+
+  const viewer = await browser.newContext();
+  try {
+    const publicPage = await viewer.newPage();
+    const confirmedUrl = page.url();
+    await publicPage.goto(confirmedUrl);
+    const receipt = await checkPublicReceipt(publicPage, signedSubmission.signature, market!, expected);
+    if (isPublicDevnet) await saveDevnetReceipt(receipt);
+    await findPublicReceipt(publicPage, market!, confirmedUrl);
+    const signingContext = page.context();
+    await page.close();
+    const reopened = await signingContext.newPage();
+    await reopened.goto(new URL("/", confirmedUrl).href);
+    await reopened.getByRole("link", { name: "Open my latest receipt" }).click();
+    await expect(reopened).toHaveURL(confirmedUrl);
+    await expect(reopened.getByRole("heading", { name: "Settlement confirmed" })).toBeVisible();
+    expect(await reopened.evaluate(() => window.settlementTestSigns)).toBe(0);
+    console.log("Public receipt:", confirmedUrl);
+  } finally {
+    await viewer.close();
+  }
+});
+
+test("verifies a saved public devnet submission without signing again", async ({ page }) => {
+  const reportPath = process.env.SETTLEMENT_E2E_SUBMISSION_REPORT;
+  test.skip(!reportPath, "Provide a saved devnet submission report to recover the existing receipt.");
+  const submission = JSON.parse(await readFile(reportPath!, "utf8"));
+  expect(submission).toMatchObject({ cluster: "devnet", status: "unverified" });
+  const signature = parseSignature(submission.signature);
+  await page.goto(`/receipts/${signature}`);
+  const confirmedUrl = page.url();
+  const receipt = await checkPublicReceipt(page, signature, submission.market, submission.expectedOutcome);
+  await findPublicReceipt(page, submission.market, confirmedUrl);
+  await saveDevnetReceipt(receipt);
+  console.log("Recovered public receipt:", confirmedUrl);
+});
+
+test("recalculates the finalized Pyth receipt without a wallet", async ({ page }) => {
+  test.skip(process.env.SETTLEMENT_E2E_RPC_KIND === "fork", "Run this check against the public devnet endpoint.");
+  await page.goto("/");
+  await page.getByRole("link", { name: "See a finalized Pyth settlement on devnet" }).click();
+  await expect(page.getByRole("heading", { name: "Settlement confirmed" })).toBeVisible();
+  await expect(page.getByText("$89.83391792", { exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Slot 519688026" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Copy receipt link" })).toBeVisible();
+  const ruleTest = page.getByRole("region", { name: "Test this rule" });
+  await expect(ruleTest.getByRole("status")).toContainText("Accepted · NO");
+  await ruleTest.getByRole("button", { name: "One second early" }).click();
+  await expect(ruleTest.getByRole("status")).toContainText("Simulated observation");
+  await expect(ruleTest.getByRole("status")).toContainText("before the rule cutoff");
+  await expect(page.getByRole("heading", { name: "Settlement confirmed" })).toBeVisible();
+  await ruleTest.getByRole("button", { name: "Different feed" }).click();
+  await expect(ruleTest.getByRole("status")).toContainText("different Pyth feed");
+  await ruleTest.getByRole("button", { name: "Actual update" }).click();
+  await expect(ruleTest.getByRole("status")).toContainText("Accepted · NO");
+});
+
+test("opens a different Pyth settlement by signature and verifies its YES outcome", async ({ page }) => {
+  test.skip(process.env.SETTLEMENT_E2E_RPC_KIND === "fork", "Run this check against the public devnet endpoint.");
+  const confirmed = "63DnYUdbobTCEg2nyu2vBWDXgvDBYXyyci5d8753U2qhoKF7xSWVviKfKo91XgFJ7EfC83Bs4vsLzYD1hKgHD4pv";
+  await page.goto("/");
+  await page.getByLabel("Settlement transaction signature").fill(confirmed);
+  await page.getByRole("button", { name: "Open receipt" }).click();
+  await expect(page.getByRole("heading", { name: "Settlement confirmed" })).toBeVisible();
+  await expect(page.getByText("$89.80435575", { exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Slot 519662492" })).toBeVisible();
+  await expect(page.getByText("YES", { exact: true }).first()).toBeVisible();
+});
+
+test("finds and shares a public Pyth receipt on a narrow screen", async ({ page }) => {
+  test.skip(process.env.SETTLEMENT_E2E_RPC_KIND === "fork", "Run this check against the public devnet endpoint.");
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText: async () => { throw new DOMException("Permission denied", "NotAllowedError"); } },
+    });
+  });
+  await page.goto("/");
+  await page.getByLabel("PREDICT market address or link").fill("Ftwpwa1xswwq6prPpsqAtrL68qLoHXND7xoWYXt6ZSVL");
+  await page.getByRole("button", { name: "Import market" }).click();
+  const findReceipt = page.getByRole("button", { name: "Find public receipt" });
+  await expect(findReceipt).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+  await findReceipt.click();
+  await expect(page.getByRole("heading", { name: "Settlement confirmed" })).toBeVisible();
+  await expect(page.getByText("$89.83391792", { exact: true })).toBeVisible();
+  await page.getByText("View oracle details").click();
+  await page.getByRole("button", { name: "Copy receipt link" }).click();
+  await expect(page.getByRole("textbox", { name: "Copy this receipt URL" })).toHaveValue(page.url());
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+});

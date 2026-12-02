@@ -1,0 +1,96 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { fetchCandle } from "../lib/coinbase";
+import {
+  calculateOutcome,
+  evidenceDigest,
+  evidenceMemo,
+  makeRuleName,
+  observationLabel,
+  parseRule,
+  readBlockEvidence,
+  readEvidenceMemo,
+  type SlotRule,
+} from "../lib/evidence";
+
+const endTime = 1_796_184_300;
+const hash = "EfJvt1kgECbWKJJaLeQTM6S5q43tzkvaHnasVUdcDQQp";
+const produced = parseRule("SD2 SLOT 1042 PRODUCED", endTime) as SlotRule;
+const txCount = parseRule("SD2 SLOT 1042 TX >= 10", endTime) as SlotRule;
+
+test("parses an exact rule committed by the market using the two supported comparisons", () => {
+  assert.deepEqual(produced, {
+    source: "Solana devnet", kind: "block-produced", targetSlot: "1042", endsAt: endTime,
+  });
+  assert.equal(makeRuleName(1042n, "transactions", "10", endTime), "SD2 SLOT 1042 TX >= 10");
+  assert.equal(parseRule("SD2 SLOT 1042 PRODUCED\n", endTime), null);
+  assert.equal(parseRule("SD2 SLOT 1042 TX >= 0", endTime), null);
+  assert.equal(parseRule("Will a block be finalized?", endTime), null);
+  assert.throws(() => makeRuleName(1042n, "price", undefined, endTime));
+});
+
+test("interprets an existing slot and a skipped slot from finalized ancestry", () => {
+  const block = readBlockEvidence(["1042", "1041", hash, null], produced);
+  assert.equal(calculateOutcome(produced, block), "YES");
+  assert.equal(observationLabel(produced, block), "Block produced");
+  const skipped = readBlockEvidence(["1043", "1041", hash, null], produced);
+  assert.equal(calculateOutcome(produced, skipped), "NO");
+  assert.equal(observationLabel(produced, skipped), "Slot skipped");
+  assert.throws(() => readBlockEvidence(["1043", "1042", hash, null], produced), /cannot prove/);
+  assert.throws(() => readBlockEvidence(["1041", "1040", hash, null], produced), /cannot prove/);
+});
+
+test("counts all transaction signatures in the target block and preserves the exact cutoff", () => {
+  const toEvidence = (count: number) => readBlockEvidence(["1042", "1041", hash, count], txCount);
+  assert.equal(calculateOutcome(txCount, toEvidence(10)), "YES");
+  assert.equal(calculateOutcome(txCount, toEvidence(9)), "NO");
+  assert.throws(() => readBlockEvidence(["1042", "1041", hash, null], txCount), /transaction count/);
+  assert.throws(() => readBlockEvidence(["1043", "1041", hash, 10], txCount), /transaction count/);
+  assert.equal(calculateOutcome(txCount, readBlockEvidence(["1043", "1041", hash, null], txCount)), "NO");
+});
+
+test("round-trips the exact canonical memo and prevents malformed witnesses", () => {
+  const evidence = readBlockEvidence(["1042", "1041", hash, 12], txCount);
+  assert.deepEqual(readEvidenceMemo(evidenceMemo(evidence), txCount), evidence);
+  assert.match(evidenceDigest(evidence), /^[a-f0-9]{64}$/);
+  assert.throws(() => readEvidenceMemo(evidenceMemo(evidence).replace('"1042"', '"01042"'), txCount));
+  assert.throws(() => readEvidenceMemo(evidenceMemo(evidence).replace('[', '[ '), txCount));
+  assert.throws(() => readEvidenceMemo(evidenceMemo(evidence).replace(hash, "0".repeat(32)), txCount));
+  assert.throws(() => readEvidenceMemo(evidenceMemo(evidence).replace(hash, "1".repeat(44)), txCount));
+  assert.throws(() => readEvidenceMemo(evidenceMemo(evidence), produced));
+});
+
+test("requires a parent at the trading cutoff and a pre-cutoff ancestor for new Solana rules", () => {
+  const rule = parseRule("SD3 FROM 1020 TX >= 10", endTime)!;
+  const proof = {
+    witnessSlot: "1044", parentSlot: "1042", blockhash: hash, transactionCount: 10,
+    previousTime: endTime - 1, parentTime: endTime, blockTime: endTime + 1,
+  };
+  assert.deepEqual(readEvidenceMemo(evidenceMemo(proof), rule), proof);
+  assert.equal(calculateOutcome(rule, proof), "YES");
+  assert.throws(() => readEvidenceMemo(evidenceMemo({ ...proof, parentTime: endTime - 1 }), rule));
+  assert.throws(() => readEvidenceMemo(evidenceMemo({ ...proof, previousTime: endTime }), rule));
+});
+
+test("commits an exact Coinbase minute and compares prices at full decimal precision", () => {
+  const rule = parseRule("SD3 CB SOL-USD > 99.12345678", endTime - 9)!;
+  const evidence = readEvidenceMemo(evidenceMemo({ candleStart: endTime, close: "99.12345679" }), rule);
+  assert.equal(calculateOutcome(rule, evidence), "YES");
+  assert.equal(calculateOutcome(rule, { candleStart: endTime, close: "99.12345678" }), "NO");
+  assert.throws(() => readEvidenceMemo(evidenceMemo({ candleStart: endTime - 60, close: "100" }), rule));
+  assert.equal(parseRule("SD3 CB DOGE-USD > 1", endTime), null);
+});
+
+test("waits for the complete Coinbase minute and uses only its exact candle", async t => {
+  const candle = [endTime, 98, 102, 99, 101, 1000];
+  const neighboring = [endTime - 60, 85, 100, 99, 87, 1000];
+  const now = t.mock.method(Date, "now", () => (endTime + 59) * 1_000);
+  const fetch = t.mock.method(globalThis, "fetch", async () => Response.json([neighboring]));
+  await assert.rejects(fetchCandle("SOL-USD", endTime), /Waiting for the first full/);
+  assert.equal(fetch.mock.callCount(), 0);
+
+  now.mock.mockImplementation(() => (endTime + 60) * 1_000);
+  await assert.rejects(fetchCandle("SOL-USD", endTime), /a unique valid candle/);
+  fetch.mock.mockImplementation(async () => Response.json([neighboring, candle]));
+  assert.deepEqual(await fetchCandle("SOL-USD", endTime), { candleStart: endTime, close: "101" });
+});

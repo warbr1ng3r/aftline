@@ -1,0 +1,347 @@
+import {
+  type Address,
+  type Blockhash,
+  type Signature,
+  SOLANA_ERROR__JSON_RPC__SERVER_ERROR_MIN_CONTEXT_SLOT_NOT_REACHED,
+  assertIsFullySignedTransaction,
+  getCompiledTransactionMessageDecoder,
+  getPublicKeyFromAddress,
+  getSignatureFromTransaction,
+  isAddress,
+  isSolanaError,
+  signature,
+  verifySignature,
+} from "@solana/kit";
+import { explorerUrl, getDevnetRpc, rpcRequest } from "./devnet";
+import {
+  BLOCK_MEMO_PREFIX,
+  SOURCE_MEMO_PREFIX,
+  calculateOutcome,
+  evidenceDigest,
+  evidenceMemo,
+  fetchEvidence,
+  observationLabel,
+  readEvidenceMemo,
+  sourceUrl,
+  type Evidence,
+  type Outcome,
+  type Rule,
+} from "./evidence";
+import { readMarket, type MarketSnapshot } from "./markets";
+import { ReviewError } from "./review-error";
+import { PYTH_RESOLVER_PROGRAM, readPythReceipt } from "./pyth-receipt";
+import { buildSettlementTransaction, inspectSettlement, readWireTransaction, wireTransaction } from "./transaction";
+
+type Simulation = "passed" | "failed" | "unavailable";
+
+type Observation = {
+  sourceUrl: string;
+  evidence: Evidence;
+  description: string;
+  digest: string;
+  outcome: Outcome;
+};
+
+export type ReviewResult = {
+  decision: "blocked" | "needs-authority" | "ready";
+  reason: string;
+  candidate: Outcome;
+  observation: Observation;
+  simulation: Simulation;
+  transaction?: string;
+};
+
+export type Receipt = {
+  kind: "block" | "price";
+  signature: string;
+  slot: string;
+  blockTime: number | null;
+  market: MarketSnapshot;
+  rule: Rule;
+  observation: Observation;
+  sourceCheck: "matches" | "unavailable";
+  chainUrl: string;
+};
+
+type PythProof = Awaited<ReturnType<typeof readPythReceipt>>;
+type PublicProof = Receipt | PythProof;
+const globalReceiptCache = globalThis as typeof globalThis & {
+  settlementVerifiedProofs?: Map<Signature, { receipt: PublicProof; expiresAt: number }>;
+};
+const recentProofs = globalReceiptCache.settlementVerifiedProofs ??= new Map();
+
+function getRecentProof(id: Signature) {
+  const cached = recentProofs.get(id);
+  if (!cached) return null;
+  if (cached.expiresAt > Date.now()) return cached.receipt;
+  recentProofs.delete(id);
+  return null;
+}
+
+function cacheProof(id: Signature, receipt: PublicProof) {
+  if (recentProofs.size >= 24) {
+    const oldest = recentProofs.keys().next().value;
+    if (oldest) recentProofs.delete(oldest);
+  }
+  recentProofs.set(id, { receipt, expiresAt: Date.now() + 60_000 });
+}
+
+function requireRule(market: MarketSnapshot) {
+  if (market.reviewBlockedReason || !market.rule) {
+    throw new ReviewError(422, market.reviewBlockedReason ?? "This market does not have a supported rule.");
+  }
+  return market.rule;
+}
+
+function makeObservation(rule: Rule, evidence: Evidence): Observation {
+  return {
+    evidence,
+    description: observationLabel(rule, evidence),
+    digest: evidenceDigest(evidence),
+    outcome: calculateOutcome(rule, evidence),
+    sourceUrl: sourceUrl(rule, evidence),
+  };
+}
+
+export async function reviewSettlement(
+  market: Address,
+  candidate: Outcome,
+  wallet: string | null,
+): Promise<ReviewResult> {
+  const snapshot = await readMarket(market);
+  const rule = requireRule(snapshot);
+  if (snapshot.phase === "resolved") throw new ReviewError(409, "This market is already settled.");
+  if (snapshot.phase === "open") throw new ReviewError(409, "The market is still open.");
+
+  const evidence = await fetchEvidence(rule);
+  const observation = makeObservation(rule, evidence);
+  const rpc = await getDevnetRpc();
+  let simulation: Simulation = "unavailable";
+  let wire: string | undefined;
+  try {
+    const { value: lifetime } = await rpc.getLatestBlockhash({ commitment: "confirmed" }).send(rpcRequest());
+    wire = wireTransaction(buildSettlementTransaction(market, snapshot.authority, candidate, evidence, lifetime));
+    const { value } = await rpc.simulateTransaction(wire as Parameters<typeof rpc.simulateTransaction>[0], {
+      encoding: "base64",
+      commitment: "confirmed",
+      sigVerify: false,
+      replaceRecentBlockhash: false,
+    }).send(rpcRequest());
+    simulation = value.err === null ? "passed" : "failed";
+  } catch {
+    // The source comparison remains actionable during an RPC outage.
+  }
+
+  const details = { candidate, observation, simulation };
+  if (candidate !== observation.outcome) {
+    return {
+      ...details,
+      decision: "blocked",
+      reason: `The finalized evidence is “${observation.description}”. The rule yields ${observation.outcome}, so ${candidate} cannot be signed here.`,
+    };
+  }
+  if (wallet !== snapshot.authority) {
+    return { ...details, decision: "needs-authority", reason: "Connect this market’s authority to approve the transaction." };
+  }
+  if (simulation !== "passed" || !wire) {
+    return { ...details, decision: "blocked", reason: "The rule agrees. Signing requires a successful devnet simulation." };
+  }
+  return {
+    ...details,
+    decision: "ready",
+    reason: "The rule, proposed outcome, and devnet simulation agree.",
+    transaction: wire,
+  };
+}
+
+function checkTransactionProof(
+  details: ReturnType<typeof inspectSettlement>,
+  market: MarketSnapshot,
+) {
+  if (details.authority !== market.authority) {
+    throw new ReviewError(422, "The transaction signer does not match the market authority.");
+  }
+  const rule = requireRule(market);
+  const evidence = readEvidenceMemo(details.memo, rule);
+  const observation = makeObservation(rule, evidence);
+  if (details.outcome !== observation.outcome) {
+    throw new ReviewError(422, "The signed outcome conflicts with the block witness or price recorded in the transaction.");
+  }
+  return { rule, observation };
+}
+
+async function transactionStatus(id: Signature) {
+  const rpc = await getDevnetRpc();
+  const { value: [status] } = await rpc.getSignatureStatuses([id], { searchTransactionHistory: true }).send(rpcRequest());
+  return status;
+}
+
+export async function submitSettlement(base64: string) {
+  const transaction = readWireTransaction(base64);
+  const details = inspectSettlement(transaction.messageBytes);
+  const wireSignature = transaction.signatures[details.authority];
+  if (!wireSignature || !await verifySignature(
+    await getPublicKeyFromAddress(details.authority), wireSignature, transaction.messageBytes,
+  )) {
+    throw new ReviewError(422, "This transaction requires a valid signature from the market authority.");
+  }
+  assertIsFullySignedTransaction(transaction);
+  const id = getSignatureFromTransaction(transaction);
+  const market = await readMarket(details.market);
+  const { rule, observation } = checkTransactionProof(details, market);
+
+  if (market.phase === "resolved") {
+    const status = await transactionStatus(id);
+    if (status && !status.err) return id;
+    throw new ReviewError(409, "This market was already settled by a different transaction.");
+  }
+  if (market.phase === "open") throw new ReviewError(409, "The market is still open.");
+  const currentEvidence = await fetchEvidence(rule, observation.evidence);
+  if (evidenceMemo(currentEvidence) !== details.memo) {
+    throw new ReviewError(409, rule.kind === "coinbase-price"
+      ? "The price differs from the published Coinbase candle. Review and sign again."
+      : "The block witness differs from the finalized chain. Review and sign again.");
+  }
+
+  const rpc = await getDevnetRpc();
+  try {
+    const returnedSignature = await rpc.sendTransaction(
+      wireTransaction(transaction),
+      { encoding: "base64", preflightCommitment: "confirmed", skipPreflight: false, maxRetries: 2n },
+    ).send(rpcRequest());
+    if (returnedSignature !== id) throw new Error("RPC returned a different transaction signature");
+  } catch {
+    const existing = await transactionStatus(id).catch(() => null);
+    if (existing?.err) throw new ReviewError(409, "Devnet rejected the transaction. Review the market state before retrying.");
+    if (!existing) {
+      // The RPC can time out after broadcasting. The signed transaction ID is stable.
+      const blockhash = getSettlementBlockhash(transaction.messageBytes);
+      const { value: valid } = await rpc.isBlockhashValid(blockhash, { commitment: "confirmed" }).send(rpcRequest()).catch(() => ({ value: true }));
+      if (!valid) throw new ReviewError(409, "The transaction expired. Review it again to refresh the blockhash.");
+      throw new ReviewError(503, "Devnet has not confirmed submission. Check the transaction signature before trying again.");
+    }
+  }
+  return id;
+}
+
+function getSettlementBlockhash(bytes: Parameters<typeof inspectSettlement>[0]) {
+  return getCompiledTransactionMessageDecoder().decode(bytes).lifetimeToken as Blockhash;
+}
+
+export async function getReceipt(input: string): Promise<PublicProof | null> {
+  let id: Signature;
+  try {
+    id = signature(input);
+  } catch {
+    throw new ReviewError(400, "Invalid Solana transaction signature.");
+  }
+
+  const cached = getRecentProof(id);
+  if (cached) return cached;
+
+  const rpc = await getDevnetRpc();
+  const result = await rpc.getTransaction(id, {
+    commitment: "finalized",
+    encoding: "base64",
+    maxSupportedTransactionVersion: 1,
+  }).send(rpcRequest());
+  if (!result) {
+    const status = await transactionStatus(id);
+    if (status?.err) throw new ReviewError(422, "The transaction failed on Solana.");
+    return null;
+  }
+  if (!result.meta || result.meta.err) throw new ReviewError(422, "The transaction failed on Solana.");
+  if (result.version === 1) throw new ReviewError(422, "This transaction version does not contain a supported settlement receipt.");
+
+  const transaction = readWireTransaction(result.transaction[0]);
+  assertIsFullySignedTransaction(transaction);
+  if (getSignatureFromTransaction(transaction) !== id) {
+    throw new ReviewError(422, "The transaction does not match the requested signature.");
+  }
+  const compiled = getCompiledTransactionMessageDecoder().decode(transaction.messageBytes);
+  if (compiled.version !== 1 && compiled.instructions.some(instruction =>
+    compiled.staticAccounts[instruction.programAddressIndex] === PYTH_RESOLVER_PROGRAM)) {
+    const receipt = await readPythReceipt(id);
+    cacheProof(id, receipt);
+    return receipt;
+  }
+  const details = inspectSettlement(transaction.messageBytes);
+  let market: MarketSnapshot;
+  try {
+    market = await readMarket(details.market, result.slot);
+  } catch (error) {
+    // A node can return the transaction before its finalized account snapshot catches up.
+    if (isSolanaError(error, SOLANA_ERROR__JSON_RPC__SERVER_ERROR_MIN_CONTEXT_SLOT_NOT_REACHED)) return null;
+    throw error;
+  }
+  const { rule, observation } = checkTransactionProof(details, market);
+  if (market.phase !== "resolved" || market.winningSide !== details.outcome) {
+    throw new ReviewError(422, "The PREDICT account does not record this outcome.");
+  }
+  if (result.blockTime !== null && result.blockTime !== undefined && result.blockTime < rule.endsAt) {
+    throw new ReviewError(422, "The transaction predates the observation deadline.");
+  }
+  if ("witnessSlot" in observation.evidence && BigInt(observation.evidence.witnessSlot) >= result.slot) {
+    throw new ReviewError(422, "The block witness must precede the settlement transaction.");
+  }
+
+  const currentEvidence = await fetchEvidence(rule, observation.evidence).catch(() => null);
+  if (currentEvidence && evidenceMemo(currentEvidence) !== details.memo) {
+    throw new ReviewError(422, rule.kind === "coinbase-price"
+      ? "The signed price conflicts with the published Coinbase candle."
+      : "The signed block witness conflicts with the finalized chain.");
+  }
+  const sourceCheck = currentEvidence ? "matches" : "unavailable";
+
+  const receipt: Receipt = {
+    kind: rule.kind === "coinbase-price" ? "price" : "block",
+    signature: id,
+    slot: result.slot.toString(),
+    blockTime: result.blockTime == null ? null : Number(result.blockTime),
+    market,
+    rule,
+    observation,
+    sourceCheck,
+    chainUrl: explorerUrl("tx", id),
+  };
+  if (receipt.sourceCheck === "matches") cacheProof(id, receipt);
+  return receipt;
+}
+
+export async function findMarketReceipt(address: Address): Promise<string | null> {
+  for (const id of recentProofs.keys()) {
+    const proof = getRecentProof(id);
+    if (proof?.kind === "pyth" && proof.market.address === address) return id;
+  }
+  const market = await readMarket(address);
+  if (market.phase !== "resolved") throw new ReviewError(409, "The market is still waiting for settlement.");
+
+  const rpc = await getDevnetRpc();
+  const recent = await rpc.getSignaturesForAddress(address, {
+    commitment: "finalized", limit: 20,
+  }).send(rpcRequest());
+
+  const successful = recent.filter(entry => entry.err === null);
+  const withMemo = successful.find(entry => entry.memo?.includes(BLOCK_MEMO_PREFIX) || entry.memo?.includes(SOURCE_MEMO_PREFIX));
+  const candidates = withMemo ? [withMemo, ...successful.filter(entry => entry.signature !== withMemo.signature)] : successful;
+  for (const candidate of candidates.slice(0, 6)) {
+    try {
+      const receipt = await getReceipt(candidate.signature);
+      if (receipt?.market.address === address) return candidate.signature;
+    } catch (error) {
+      if (!(error instanceof ReviewError) || error.status !== 422) throw error;
+    }
+  }
+  return null;
+}
+
+export function readCandidate(value: unknown): Outcome {
+  if (value !== "YES" && value !== "NO") throw new ReviewError(400, "Choose YES or NO.");
+  return value;
+}
+
+export function readWallet(value: unknown) {
+  if (value == null) return null;
+  if (typeof value !== "string" || !isAddress(value)) throw new ReviewError(400, "Invalid wallet address.");
+  return value;
+}
