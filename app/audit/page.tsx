@@ -13,6 +13,7 @@ export const metadata: Metadata = {
 
 const autocallExample = "D1sEa1H52ctzSsuzzJs4agnmWJFMnnH7hwxrkhLrxP9p";
 const verifiedExample = "GLWqVSfoehLezSmHDL3Ah1cSWcuD6qESn28cbukqwtBq";
+const mismatchExample = "123TEzCivYhQo7yjdRbijB2Jk1ZMsaxbNsm3TUeJthAg";
 
 async function loadAudit(search: string) {
   try {
@@ -48,6 +49,7 @@ export default async function MarketAuditPage({ searchParams }: {
         </form>
         <div className="audit-examples">
           <Link href={`/audit?market=${verifiedExample}`} prefetch={false}>Example with recorded evidence</Link>
+          <Link href={`/audit?market=${mismatchExample}`} prefetch={false}>Deliberate mismatch on devnet</Link>
           <Link href={`/audit?market=${autocallExample}`} prefetch={false}>AutoCall example</Link>
         </div>
         {error && <p className="notice error" role="alert">{error}</p>}
