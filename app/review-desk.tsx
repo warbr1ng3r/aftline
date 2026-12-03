@@ -27,8 +27,8 @@ async function request<T>(url: string, body?: unknown, signal?: AbortSignal): Pr
     signal,
     cache: "no-store",
   });
-  const result = await response.json();
-  if (!response.ok) throw new Error(result.error ?? "The request could not be completed.");
+  const result = await response.json().catch(() => null);
+  if (!response.ok || !result) throw new Error(result?.error ?? "The request could not be completed. Try again shortly.");
   return result as T;
 }
 
@@ -50,7 +50,7 @@ export default function ReviewDesk({ example, initialMarket, initialAddress }: {
   const [draftNote, setDraftNote] = useState("");
   const [draftStatus, setDraftStatus] = useState("");
   const [review, setReview] = useState<ReviewResult | null>(null);
-  const [status, setStatus] = useState<"import" | "review" | "wallet" | "sign" | "submit" | "lookup" | null>(null);
+  const [status, setStatus] = useState<"import" | "review" | "wallet" | "refresh" | "sign" | "submit" | "lookup" | null>(null);
   const [error, setError] = useState("");
   const [receiptError, setReceiptError] = useState("");
   const [lookup, setLookup] = useState("");
@@ -203,7 +203,7 @@ export default function ReviewDesk({ example, initialMarket, initialAddress }: {
       return;
     }
     setError("");
-    setStatus("sign");
+    setStatus("refresh");
     try {
       // Refresh approval immediately before showing the wallet prompt.
       const current = await request<ReviewResult>("/api/review", {
@@ -224,6 +224,7 @@ export default function ReviewDesk({ example, initialMarket, initialAddress }: {
         setError("The connected wallet changed. Review and approve again.");
         return;
       }
+      setStatus("sign");
       await sendSigned(await signExactTransaction(session.signer, current.transaction));
     } catch (error) {
       setError(message(error));
@@ -353,7 +354,7 @@ export default function ReviewDesk({ example, initialMarket, initialAddress }: {
               </div>}
               {review?.decision === "ready" && connected?.account.address === market.authority && !pending &&
                 <button className="primary" type="button" disabled={busy} onClick={() => void signApproved()}>
-                  {status === "sign" ? "Waiting for wallet…" : "Sign and submit to devnet"}
+                  {status === "refresh" ? "Checking source…" : status === "sign" ? "Waiting for wallet…" : "Sign and submit to devnet"}
                 </button>}
             </div>
           </> : market?.phase === "resolved" ? <div className="empty">

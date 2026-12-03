@@ -144,7 +144,9 @@ function readClosingEvidence(values: unknown, rule: ClosingBlockRule): ClosingBl
   return { witnessSlot, parentSlot, blockhash, transactionCount, previousTime, parentTime, blockTime };
 }
 
-async function fetchClosingEvidence(rule: ClosingBlockRule, approved?: ClosingBlockEvidence) {
+type ClosingSlots = { parent: bigint; witness: bigint; previous?: bigint };
+
+async function fetchClosingEvidence(rule: ClosingBlockRule, known?: ClosingSlots) {
   const rpc = await getDevnetRpc();
   const read = devnetReader();
   const commitment = "finalized" as const;
@@ -164,12 +166,9 @@ async function fetchClosingEvidence(rule: ClosingBlockRule, approved?: ClosingBl
       return { slot: next, time: await blockTime(next) };
     }
   };
-  let parent: bigint | undefined;
-  let witness: bigint | undefined;
-  if (approved) {
-    parent = BigInt(approved.parentSlot);
-    witness = BigInt(approved.witnessSlot);
-  } else {
+  let parent = known?.parent;
+  let witness = known?.witness;
+  if (!known) {
     let low = BigInt(rule.anchorSlot);
     const finalized = await read(rpc.getSlot({ commitment }));
     const tipTime = await blockTime(finalized);
@@ -196,34 +195,45 @@ async function fetchClosingEvidence(rule: ClosingBlockRule, approved?: ClosingBl
   if (parent === undefined || witness === undefined) {
     throw new ReviewError(409, "Waiting for a finalized child block after trading closes.");
   }
-  const [boundary, block] = await Promise.all([
-    read(rpc.getBlock(parent, { ...config, transactionDetails: "none" })),
+  const previous = known?.previous;
+  // The finalized ancestry is fixed. Re-read both timestamps and the witness after locating it.
+  const [block, boundary] = await Promise.all([
     read(rpc.getBlock(witness, { ...config, transactionDetails: "signatures" })),
+    previous !== undefined
+      ? blockTime(parent).then(time => ({ time, previous }))
+      : read(rpc.getBlock(parent, { ...config, transactionDetails: "none" })).then(result =>
+        result?.blockTime == null ? null : { time: Number(result.blockTime), previous: result.parentSlot }),
   ]);
-  if (boundary?.blockTime == null || block?.blockTime == null || block.parentSlot !== parent) {
+  if (!boundary || block?.blockTime == null || block.parentSlot !== parent) {
     throw new ReviewError(503, "The finalized closing block is temporarily unavailable.");
   }
-  return readClosingEvidence([
+  const evidence = readClosingEvidence([
     witness.toString(), parent.toString(), block.blockhash, block.signatures.length,
-    await blockTime(boundary.parentSlot), Number(boundary.blockTime), Number(block.blockTime),
+    await blockTime(boundary.previous), boundary.time, Number(block.blockTime),
   ], rule);
+  return { evidence, slots: { parent, witness, previous: boundary.previous } };
 }
 
-const closingChecks = new Map<string, { evidence?: ClosingBlockEvidence; pending?: Promise<ClosingBlockEvidence> }>();
+const closingChecks = new Map<string, { slots?: ClosingSlots; pending?: Promise<ClosingBlockEvidence> }>();
 
 export function fetchEvidence(rule: Rule, approved?: Evidence): Promise<Evidence> {
   if (rule.kind === "coinbase-price") return fetchCandle(rule.pair, candleStart(rule.endsAt));
   if (rule.kind !== "closing-transactions") return fetchSlotEvidence(rule);
-  if (approved && "parentTime" in approved) return fetchClosingEvidence(rule, approved);
 
   const key = `${rule.anchorSlot}:${rule.endsAt}`;
   const entry = closingChecks.get(key) ?? {};
+  if (approved && "parentTime" in approved) {
+    const parent = BigInt(approved.parentSlot);
+    const witness = BigInt(approved.witnessSlot);
+    const previous = entry.slots?.parent === parent && entry.slots.witness === witness ? entry.slots.previous : undefined;
+    return fetchClosingEvidence(rule, { parent, witness, previous }).then(result => result.evidence);
+  }
   if (entry.pending) return entry.pending;
   if (closingChecks.size >= 24 && !closingChecks.has(key)) closingChecks.delete(closingChecks.keys().next().value!);
   closingChecks.set(key, entry);
   // Share concurrent reads. Reuse located slots for the next fresh read.
-  entry.pending = fetchClosingEvidence(rule, entry.evidence).then(evidence => {
-    entry.evidence = evidence;
+  entry.pending = fetchClosingEvidence(rule, entry.slots).then(({ evidence, slots }) => {
+    entry.slots = slots;
     return evidence;
   }).finally(() => { entry.pending = undefined; });
   return entry.pending;

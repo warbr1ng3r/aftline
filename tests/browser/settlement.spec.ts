@@ -293,6 +293,7 @@ test("blocks the wrong side, signs the correct side, and opens a public receipt"
   const market = process.env.SETTLEMENT_E2E_MARKET;
   const keypairFile = process.env.SETTLEMENT_E2E_KEYPAIR;
   test.skip(!market || !keypairFile, "Set SETTLEMENT_E2E_MARKET and SETTLEMENT_E2E_KEYPAIR for a funded, expired test market.");
+  test.setTimeout(150_000);
 
   const expected = process.env.SETTLEMENT_E2E_EXPECTED ?? "NO";
   const wrong = expected === "NO" ? "YES" : "NO";
@@ -308,13 +309,13 @@ test("blocks the wrong side, signs the correct side, and opens a public receipt"
   await expect(page.getByRole("button", { name: "Disconnect" })).toBeVisible();
   await page.getByRole("button", { name: wrong, exact: true }).click();
   await page.getByRole("button", { name: "Check proposed outcome" }).click();
-  await expect(page.getByRole("heading", { name: "Blocked before signing" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Blocked before signing" })).toBeVisible({ timeout: 33_000 });
   await expect(page.getByText("Passed", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Sign and submit to devnet" })).toHaveCount(0);
   expect(await page.evaluate(() => window.settlementTestSigns)).toBe(0);
   await page.getByRole("button", { name: expected, exact: true }).click();
   await page.getByRole("button", { name: "Check proposed outcome" }).click();
-  await expect(page.getByRole("heading", { name: "Approved for signing" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Approved for signing" })).toBeVisible({ timeout: 33_000 });
   let submissions = 0;
   page.on("request", req => { if (new URL(req.url()).pathname === "/api/submit") submissions += 1; });
   if (isFork) {
