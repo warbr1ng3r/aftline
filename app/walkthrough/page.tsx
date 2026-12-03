@@ -37,6 +37,7 @@ export default function WalkthroughPage() {
       <div className="home-actions">
         <Link className="primary action-link" href="/compare">Open the $0 + $0 receipt</Link>
         <Link className="secondary action-link" href={recordedWindow}>Open the recorded live window</Link>
+        <Link className="secondary action-link" href="/evidence">Open all 24 verified windows</Link>
       </div>
       <section id="recorded-window" className="panel walkthrough-proof" aria-labelledby="recorded-heading">
         <h2 id="recorded-heading">Recorded live window</h2>

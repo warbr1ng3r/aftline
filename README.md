@@ -17,7 +17,9 @@ Open [the local app](http://localhost:3000). Import a PREDICT account address, n
 
 [Compare BTC settlements](https://settlement-check-tau.vercel.app/compare) accepts a Jupiter Forecast or international Polymarket BTC 15-minute link. Before close, select the two opposing positions to see the settlement combination that would pay zero on both. Keep the public page open to see how many positions pay out after both settlements are verified. The transaction checks reject evidence from another market.
 
-The default comparison opens a saved receipt from finalized mainnet records for the December 3, 2026, 16:15–16:30 UTC window. **Recheck on-chain evidence** reruns both verifiers. Imported markets and submitted transaction proofs always use network data.
+The default comparison opens a saved receipt from finalized mainnet records for the December 3, 2026, 16:15–16:30 UTC window. **Recheck on-chain evidence** reruns both verifiers. The importer keeps a verified pair match across refreshes. Price observations and payouts are checked against the chain each time a proof is requested. Temporary import failures can retry automatically or with **Retry market import**.
+
+The [settlement evidence journal](https://settlement-check-tau.vercel.app/evidence) links to the original transaction records for 24 consecutive UTC windows on December 3, including the pair with opposite outcomes.
 
 [Watch the walkthrough](https://settlement-check-tau.vercel.app/walkthrough) to follow a live BTC window from position selection through finalized payouts. The video also shows the December 3, 2026, 16:15–16:30 UTC round where Jupiter settled UP and Polymarket settled DOWN, how Aftline checks Jupiter's Solana transactions and finalized market account, and the rejection of a transaction from another market.
 

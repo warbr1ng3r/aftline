@@ -141,6 +141,21 @@ input::placeholder { color: var(--muted); }
 .walkthrough-proof + .walkthrough-proof { margin-top: 1rem; }
 .walkthrough-proof ol { padding-left: 1.45rem; line-height: 1.55; }
 .walkthrough-proof li + li { margin-top: .45rem; }
+.evidence-table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-size: .865rem;
+  text-align: left;
+}
+.evidence-table th, .evidence-table td { vertical-align: top; border: 1px solid var(--border); padding: .65rem; }
+.evidence-table thead th { background: var(--raised); }
+.evidence-table tbody tr { background: var(--surface); }
+.evidence-table tbody tr.different-outcomes { background: var(--purple-fill); }
+.evidence-table a { display: block; margin-top: .35rem; font-size: .78rem; }
+.evidence-time, .evidence-divergence { display: block; }
+.evidence-time { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.evidence-divergence { color: var(--purple); font-size: .76rem; margin-top: .35rem; }
 .text-button { color: var(--accent); border: 0; padding: 0; background: transparent; text-align: left; font-size: .875rem; font-weight: 675; }
 .text-button:hover:not(:disabled) { text-decoration: underline; }
 .import-panel .text-button { margin-top: .75rem; }

@@ -62,3 +62,19 @@ test("imports an exact finalized pair from either venue", async ({ page }) => {
   await expect(poly.getByRole("link", { name: "Open market" })).toHaveAttribute("href", polygonMarket);
   await expect(poly.getByRole("link", { name: "Payout transaction" })).toHaveAttribute("href", /\/tx\/0xddd71319/);
 });
+
+test("publishes the transaction journal for all 24 consecutive BTC windows", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  await page.goto("/evidence");
+  const table = page.getByRole("table", { name: "Verified BTC settlement windows" });
+  await expect(table.getByRole("row")).toHaveCount(25);
+  await expect(table.getByRole("link", { name: /\btx\b/ })).toHaveCount(96);
+  await expect(table.getByRole("rowheader").first()).toContainText("14:15–14:30");
+  await expect(table.getByRole("rowheader").last()).toContainText("20:00–20:15");
+  const divergent = table.getByRole("row").filter({ hasText: "Outcomes differ" });
+  await expect(divergent).toHaveCount(1);
+  await expect(divergent).toContainText("16:15–16:30");
+  await expect(divergent.getByRole("link", { name: "Settlement tx" })).toHaveAttribute("href", /\/tx\/2ocDJbT2/);
+  await expect(divergent.getByRole("link", { name: "Payout tx" })).toHaveAttribute("href", /\/tx\/0x0e6972e1/);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});

@@ -1,14 +1,15 @@
 import type { Metadata } from "next";
+import { unstable_cache } from "next/cache";
 import Link from "next/link";
-import { forecastExample, importForecastPair, type ForecastPair } from "@/lib/forecast-market";
+import { forecastExample, importForecastPair, parseForecastLink, type ForecastPair } from "@/lib/forecast-market";
 import { foreignExamples, replayJupiter, replayPolymarket, verifyPolymarketWindow } from "@/lib/forecast-receipt";
 import { forecastReference, forecastReferencePayout } from "@/lib/forecast-reference";
 import { ReviewError } from "@/lib/review-error";
 import { CopyLink } from "../receipts/_components/copy-link";
 import { PositionCheck } from "./position-check";
+import { RetryImport } from "./retry-import";
 import { WindowClock } from "./window-clock";
 
-export const dynamic = "force-dynamic";
 export const metadata: Metadata = {
   title: "Compare BTC settlements · Aftline",
   description: "Match Jupiter Forecast and Polymarket by the exact BTC window, compare their rules, and verify finalized payouts.",
@@ -16,6 +17,16 @@ export const metadata: Metadata = {
 
 type Evidence = NonNullable<Awaited<ReturnType<typeof replayJupiter>>>;
 type Status = { evidence?: Evidence; message?: string; rejected?: boolean };
+
+// Keep a verified match across refreshes. Prices and payouts still come from live chain reads.
+const cachedForecastPair = unstable_cache(importForecastPair, ["forecast-pair-v1"], { revalidate: 3_600 });
+
+function readForecastPair(link: string) {
+  const input = parseForecastLink(link);
+  return cachedForecastPair("market" in input
+    ? `https://jup.ag/prediction/BISON-${input.market}`
+    : `https://polymarket.com/event/btc-updown-15m-${input.opensAt}`);
+}
 
 function usd(amount: bigint) {
   const scale = 10n ** 18n;
@@ -108,11 +119,13 @@ export default async function ComparePage({ searchParams }: {
   const polymarket = typeof query.polymarket === "string" ? query.polymarket.trim().slice(0, 80) : undefined;
   let pair: ForecastPair | undefined;
   let error: string | undefined;
+  let canRetry = false;
   try {
     if (Array.isArray(query.market)) throw new ReviewError(400, "Import one market link at a time.");
-    pair = link === undefined ? forecastExample : await importForecastPair(link);
+    pair = link === undefined ? forecastExample : await readForecastPair(link);
   } catch (failure) {
     error = failure instanceof ReviewError ? failure.message : "The market pair could not be loaded. Try again shortly.";
+    canRetry = !(failure instanceof ReviewError) || failure.status >= 500;
   }
   const scope = pair;
   const closed = scope !== undefined && now >= scope.closesAt;
@@ -157,7 +170,9 @@ export default async function ComparePage({ searchParams }: {
         </div>
         <button className="primary" type="submit">Find matching market</button>
       </form>
-      {error && <p className="notice error" role="alert">{error} <Link href="/compare">Open verified example ↗</Link></p>}
+      {error && <div className="notice error" role="alert">
+        {error}{" "}{canRetry && <><RetryImport />{" · "}</>}<Link href="/compare">Open verified example ↗</Link>
+      </div>}
     </section>
     {scope && <>
       <section className="panel market-strip" aria-label="Matched UTC window">
