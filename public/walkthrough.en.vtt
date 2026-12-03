@@ -1,62 +1,29 @@
 WEBVTT
 
-00:00:00.100 --> 00:00:05.259
-A prediction market can pay the wrong side even when
-Solana accepts the transaction.
+00:00:00.450 --> 00:00:07.578
+Two Bitcoin markets. The same fifteen minutes. Opposite payouts.
+Aftline shows how both outcomes were calculated.
 
-00:00:05.259 --> 00:00:08.943
-Settlement Check catches that mistake before the
-operator's wallet opens.
+00:00:08.409 --> 00:00:15.012
+Paste a link from Jupiter Forecast or Polymarket.
+Aftline finds the matching market for the exact UTC window.
 
-00:00:09.503 --> 00:00:15.582
-This PREDICT market requires at least one hundred
-transactions in the block chosen by its closing
-rule.
+00:00:15.844 --> 00:00:22.281
+Jupiter uses two Chainlink spot observations.
+Polymarket uses the sixty-second time-weighted averages.
 
-00:00:15.582 --> 00:00:17.013
-The source recorded sixteen.
+00:00:23.112 --> 00:00:32.348
+On December third, Jupiter's inputs rose and Polymarket's fell.
+Aftline recalculates both outcomes and checks the finalized Solana and Polygon records.
 
-00:00:17.579 --> 00:00:18.428
-Propose yes.
+00:00:33.178 --> 00:00:39.688
+In this window, Jupiter Down and Polymarket Up would both pay zero.
+Each proof links to the original transaction.
 
-00:00:18.428 --> 00:00:20.551
-The original Solana simulation passed.
+00:00:40.520 --> 00:00:47.215
+Here is a real Solana settlement from a different round.
+Aftline rejects it because the transaction's market does not match.
 
-00:00:20.551 --> 00:00:24.798
-The rule still yields no, so Settlement Check blocks
-signing.
-
-00:00:25.327 --> 00:00:27.515
-Choose no and the evidence agrees.
-
-00:00:27.515 --> 00:00:32.256
-The public receipt links the rule, the source, and
-the finalized Solana transaction.
-
-00:00:34.067 --> 00:00:38.463
-Even when another client settles the market, anyone
-can audit its address.
-
-00:00:38.463 --> 00:00:43.226
-In this unseeded test, PREDICT recorded yes, but the
-committed rule yields no.
-
-00:00:43.226 --> 00:00:45.058
-The page shows the conflict.
-
-00:00:45.581 --> 00:00:50.258
-On a separate devnet market, a trader bought NO with
-one test USDC.
-
-00:00:50.258 --> 00:00:52.056
-Settlement Check verified the outcome.
-
-00:00:52.056 --> 00:00:56.013
-PREDICT paid one point eight three nine six six test
-USDC.
-
-00:00:56.986 --> 00:00:59.647
-Try the signing check or audit a market yourself.
-
-00:00:59.647 --> 00:01:01.422
-Both are open without a wallet.
+00:00:48.046 --> 00:00:54.710
+Copy the receipt to share the original rules, prices, and payout evidence.
+Anyone can check them without a wallet.

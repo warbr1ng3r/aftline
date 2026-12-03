@@ -1,6 +1,6 @@
 # Aftline
 
-Review PREDICT market outcomes before the authority signs. A public receipt ties the final outcome to the evidence and the finalized Solana transaction.
+Compare how Jupiter Forecast and Polymarket settle the same 15-minute Bitcoin window. Aftline checks the finalized Solana and Polygon payouts and publishes a receipt anyone can verify. On PREDICT devnet, operators can also review outcomes before signing.
 
 ## Start
 
@@ -17,7 +17,7 @@ Open [the local app](http://localhost:3000). Import a PREDICT account address, n
 
 [Compare BTC settlements](https://settlement-check-tau.vercel.app/compare) accepts a Jupiter Forecast or international Polymarket BTC 15-minute link. It finds the counterpart for the same UTC window and shows spot and 60-second TWAP rules before close. Keep the public page open for finalized payout verification. The transaction checks reject evidence from another market.
 
-[Watch the walkthrough](https://settlement-check-tau.vercel.app/walkthrough) for the signing check, an independent audit, and a finalized devnet payout.
+[Watch the walkthrough](https://settlement-check-tau.vercel.app/walkthrough) to see Jupiter settle UP and Polymarket settle DOWN for the same December 3, 2026, 16:15–16:30 UTC window. The video shows the price inputs, finalized payouts, and rejection of a transaction from a different market.
 
 **Audit a settled market** accepts an address, market ID, or devnet link. The audit shows the outcome from the finalized PREDICT account, separately recalculates supported rules, and identifies the evidence memo when it finds the resolve transaction in recent history. It can show an external settlement even when its rule cannot be recalculated. The signed receipt remains the proof for the evidence recorded at the time of resolution.
 
