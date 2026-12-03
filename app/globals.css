@@ -229,3 +229,21 @@ legend { font-size: .87rem; font-weight: 650; margin-bottom: .45rem; }
   .receipt-summary { align-items: flex-start; }
   .verdict strong { font-size: 1.9rem; }
 }
+
+.forecast-venue-heading { display: flex; justify-content: space-between; gap: .75rem; align-items: flex-start; }
+.forecast-venue-heading h2 { margin-top: .55rem; }
+.forecast-note { color: var(--muted); font-size: .88rem; }
+.forecast-records { padding-left: 1.15rem; font-size: .875rem; line-height: 1.8; }
+.forecast-check-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
+  gap: .35rem .65rem;
+  margin-top: .85rem;
+}
+.forecast-check-form label { grid-column: 1 / -1; color: var(--muted); font-size: .875rem; font-weight: 650; }
+.forecast-check-form input { width: 100%; }
+
+@media (max-width: 640px) {
+  .forecast-check-form { grid-template-columns: 1fr; }
+  .forecast-summary { flex-wrap: wrap; }
+}

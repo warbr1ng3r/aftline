@@ -23,6 +23,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ m
         <Link className="primary action-link" href="/try">Try a real market</Link>
         <Link className="secondary action-link" href="/create">Create a market</Link>
         <Link className="secondary action-link" href="/audit">Audit a settled market</Link>
+        <Link className="secondary action-link" href="/compare" prefetch={false}>Compare BTC settlements</Link>
       </div>
       <ReviewDesk key={initialAddress} example={example} initialMarket={initialMarket} initialAddress={initialAddress} />
       <p className="example-link"><Link href={`/receipts/${pythExampleSignature}`}>See a finalized Pyth settlement on devnet ↗</Link></p>

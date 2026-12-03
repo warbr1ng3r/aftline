@@ -1,0 +1,36 @@
+import { expect, test } from "@playwright/test";
+
+test("rebuilds the public BTC receipt and rejects another market’s transactions", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  await page.goto("/");
+  await page.getByRole("link", { name: "Compare BTC settlements" }).click();
+  await expect(page.getByRole("heading", { name: "How two BTC markets settled" })).toBeVisible();
+
+  const jupiter = page.getByRole("region", { name: "Jupiter Forecast" });
+  const polymarket = page.getByRole("region", { name: "Polymarket" });
+  await expect(jupiter.getByText("UP", { exact: true })).toHaveCount(2);
+  await expect(polymarket.getByText("DOWN", { exact: true })).toHaveCount(2);
+  await expect(jupiter.getByText("$54,313.63128375207", { exact: true })).toBeVisible();
+  await expect(jupiter.getByText("$54,329.1258367423825", { exact: true })).toBeVisible();
+  await expect(polymarket.getByText("$54,325.502759525960122368", { exact: true })).toBeVisible();
+  await expect(polymarket.getByText("$54,311.925493825970110464", { exact: true })).toBeVisible();
+  await expect(page.getByTestId("combined-payout")).toContainText("$0 + $0");
+  await expect(jupiter.getByRole("link", { name: "Closing price and outcome transaction" })).toHaveAttribute("href", /\/tx\/2ocDJbT2/);
+  await expect(polymarket.getByRole("link", { name: "Payout transaction" })).toHaveAttribute("href", /\/tx\/0x0e6972e1/);
+  await expect(page.getByRole("button", { name: /connect wallet/i })).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+
+  await page.getByRole("link", { name: "Try a different Jupiter market" }).click();
+  await expect(jupiter.getByRole("alert")).toContainText("This transaction belongs to a different Jupiter Forecast market.");
+  await expect(polymarket.getByText("DOWN", { exact: true })).toHaveCount(2);
+  await expect(page.getByTestId("combined-payout")).toHaveCount(0);
+
+  await page.getByLabel("Polymarket payout hash").fill("0xee5766e51c8d0a83d4511285bff7a9a2abd16e36ba7bbcc978769fbc63245cc1");
+  await page.getByRole("button", { name: "Check Polymarket transaction" }).click();
+  await expect(polymarket.getByRole("alert")).toContainText("This transaction belongs to a different Polymarket condition.");
+  await expect(jupiter.getByText("UP", { exact: true })).toHaveCount(2);
+  await expect(page.getByTestId("combined-payout")).toHaveCount(0);
+
+  await page.getByRole("link", { name: "Restore the reference transactions" }).click();
+  await expect(page.getByTestId("combined-payout")).toBeVisible();
+});

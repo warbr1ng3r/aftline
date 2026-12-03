@@ -23,7 +23,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
               <Link href="/create">Create</Link>
               <Link href="/#open-receipt">Open receipt</Link>
             </nav>
-            <span className="network"><span aria-hidden="true" /> Solana devnet</span>
+            <span className="network"><span aria-hidden="true" /> PREDICT devnet</span>
           </div>
         </header>
         {children}
