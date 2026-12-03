@@ -316,14 +316,13 @@ legend { font-size: .87rem; font-weight: 650; margin-bottom: .45rem; }
 .rule-source { color: var(--accent); font-size: .74rem; }
 .implication { background: linear-gradient(140deg, #1a1428, var(--surface) 76%); border-color: #3a2a50; }
 .implication p, .forecast-note { color: var(--muted); font-size: .87rem; margin: .65rem 0 0; }
-.boundary-diagram { display: grid; gap: .55rem; margin-top: .8rem; }
-.boundary-diagram > div { display: grid; grid-template-columns: 5.3rem minmax(1.75rem, 1fr) 2.4rem; gap: .36rem; align-items: center; font-size: .75rem; }
-.boundary-diagram span { color: var(--muted); }
-.boundary-diagram strong { text-align: right; font-size: .71rem; }
-.boundary-diagram i { position: relative; display: block; height: 10px; border-bottom: 1px solid #434253; }
-.boundary-diagram i::after { position: absolute; content: ""; right: 0; top: 3px; height: 7px; }
-.point-sample::after { width: 7px; border-radius: 50%; background: var(--accent); }
-.average-sample::after { width: 65%; border-right: 1px solid var(--purple); background: linear-gradient(90deg, #332050, var(--sol-purple)); }
+.reference-note { margin: .65rem 0 0; color: var(--muted); font-size: .78rem; }
+.position-check { margin-top: .7rem; }
+.position-check summary { color: var(--text); cursor: pointer; font-size: .86rem; font-weight: 680; }
+.position-check .choices { margin-top: .65rem; }
+.position-check .choice { padding: .44rem .3rem; font-size: .79rem; }
+.position-check strong { color: var(--text); }
+.position-check .position-result strong { color: var(--accent); }
 .combined-amount { display: block; margin-top: .55rem; color: var(--purple); font-variant-numeric: tabular-nums; font-size: clamp(1.48rem, 3vw, 2.3rem); line-height: 1.2; }
 .venue-grid { gap: .7rem; margin: .7rem 0; }
 .venue-chain { font-size: .67rem; letter-spacing: .075em; font-weight: 700; }

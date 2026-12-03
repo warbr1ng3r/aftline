@@ -15,7 +15,9 @@ Open [the local app](http://localhost:3000). Import a PREDICT account address, n
 
 **Try a real market** replays the outcome check for two finalized devnet markets. The replay evaluates the committed rule against the evidence included in the original settlement memo. The linked receipt independently checks that evidence against Solana or Coinbase.
 
-[Compare BTC settlements](https://settlement-check-tau.vercel.app/compare) accepts a Jupiter Forecast or international Polymarket BTC 15-minute link. It finds the counterpart for the same UTC window and shows spot and 60-second TWAP rules before close. Keep the public page open for finalized payout verification. The transaction checks reject evidence from another market.
+[Compare BTC settlements](https://settlement-check-tau.vercel.app/compare) accepts a Jupiter Forecast or international Polymarket BTC 15-minute link. Before close, select the two opposing positions to see the settlement combination that would pay zero on both. Keep the public page open to see how many positions pay out after both settlements are verified. The transaction checks reject evidence from another market.
+
+The default comparison opens a saved receipt from finalized mainnet records for the December 3, 2026, 16:15–16:30 UTC window. **Recheck on-chain evidence** reruns both verifiers. Imported markets and submitted transaction proofs always use network data.
 
 [Watch the walkthrough](https://settlement-check-tau.vercel.app/walkthrough) to see Jupiter settle UP and Polymarket settle DOWN for the same December 3, 2026, 16:15–16:30 UTC window. The video shows the price inputs, finalized payouts, and rejection of a transaction from a different market.
 

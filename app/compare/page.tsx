@@ -2,8 +2,10 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { forecastExample, importForecastPair, type ForecastPair } from "@/lib/forecast-market";
 import { foreignExamples, replayJupiter, replayPolymarket, verifyPolymarketWindow } from "@/lib/forecast-receipt";
+import { forecastReference, forecastReferencePayout } from "@/lib/forecast-reference";
 import { ReviewError } from "@/lib/review-error";
 import { CopyLink } from "../receipts/_components/copy-link";
+import { PositionCheck } from "./position-check";
 import { WindowClock } from "./window-clock";
 
 export const dynamic = "force-dynamic";
@@ -96,7 +98,7 @@ function shareUrl(link?: string, override?: { jupiter?: string; polymarket?: str
 const time = (seconds: number) => new Date(seconds * 1_000).toISOString().slice(11, 16);
 
 export default async function ComparePage({ searchParams }: {
-  searchParams: Promise<{ market?: string | string[]; jupiter?: string | string[]; polymarket?: string | string[] }>;
+  searchParams: Promise<{ market?: string | string[]; jupiter?: string | string[]; polymarket?: string | string[]; recheck?: string | string[] }>;
 }) {
   const query = await searchParams;
   const now = Math.floor(Date.now() / 1_000);
@@ -114,11 +116,18 @@ export default async function ComparePage({ searchParams }: {
   }
   const scope = pair;
   const closed = scope !== undefined && now >= scope.closesAt;
-  const [sol, poly, rule]: [Status, Status, { source: string; conflict?: boolean }] = scope ? await Promise.all([
+  const testing = query.jupiter !== undefined || query.polymarket !== undefined;
+  const recheck = query.recheck === "1";
+  const isReference = link === undefined && !testing;
+  const showingReference = closed && isReference && !recheck;
+  const [sol, poly, rule]: [Status, Status, { source: string; conflict?: boolean }] = showingReference ? [
+    { evidence: forecastReference.jupiter }, { evidence: forecastReference.polymarket },
+    { source: "Saved receipt from finalized mainnet records." },
+  ] : scope ? await Promise.all([
     closed || query.jupiter !== undefined
       ? check(() => replayJupiter(scope, Array.isArray(query.jupiter) ? "" : jupiter)) : {},
     closed || query.polymarket !== undefined
-      ? check(() => replayPolymarket(scope, Array.isArray(query.polymarket) ? "" : polymarket)) : {},
+      ? check(() => replayPolymarket(scope, isReference ? forecastReferencePayout : Array.isArray(query.polymarket) ? "" : polymarket)) : {},
     !closed ? verifyPolymarketWindow(scope)
       .then(() => ({ source: "Both windows confirmed on-chain. Polymarket publishes the TWAP rule for this condition." }))
       .catch(error => error instanceof ReviewError && error.status < 500
@@ -126,13 +135,13 @@ export default async function ComparePage({ searchParams }: {
         : { source: "Jupiter window confirmed on Solana. Polymarket rule shown from the market listing." })
       : { source: "Settlement evidence for each venue is shown below." },
   ]) : [{}, {}, { source: "" }];
-  const verified = !!(sol.evidence && poly.evidence);
-  const different = verified && sol.evidence?.outcome !== poly.evidence?.outcome;
-  const mode = !scope ? "Pair unavailable" : rule.conflict ? "Pair contested" : verified ? "Payouts verified" :
+  const outcomes = sol.evidence && poly.evidence ? { jupiter: sol.evidence.outcome, polymarket: poly.evidence.outcome } : undefined;
+  const different = outcomes && outcomes.jupiter !== outcomes.polymarket;
+  const mode = !scope ? "Pair unavailable" : rule.conflict ? "Pair contested" : outcomes ? "Payouts verified" :
     sol.rejected || poly.rejected ? "Proof rejected" : closed ? "Awaiting proof" :
     now < scope.opensAt ? "Scheduled" : "Live window";
   const cleanLink = shareUrl(link);
-  const testing = query.jupiter !== undefined || query.polymarket !== undefined;
+  const retryLink = recheck && link === undefined ? "/compare?recheck=1" : cleanLink;
 
   return <main className="shell terminal">
     <header className="terminal-intro">
@@ -160,27 +169,26 @@ export default async function ComparePage({ searchParams }: {
           <strong className={["Payouts verified", "Live window"].includes(mode) ? "live-status" : "pending-status"}>{mode}</strong></div>
         <div className="strip-tools">
           <WindowClock opensAt={scope.opensAt} closesAt={scope.closesAt} serverTime={now}
-            waiting={!verified && !testing && !rule.conflict && !sol.rejected && !poly.rejected} />
+            waiting={!outcomes && !testing && !rule.conflict && !sol.rejected && !poly.rejected} />
           {!testing && <CopyLink />}
         </div>
       </section>
+      {showingReference && <p className="reference-note">
+        Saved mainnet receipt · <Link href="/compare?recheck=1" prefetch={false}>Recheck on-chain evidence ↗</Link>
+      </p>}
+      {isReference && recheck && <p className="reference-note"><Link href="/compare">Open saved receipt ↗</Link></p>}
       {rule.conflict ? <p className="notice error" role="alert">{rule.source} This pair could not be verified.</p> : <div className="terminal-rules">
         <Rules ruleSource={rule.source} />
         <section className="panel implication">
-          <h2>{verified ? "Contract payouts" : "Position comparison"}</h2>
+          <h2>{outcomes ? "Contract payouts" : "Position comparison"}</h2>
           {different ? <div data-testid="combined-payout">
             <strong className="combined-amount">$0 + $0</strong>
-            <p>Jupiter {sol.evidence?.outcome === "UP" ? "DOWN" : "UP"} and Polymarket {poly.evidence?.outcome === "UP" ? "DOWN" : "UP"} would both pay zero in this window.</p>
-          </div> : verified ? <div>
-            <strong className="combined-amount">{sol.evidence?.outcome} / {poly.evidence?.outcome}</strong>
+            <p>Jupiter {outcomes.polymarket} and Polymarket {outcomes.jupiter} would both pay zero in this window.</p>
+          </div> : outcomes ? <div>
+            <strong className="combined-amount">{outcomes.jupiter} / {outcomes.polymarket}</strong>
             <p>The outcomes agree in this window. The price inputs differ.</p>
-          </div> : <>
-            <div className="boundary-diagram" aria-label="Jupiter samples one price. Polymarket averages a sixty-second window.">
-              <div><span>Jupiter</span><i className="point-sample" aria-hidden="true" /><strong>Spot</strong></div>
-              <div><span>Polymarket</span><i className="average-sample" aria-hidden="true" /><strong>60 s</strong></div>
-            </div>
-            <p>Two opposing positions can both pay zero.</p>
-          </>}
+          </div> : null}
+          <PositionCheck key={scope.jupiter.market} outcomes={outcomes} />
         </section>
       </div>}
       <div className="review-grid venue-grid">
@@ -189,7 +197,7 @@ export default async function ComparePage({ searchParams }: {
         <VenueCard name="Polymarket" chain="POLYGON MAINNET" result={poly} closed={closed}
           marketUrl={`https://polymarket.com/event/${scope.polymarket.slug}`} />
       </div>
-      {!verified && closed && <p className="refresh-proofs"><a href={cleanLink}>Refresh finalized proofs ↗</a></p>}
+      {!outcomes && closed && <p className="refresh-proofs"><a href={retryLink}>Refresh finalized proofs ↗</a></p>}
       {closed && <section className="panel terminal-advanced" aria-labelledby="check-foreign-transaction">
         <h2 id="check-foreign-transaction">Check a settlement transaction</h2>
         <div className="transaction-grid">

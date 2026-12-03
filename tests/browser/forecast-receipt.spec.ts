@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-test("rebuilds the public BTC receipt and rejects another market’s transactions", async ({ page }) => {
+test("opens the saved BTC receipt, compares positions, and rejects another market’s transactions", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 800 });
   await page.goto("/");
   await page.getByRole("link", { name: "Compare BTC settlements" }).click();
@@ -15,12 +15,20 @@ test("rebuilds the public BTC receipt and rejects another market’s transaction
   await expect(polymarket.getByText("$54,325.502759525960122368", { exact: true })).toBeVisible();
   await expect(polymarket.getByText("$54,311.925493825970110464", { exact: true })).toBeVisible();
   await expect(page.getByTestId("combined-payout")).toContainText("$0 + $0");
+  await expect(page.getByText("Saved mainnet receipt", { exact: false })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Recheck on-chain evidence" })).toHaveAttribute("href", "/compare?recheck=1");
+  await page.getByText("Check opposing positions", { exact: true }).click();
+  await expect(page.getByText("0 of 2 positions pay out")).toBeVisible();
+  await page.getByRole("button", { name: "Jupiter UP", exact: true }).click();
+  await expect(page.getByText("2 of 2 positions pay out")).toBeVisible();
+  await expect(page.getByText("Both pay zero if Jupiter settles DOWN and Polymarket settles UP.")).toBeVisible();
   await expect(jupiter.getByRole("link", { name: "Closing price and outcome transaction" })).toHaveAttribute("href", /\/tx\/2ocDJbT2/);
   await expect(polymarket.getByRole("link", { name: "Payout transaction" })).toHaveAttribute("href", /\/tx\/0x0e6972e1/);
   await expect(page.getByRole("button", { name: /connect wallet/i })).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 
   await page.getByRole("link", { name: "Try a different Jupiter market" }).click();
+  await expect(page.getByText("Saved mainnet receipt", { exact: false })).toHaveCount(0);
   await expect(jupiter.getByRole("alert")).toContainText("This transaction belongs to a different Jupiter Forecast market.");
   await expect(polymarket.getByText("DOWN", { exact: true })).toHaveCount(2);
   await expect(page.getByTestId("combined-payout")).toHaveCount(0);
@@ -42,6 +50,7 @@ test("imports an exact finalized pair from either venue", async ({ page }) => {
   await page.getByRole("textbox", { name: "Market link" }).fill(polygonMarket);
   await page.getByRole("button", { name: "Find matching market" }).click();
   await expect(page.getByText("Payouts verified", { exact: true })).toBeVisible();
+  await expect(page.getByText("Saved mainnet receipt", { exact: false })).toHaveCount(0);
   await expect(page.getByRole("region", { name: "Matched UTC window" })).toContainText("19:00–19:15");
   const sol = page.getByRole("region", { name: "Jupiter Forecast" });
   await expect(sol.getByRole("link", { name: "Open market" })).toHaveAttribute("href", jupiterMarket);
