@@ -1,4 +1,5 @@
-import { address, createSolanaRpc } from "@solana/kit";
+import { address, createSolanaRpc, isSolanaError, SOLANA_ERROR__RPC__TRANSPORT_HTTP_ERROR } from "@solana/kit";
+import { setTimeout as delay } from "node:timers/promises";
 import { PM_AMM_PROGRAM_ADDRESS } from "./predict-generated/programs";
 import { ReviewError } from "./review-error";
 
@@ -14,6 +15,32 @@ let networkCheck: Promise<void> | undefined;
 
 export function rpcRequest() {
   return { abortSignal: AbortSignal.timeout(10_000) };
+}
+
+export function devnetReader() {
+  const deadline = Date.now() + 28_000;
+  let retries = 2;
+  return async function read<T>(request: { send(options: { abortSignal: AbortSignal }): Promise<T> }) {
+    for (;;) {
+      try {
+        const remaining = Math.max(1, deadline - Date.now());
+        return await request.send({ abortSignal: AbortSignal.timeout(Math.min(remaining, 10_000)) });
+      } catch (error) {
+        if (!isSolanaError(error, SOLANA_ERROR__RPC__TRANSPORT_HTTP_ERROR) || error.context.statusCode !== 429) throw error;
+        const header = error.context.headers.get("Retry-After")?.trim() ?? "";
+        const now = Date.now();
+        const seconds = /^\d+$/.test(header) ? Number(header) : Math.ceil((Date.parse(header) - now) / 1_000);
+        const wait = Number.isSafeInteger(seconds) ? Math.max(0, seconds) : 1;
+        if (retries === 0 || now + wait * 1_000 + 2_000 >= deadline) {
+          const retryAfter = Math.max(1, wait);
+          const unit = retryAfter === 1 ? "second" : "seconds";
+          throw new ReviewError(503, `Solana devnet is rate-limiting requests. Try again in ${retryAfter} ${unit}.`, retryAfter);
+        }
+        retries -= 1;
+        await delay(wait * 1_000);
+      }
+    }
+  };
 }
 
 export async function getDevnetRpc() {

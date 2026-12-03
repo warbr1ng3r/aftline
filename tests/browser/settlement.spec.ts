@@ -32,6 +32,21 @@ test("replays both sides on two finalized markets without a wallet", async ({ pa
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
 
+test("audits a verified market and an external resolution without a wallet", async ({ page }) => {
+  test.skip(process.env.SETTLEMENT_E2E_RPC_KIND === "fork", "These finalized markets live on public devnet.");
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.goto("/audit");
+  await page.getByRole("link", { name: "Example with recorded evidence" }).click();
+  await expect(page.getByText("Outcome matches the source")).toBeVisible();
+  await expect(page.getByText("The recorded snapshot matches the source.")).toBeVisible();
+  await page.getByRole("link", { name: "AutoCall example" }).click();
+  await expect(page.getByRole("heading", { name: "AC SOL>70.87 @1795859551" })).toBeVisible();
+  await expect(page.getByText("This market’s rule cannot be recalculated here.")).toBeVisible();
+  await expect(page.getByText("No evidence memo in this transaction.")).toBeVisible();
+  await expect(page.getByRole("link", { name: "View the resolve transaction" })).toHaveAttribute("href", /\/tx\/3FimoVug/);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});
+
 type Registration = { register(wallet: unknown): void };
 declare global {
   interface Window {

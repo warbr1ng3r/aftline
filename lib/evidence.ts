@@ -5,7 +5,7 @@ import {
   SOLANA_ERROR__JSON_RPC__SERVER_ERROR_SLOT_SKIPPED,
 } from "@solana/kit";
 import { candleStart, candleUrl, fetchCandle, priceUnits, type CoinbasePair, type PriceEvidence } from "./coinbase";
-import { explorerUrl, getDevnetRpc, rpcRequest } from "./devnet";
+import { devnetReader, explorerUrl, getDevnetRpc } from "./devnet";
 import { ReviewError } from "./review-error";
 
 export type Outcome = "YES" | "NO";
@@ -109,21 +109,22 @@ export function readBlockEvidence(values: unknown, rule: SlotRule): BlockEvidenc
 
 async function fetchSlotEvidence(rule: SlotRule): Promise<BlockEvidence> {
   const rpc = await getDevnetRpc();
+  const read = devnetReader();
   const target = BigInt(rule.targetSlot);
-  const [witness] = await rpc.getBlocksWithLimit(target, 1, { commitment: "finalized" }).send(rpcRequest());
+  const [witness] = await read(rpc.getBlocksWithLimit(target, 1, { commitment: "finalized" }));
   if (witness === undefined) {
     throw new ReviewError(409, "Waiting for a finalized block at or after the target slot.");
   }
   const config = { commitment: "finalized", rewards: false, maxSupportedTransactionVersion: 1 } as const;
   const needCount = rule.kind === "transaction-count" && witness === target;
   if (needCount) {
-    const block = await rpc.getBlock(witness, { ...config, transactionDetails: "signatures" }).send(rpcRequest());
+    const block = await read(rpc.getBlock(witness, { ...config, transactionDetails: "signatures" }));
     if (!block) throw new ReviewError(503, "The finalized block is temporarily unavailable.");
     return readBlockEvidence([
       witness.toString(), block.parentSlot.toString(), block.blockhash, block.signatures.length,
     ], rule);
   }
-  const block = await rpc.getBlock(witness, { ...config, transactionDetails: "none" }).send(rpcRequest());
+  const block = await read(rpc.getBlock(witness, { ...config, transactionDetails: "none" }));
   if (!block) throw new ReviewError(503, "The finalized block is temporarily unavailable.");
   return readBlockEvidence([witness.toString(), block.parentSlot.toString(), block.blockhash, null], rule);
 }
@@ -145,11 +146,12 @@ function readClosingEvidence(values: unknown, rule: ClosingBlockRule): ClosingBl
 
 async function fetchClosingEvidence(rule: ClosingBlockRule, approved?: ClosingBlockEvidence) {
   const rpc = await getDevnetRpc();
+  const read = devnetReader();
   const commitment = "finalized" as const;
   const config = { commitment, rewards: false, maxSupportedTransactionVersion: 1 } as const;
-  const firstSlot = async (slot: bigint) => (await rpc.getBlocksWithLimit(slot, 1, { commitment }).send(rpcRequest()))[0];
+  const firstSlot = async (slot: bigint) => (await read(rpc.getBlocksWithLimit(slot, 1, { commitment })))[0];
   const blockTime = async (slot: bigint) => {
-    const time = await rpc.getBlockTime(slot).send(rpcRequest());
+    const time = await read(rpc.getBlockTime(slot));
     if (time == null) throw new ReviewError(503, "A finalized Solana block timestamp is unavailable.");
     return Number(time);
   };
@@ -169,7 +171,7 @@ async function fetchClosingEvidence(rule: ClosingBlockRule, approved?: ClosingBl
     witness = BigInt(approved.witnessSlot);
   } else {
     let low = BigInt(rule.anchorSlot);
-    const finalized = await rpc.getSlot({ commitment }).send(rpcRequest());
+    const finalized = await read(rpc.getSlot({ commitment }));
     const tipTime = await blockTime(finalized);
     let high = finalized;
     if (low >= high || tipTime < rule.endsAt) {
@@ -195,8 +197,8 @@ async function fetchClosingEvidence(rule: ClosingBlockRule, approved?: ClosingBl
     throw new ReviewError(409, "Waiting for a finalized child block after trading closes.");
   }
   const [boundary, block] = await Promise.all([
-    rpc.getBlock(parent, { ...config, transactionDetails: "none" }).send(rpcRequest()),
-    rpc.getBlock(witness, { ...config, transactionDetails: "signatures" }).send(rpcRequest()),
+    read(rpc.getBlock(parent, { ...config, transactionDetails: "none" })),
+    read(rpc.getBlock(witness, { ...config, transactionDetails: "signatures" })),
   ]);
   if (boundary?.blockTime == null || block?.blockTime == null || block.parentSlot !== parent) {
     throw new ReviewError(503, "The finalized closing block is temporarily unavailable.");
@@ -207,7 +209,7 @@ async function fetchClosingEvidence(rule: ClosingBlockRule, approved?: ClosingBl
   ], rule);
 }
 
-const closingChecks = new Map<string, Promise<ClosingBlockEvidence>>();
+const closingChecks = new Map<string, { evidence?: ClosingBlockEvidence; pending?: Promise<ClosingBlockEvidence> }>();
 
 export function fetchEvidence(rule: Rule, approved?: Evidence): Promise<Evidence> {
   if (rule.kind === "coinbase-price") return fetchCandle(rule.pair, candleStart(rule.endsAt));
@@ -215,16 +217,16 @@ export function fetchEvidence(rule: Rule, approved?: Evidence): Promise<Evidence
   if (approved && "parentTime" in approved) return fetchClosingEvidence(rule, approved);
 
   const key = `${rule.anchorSlot}:${rule.endsAt}`;
-  const existing = closingChecks.get(key);
-  // Reuse the slot search, but require a fresh read of those blocks before signing.
-  if (existing) return existing.then(witness => fetchClosingEvidence(rule, witness));
-  if (closingChecks.size >= 24) closingChecks.delete(closingChecks.keys().next().value!);
-  const check = fetchClosingEvidence(rule).catch(error => {
-    if (closingChecks.get(key) === check) closingChecks.delete(key);
-    throw error;
-  });
-  closingChecks.set(key, check);
-  return check;
+  const entry = closingChecks.get(key) ?? {};
+  if (entry.pending) return entry.pending;
+  if (closingChecks.size >= 24 && !closingChecks.has(key)) closingChecks.delete(closingChecks.keys().next().value!);
+  closingChecks.set(key, entry);
+  // Share concurrent reads. Reuse located slots for the next fresh read.
+  entry.pending = fetchClosingEvidence(rule, entry.evidence).then(evidence => {
+    entry.evidence = evidence;
+    return evidence;
+  }).finally(() => { entry.pending = undefined; });
+  return entry.pending;
 }
 
 export function calculateOutcome(rule: Rule, evidence: Evidence): Outcome {

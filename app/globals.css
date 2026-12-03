@@ -117,6 +117,8 @@ input::placeholder { color: #5a6c64; }
 .action-link { display: inline-flex; align-items: center; text-decoration: none; }
 .action-link:hover { text-decoration: none; }
 .home-actions { display: flex; flex-wrap: wrap; gap: .55rem; margin-bottom: 1.15rem; }
+.audit-examples { display: flex; flex-wrap: wrap; gap: .75rem; margin-top: .75rem; }
+.audit-summary { margin-top: 1rem; }
 .walkthrough-video {
   display: block;
   width: 100%;

@@ -32,7 +32,10 @@ export async function readJsonBody(req: Request): Promise<Record<string, unknown
 }
 
 export function responseError(error: unknown) {
-  if (error instanceof ReviewError) return Response.json({ error: error.message }, { status: error.status });
+  if (error instanceof ReviewError) {
+    const headers = error.retryAfter === undefined ? undefined : { "Retry-After": String(error.retryAfter) };
+    return Response.json({ error: error.message }, { status: error.status, headers });
+  }
   console.error("Settlement request failed", isSolanaError(error)
     ? { name: error.name, code: error.context.__code }
     : { name: error instanceof Error ? error.name : "UnknownError" });

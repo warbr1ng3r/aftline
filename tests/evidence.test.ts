@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { SolanaError, SOLANA_ERROR__RPC__TRANSPORT_HTTP_ERROR } from "@solana/kit";
 import { fetchCandle } from "../lib/coinbase";
-import { DEVNET_GENESIS } from "../lib/devnet";
+import { devnetReader, DEVNET_GENESIS } from "../lib/devnet";
+import { responseError } from "../lib/http";
 import {
   calculateOutcome,
   evidenceDigest,
@@ -99,12 +101,32 @@ test("rechecks the finalized block before returning cached closing evidence", as
     return Response.json({ jsonrpc: "2.0", id, result });
   });
 
-  const first = await fetchEvidence(rule);
+  const [first, concurrent] = await Promise.all([fetchEvidence(rule), fetchEvidence(rule)]);
+  assert.deepEqual(concurrent, first);
   available = false;
   await assert.rejects(fetchEvidence(rule), /finalized closing block is temporarily unavailable/);
   available = true;
   assert.deepEqual(await fetchEvidence(rule), first);
   assert.equal(searches, 1);
+});
+
+test("retries briefly rate-limited devnet reads and exposes longer Retry-After to the operator", async () => {
+  const rateLimit = (seconds: string) => new SolanaError(SOLANA_ERROR__RPC__TRANSPORT_HTTP_ERROR, {
+    headers: new Headers({ "Retry-After": seconds }), message: "Too Many Requests", statusCode: 429,
+  });
+  let attempts = 0;
+  const read = devnetReader();
+  assert.equal(await read({ async send() {
+    attempts += 1;
+    if (attempts === 1) throw rateLimit("0");
+    return "fresh evidence";
+  } }), "fresh evidence");
+  assert.equal(attempts, 2);
+
+  const response = await read({ async send() { throw rateLimit("45"); } }).catch(responseError);
+  assert.equal(response.status, 503);
+  assert.equal(response.headers.get("Retry-After"), "45");
+  assert.match((await response.json()).error, /Try again in 45 seconds/);
 });
 
 test("commits an exact Coinbase minute and compares prices at full decimal precision", () => {

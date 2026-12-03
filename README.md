@@ -17,6 +17,8 @@ Open [the local app](http://localhost:3000). Import a PREDICT account address, n
 
 [Watch the one-minute walkthrough](https://settlement-check-tau.vercel.app/walkthrough) for the blocked outcome, matching outcome, and public receipt.
 
+**Audit a settled market** accepts an address, market ID, or devnet link. The audit shows the outcome from the finalized PREDICT account, separately recalculates supported rules, and identifies the evidence memo when it finds the resolve transaction in recent history. It can show an external settlement even when its rule cannot be recalculated. The signed receipt remains the proof for the evidence recorded at the time of resolution.
+
 On that historical receipt, **Test this rule** runs the same observation checks used to verify the receipt. The actual update passes. The simulated cases demonstrate how an early timestamp or a different feed is rejected. The recorded settlement and its transaction links stay visible throughout.
 
 Set the optional values from [the environment example](.env.example) in `.env.local` for the web app. Keep custom RPC credentials on the server.

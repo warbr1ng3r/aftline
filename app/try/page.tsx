@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { calculateOutcome, observationLabel, parseRule, readEvidenceMemo, ruleLabel, sourceUrl } from "@/lib/evidence";
 import { OutcomeReplay, type ReplayMarket } from "./outcome-replay";
 
@@ -48,6 +49,7 @@ export default function TryMarketPage() {
         <p>Replay the pre-sign check on a finalized PREDICT market. You can try either outcome without a wallet.</p>
       </div>
       <OutcomeReplay markets={markets} />
+      <p className="example-link"><Link href="/audit">Audit another settled market without a wallet ↗</Link></p>
     </main>
   );
 }
