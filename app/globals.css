@@ -117,6 +117,15 @@ input::placeholder { color: #5a6c64; }
 .action-link { display: inline-flex; align-items: center; text-decoration: none; }
 .action-link:hover { text-decoration: none; }
 .home-actions { display: flex; flex-wrap: wrap; gap: .55rem; margin-bottom: 1.15rem; }
+.walkthrough-video {
+  display: block;
+  width: 100%;
+  margin-bottom: 1rem;
+  aspect-ratio: 8 / 5;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
 .text-button { color: var(--accent); border: 0; padding: 0; background: transparent; text-align: left; font-size: .875rem; font-weight: 675; }
 .text-button:hover:not(:disabled) { text-decoration: underline; }
 .import-panel .text-button { margin-top: .75rem; }

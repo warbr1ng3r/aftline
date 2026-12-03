@@ -15,6 +15,8 @@ Open [the local app](http://localhost:3000). Import a PREDICT account address, n
 
 **Try a real market** replays the outcome check for two finalized devnet markets. The replay evaluates the committed rule against the evidence included in the original settlement memo. The linked receipt independently checks that evidence against Solana or Coinbase.
 
+[Watch the one-minute walkthrough](https://settlement-check-tau.vercel.app/walkthrough) for the blocked outcome, matching outcome, and public receipt.
+
 On that historical receipt, **Test this rule** runs the same observation checks used to verify the receipt. The actual update passes. The simulated cases demonstrate how an early timestamp or a different feed is rejected. The recorded settlement and its transaction links stay visible throughout.
 
 Set the optional values from [the environment example](.env.example) in `.env.local` for the web app. Keep custom RPC credentials on the server.
