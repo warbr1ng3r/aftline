@@ -274,7 +274,7 @@ export default function ReviewDesk({ example, initialMarket, initialAddress }: {
         <button className="text-button" type="button" disabled={busy} onClick={() => { setInput(example); void importMarket(example); }}>Load an example market ↗</button>
       </section>
 
-      {error && <p className="notice error" role="alert">{error}</p>}
+      {error && !market && <p className="notice error" role="alert">{error}</p>}
       <MarketQueue current={market} disabled={busy || Boolean(pending)} onOpen={address => {
         setInput(address);
         void importMarket(address);
@@ -362,6 +362,7 @@ export default function ReviewDesk({ example, initialMarket, initialAddress }: {
               {status === "lookup" ? "Searching…" : "Find public receipt"}
             </button>
           </div> : <p className="empty">Choose YES or NO when a market with a supported rule is imported.</p>}
+          {error && market && <p className="notice error" role="alert">{error}</p>}
           {pending && <div className="notice subtle" aria-live="polite">
             <p>{submissionStatus}</p>
             <div className="wallet-options">

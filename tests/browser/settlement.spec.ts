@@ -246,7 +246,12 @@ test("creates and funds a market from the organizer interface", async ({ browser
   const rpc = await getDevnetRpc();
   const { value: balance } = await rpc.getTokenAccountBalance(vault, { commitment: "finalized" }).send(rpcRequest());
   expect(balance.amount).toBe("5000000");
+  await page.setViewportSize({ width: 390, height: 800 });
   await page.getByRole("button", { name: "NO", exact: true }).click();
+  const checkOutcome = page.getByRole("button", { name: "Check proposed outcome" });
+  await checkOutcome.evaluate(button => button.scrollIntoView({ block: "center" }));
+  await checkOutcome.click();
+  await expect(page.getByRole("alert").filter({ hasText: "The market is still open." })).toBeInViewport();
   await page.getByText("Private draft", { exact: true }).click();
   await page.getByLabel("Review note").fill("Recheck the observed transaction count.");
   await page.getByRole("button", { name: "Save draft" }).click();
