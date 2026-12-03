@@ -7,7 +7,7 @@ import { ReviewError } from "@/lib/review-error";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = {
-  title: "Audit a PREDICT market · Settlement Check",
+  title: "Audit a PREDICT market · Aftline",
   description: "Compare a finalized PREDICT outcome with the market’s published rule and the evidence recorded on Solana.",
 };
 

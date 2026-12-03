@@ -2,8 +2,8 @@ import type { Metadata } from "next";
 import Link from "next/link";
 
 export const metadata: Metadata = {
-  title: "Video walkthrough · Settlement Check",
-  description: "See Settlement Check block an incorrect outcome, audit an external settlement, and follow a PREDICT payout.",
+  title: "Video walkthrough · Aftline",
+  description: "See Aftline block an incorrect outcome, audit an external settlement, and follow a PREDICT payout.",
 };
 
 const mismatchMarket = "123TEzCivYhQo7yjdRbijB2Jk1ZMsaxbNsm3TUeJthAg";
@@ -16,11 +16,11 @@ export default function WalkthroughPage() {
   return (
     <main className="shell receipt-shell">
       <div className="intro">
-        <h1>Settlement Check walkthrough</h1>
+        <h1>Aftline walkthrough</h1>
       </div>
       <video
         className="walkthrough-video"
-        aria-label="Settlement Check product walkthrough"
+        aria-label="Aftline product walkthrough"
         controls
         playsInline
         preload="metadata"

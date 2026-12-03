@@ -1,4 +1,4 @@
-# Settlement Check
+# Aftline
 
 Review PREDICT market outcomes before the authority signs. A public receipt ties the final outcome to the evidence and the finalized Solana transaction.
 
@@ -15,7 +15,7 @@ Open [the local app](http://localhost:3000). Import a PREDICT account address, n
 
 **Try a real market** replays the outcome check for two finalized devnet markets. The replay evaluates the committed rule against the evidence included in the original settlement memo. The linked receipt independently checks that evidence against Solana or Coinbase.
 
-[Compare BTC settlements](https://settlement-check-tau.vercel.app/compare) replays one Jupiter Forecast and Polymarket window from finalized Solana and Polygon records. The public receipt shows the two price observations, recalculated outcomes, and transaction links. Use the transaction checks to confirm that a finalized settlement for another market is rejected.
+[Compare BTC settlements](https://settlement-check-tau.vercel.app/compare) accepts a Jupiter Forecast or international Polymarket BTC 15-minute link. It finds the counterpart for the same UTC window and shows spot and 60-second TWAP rules before close. Keep the public page open for finalized payout verification. The transaction checks reject evidence from another market.
 
 [Watch the walkthrough](https://settlement-check-tau.vercel.app/walkthrough) for the signing check, an independent audit, and a finalized devnet payout.
 
@@ -25,7 +25,7 @@ The [deliberate devnet mismatch](https://settlement-check-tau.vercel.app/audit?m
 
 ### Devnet trade and payout
 
-A separate test trader spent 1 mUSDC to buy 1.839660 NO tokens through PREDICT. Settlement Check blocked YES, verified the $65.17 closing price, and finalized NO. The trader claimed 1.839660 mUSDC through PREDICT, confirmed by the finalized collateral balance change.
+A separate test trader spent 1 mUSDC to buy 1.839660 NO tokens through PREDICT. Aftline blocked YES, verified the $65.17 closing price, and finalized NO. The trader claimed 1.839660 mUSDC through PREDICT, confirmed by the finalized collateral balance change.
 
 [Market creation](https://explorer.solana.com/tx/4iusnTrRp9DPe3hkWYAQ99iuwgPnwKzYhi8mg6VUqVcoCj1P6SQ2p2BSqtdGxKdQaL892uDfHXX3w2FMjw5LT3oF?cluster=devnet) · [PREDICT trade](https://explorer.solana.com/tx/5j2yDSN99amTMZ83C5CtF1UsVRbsFUMhFFbXr4mavmooRwbMEQTYFTxW62omdGuBtr4TLM7Hes476UVabLDxXacR?cluster=devnet) · [Settlement receipt](https://settlement-check-tau.vercel.app/receipts/33txPZLbz2oF33WB8Nn4LW7rsaRTpPM1VZvF2buYTM8QTJpE9VkGZxt2L8RWyc3Gxyiz4JYZbM9qtaCttThGyAze) · [PREDICT payout](https://explorer.solana.com/tx/Ws2TciA6YCyJPqG539tME2pJG4oaLxmdS7uHQp3akt4V3vUPm33k9mNVYSyvfzeWvTxFBcUZXBzzEgiFmarK1Lz?cluster=devnet)
 
@@ -37,7 +37,7 @@ Set the optional values from [the environment example](.env.example) in `.env.lo
 
 Open **Create a market** and connect a Wallet Standard wallet on devnet. Select a Solana transaction threshold or a Coinbase price threshold, set the close time, and enter initial liquidity in test mUSDC. The form shows the committed rule, cutoff and deposit amount before the wallet opens.
 
-Settlement Check simulates the transaction first. It creates the market and deposits initial liquidity in one transaction at an opening YES price of 50%. The server validates the signed instruction and deposit before broadcasting. If you reload while waiting for finalization, the same browser tab recovers the original signature. After finalization the market opens in the review workspace. A zero deposit creates an unseeded market. **Browse PREDICT markets** opens the protocol’s devnet trading app. [PREDICT Builder Kit](https://predict-pm-amm.dev/hackathon.md)
+Aftline simulates the transaction first. It creates the market and deposits initial liquidity in one transaction at an opening YES price of 50%. The server validates the signed instruction and deposit before broadcasting. If you reload while waiting for finalization, the same browser tab recovers the original signature. After finalization the market opens in the review workspace. A zero deposit creates an unseeded market. **Browse PREDICT markets** opens the protocol’s devnet trading app. [PREDICT Builder Kit](https://predict-pm-amm.dev/hackathon.md)
 
 Use **Track this market** in the review workspace to keep a queue of up to 20 markets in the current browser. **Refresh statuses** reads their finalized accounts in one request. Select a saved market to return to its rule or find its receipt.
 
@@ -72,7 +72,7 @@ Once the transaction finalizes, open the receipt by signature or use **Find publ
 
 A pending receipt or temporary RPC error triggers a short series of read-only retries on the same signature.
 
-The check applies to transactions sent through Settlement Check. A PREDICT authority using another client still exercises the permissions granted by the underlying program. The historical Pyth example is a separate, existing resolver flow. [PREDICT resolution instruction](https://github.com/sparkfun-labs/pm-amm/blob/main/anchor/programs/pm_amm/src/instructions/resolve_market.rs)
+The check applies to transactions sent through Aftline. A PREDICT authority using another client still exercises the permissions granted by the underlying program. The historical Pyth example is a separate, existing resolver flow. [PREDICT resolution instruction](https://github.com/sparkfun-labs/pm-amm/blob/main/anchor/programs/pm_amm/src/instructions/resolve_market.rs)
 
 ## Verify
 
@@ -106,7 +106,7 @@ SETTLEMENT_E2E_SUBMISSION_REPORT='.settlement/devnet-submissions/<signature>.jso
   pnpm test:e2e --grep 'verifies a saved public devnet submission'
 ```
 
-A completed Settlement Check run recorded YES for `SD2 SLOT 528674453 PRODUCED` in public devnet slot 528675981. Its receipt uses the same market account, finalized block witness, and transaction as the automated verification. [Market account](https://explorer.solana.com/address/ATCfJeK27Tnq859u5X2svhHruTHM96d9PgfZ8UTsRR2j?cluster=devnet) · [Finalized transaction](https://explorer.solana.com/tx/4nSiPn8Yvf2rkknFAKsL8mVDtY7TbCempPuaypUzi2mnDrgujZ7Bvth8PpHjeoKGQoKknb55x8LZ5PWpeQHCyaHN?cluster=devnet)
+A completed Aftline run recorded YES for `SD2 SLOT 528674453 PRODUCED` in public devnet slot 528675981. Its receipt uses the same market account, finalized block witness, and transaction as the automated verification. [Market account](https://explorer.solana.com/address/ATCfJeK27Tnq859u5X2svhHruTHM96d9PgfZ8UTsRR2j?cluster=devnet) · [Finalized transaction](https://explorer.solana.com/tx/4nSiPn8Yvf2rkknFAKsL8mVDtY7TbCempPuaypUzi2mnDrgujZ7Bvth8PpHjeoKGQoKknb55x8LZ5PWpeQHCyaHN?cluster=devnet)
 
 A second public run recorded NO for `SD2 SLOT 528700028 TX >= 100`. The finalized target block records 42 transactions. Its card and JSON receipt can be reopened by the finalized signature. [Witness block](https://explorer.solana.com/block/528700028?cluster=devnet) · [Finalized transaction](https://explorer.solana.com/tx/4CEqW5gQKqsbEzPwq1WEfhRK4NZre5ZZ9ZaYdWxN3ei1B3A3fvQUDyX8P7ZzAuYf5uUvJmXkp8QbNtTAdVCBRpvp?cluster=devnet)
 

@@ -4,7 +4,7 @@ import { calculateOutcome, observationLabel, parseRule, readEvidenceMemo, ruleLa
 import { OutcomeReplay, type ReplayMarket } from "./outcome-replay";
 
 export const metadata: Metadata = {
-  title: "Try a real market · Settlement Check",
+  title: "Try a real market · Aftline",
   description: "Replay a pre-sign outcome check using evidence from a finalized PREDICT market on Solana devnet.",
 };
 

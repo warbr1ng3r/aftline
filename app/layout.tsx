@@ -4,8 +4,8 @@ import Link from "next/link";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Settlement Check · PREDICT on Solana",
-  description: "Verify a PREDICT market outcome before signing and reproduce a finalized settlement.",
+  title: "Aftline · Prediction market proofs",
+  description: "Compare prediction-market rules and verify finalized outcomes on Solana and Polygon.",
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
@@ -15,15 +15,16 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         <header className="topbar">
           <div className="topbar-inner">
             <Link href="/" className="brand">
-              <span className="brand-mark" aria-hidden="true">✓</span>
-              Settlement<span>Check</span>
+              <span className="brand-mark" aria-hidden="true">A</span>
+              <span>Aftline</span>
             </Link>
             <nav aria-label="Primary">
-              <Link href="/">Review</Link>
-              <Link href="/create">Create</Link>
-              <Link href="/#open-receipt">Open receipt</Link>
+              <Link href="/compare" prefetch={false}>Compare</Link>
+              <Link href="/#predict-workspace">PREDICT</Link>
+              <Link href="/audit">Audit</Link>
+              <Link href="/#open-receipt">Receipts</Link>
             </nav>
-            <span className="network"><span aria-hidden="true" /> PREDICT devnet</span>
+            <span className="network"><span aria-hidden="true" /> Public chain data</span>
           </div>
         </header>
         {children}

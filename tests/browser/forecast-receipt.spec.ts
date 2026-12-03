@@ -4,7 +4,7 @@ test("rebuilds the public BTC receipt and rejects another market’s transaction
   await page.setViewportSize({ width: 320, height: 800 });
   await page.goto("/");
   await page.getByRole("link", { name: "Compare BTC settlements" }).click();
-  await expect(page.getByRole("heading", { name: "How two BTC markets settled" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "BTC settlement terminal" })).toBeVisible();
 
   const jupiter = page.getByRole("region", { name: "Jupiter Forecast" });
   const polymarket = page.getByRole("region", { name: "Polymarket" });
@@ -33,4 +33,23 @@ test("rebuilds the public BTC receipt and rejects another market’s transaction
 
   await page.getByRole("link", { name: "Restore the reference transactions" }).click();
   await expect(page.getByTestId("combined-payout")).toBeVisible();
+});
+
+test("imports an exact finalized pair from either venue", async ({ page }) => {
+  const polygonMarket = "https://polymarket.com/event/btc-updown-15m-1796324400";
+  const jupiterMarket = "https://jup.ag/prediction/BISON-3PZusMsKg8mEYurp3itWMYYe4VE3gdo1V3kg4LBLhrw7";
+  await page.goto("/compare");
+  await page.getByRole("textbox", { name: "Market link" }).fill(polygonMarket);
+  await page.getByRole("button", { name: "Find matching market" }).click();
+  await expect(page.getByText("Payouts verified", { exact: true })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Matched UTC window" })).toContainText("19:00–19:15");
+  const sol = page.getByRole("region", { name: "Jupiter Forecast" });
+  await expect(sol.getByRole("link", { name: "Open market" })).toHaveAttribute("href", jupiterMarket);
+  await expect(sol.getByRole("link", { name: "Closing price and outcome transaction" })).toHaveAttribute("href", /\/tx\/5ZRCcX7b/);
+  await page.getByRole("textbox", { name: "Market link" }).fill(jupiterMarket);
+  await page.getByRole("button", { name: "Find matching market" }).click();
+  await expect(page.getByText("Payouts verified", { exact: true })).toBeVisible();
+  const poly = page.getByRole("region", { name: "Polymarket" });
+  await expect(poly.getByRole("link", { name: "Open market" })).toHaveAttribute("href", polygonMarket);
+  await expect(poly.getByRole("link", { name: "Payout transaction" })).toHaveAttribute("href", /\/tx\/0xddd71319/);
 });

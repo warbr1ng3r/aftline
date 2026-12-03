@@ -1,16 +1,19 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { forecastExample, replayJupiter, replayPolymarket } from "@/lib/forecast-receipt";
+import { forecastExample, importForecastPair, type ForecastPair } from "@/lib/forecast-market";
+import { foreignExamples, replayJupiter, replayPolymarket, verifyPolymarketWindow } from "@/lib/forecast-receipt";
 import { ReviewError } from "@/lib/review-error";
 import { CopyLink } from "../receipts/_components/copy-link";
+import { WindowClock } from "./window-clock";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = {
-  title: "Verify BTC settlements · Settlement Check",
-  description: "Recalculate one BTC window on Jupiter Forecast and Polymarket from finalized Solana and Polygon records.",
+  title: "Compare BTC settlements · Aftline",
+  description: "Match Jupiter Forecast and Polymarket by the exact BTC window, compare their rules, and verify finalized payouts.",
 };
 
-type Evidence = Awaited<ReturnType<typeof replayJupiter>>;
+type Evidence = NonNullable<Awaited<ReturnType<typeof replayJupiter>>>;
+type Status = { evidence?: Evidence; message?: string; rejected?: boolean };
 
 function usd(amount: bigint) {
   const scale = 10n ** 18n;
@@ -19,9 +22,9 @@ function usd(amount: bigint) {
   return `$${dollars}${fraction ? `.${fraction}` : ""}`;
 }
 
-async function check(read: () => Promise<Evidence>) {
+async function check(read: () => Promise<Evidence | null>): Promise<Status> {
   try {
-    return { evidence: await read() };
+    return { evidence: (await read()) ?? undefined };
   } catch (error) {
     return {
       message: error instanceof ReviewError ? error.message : "The chain evidence could not be read. Try again shortly.",
@@ -30,111 +33,185 @@ async function check(read: () => Promise<Evidence>) {
   }
 }
 
-function VenueCard({ name, chain, source, details, result }: {
+function VenueCard({ name, chain, marketUrl, result, closed }: {
   name: string;
   chain: string;
-  source: string;
-  details: string;
-  result: Awaited<ReturnType<typeof check>>;
+  marketUrl: string;
+  result: Status;
+  closed: boolean;
 }) {
-  const evidence = result.evidence;
+  const { evidence } = result;
   return <section className="panel forecast-venue" aria-label={name}>
     <div className="forecast-venue-heading">
       <div>
-        <span className="tag">{chain}</span>
+        <span className="venue-chain">{chain}</span>
         <h2>{name}</h2>
       </div>
-      {evidence && <div className="verdict">
-        <span>Recorded winner</span>
-        <strong>{evidence.outcome}</strong>
-      </div>}
+      {evidence && <span className={`outcome outcome-${evidence.outcome.toLowerCase()}`}>{evidence.outcome}</span>}
     </div>
-    <p>{source}</p>
     {evidence ? <>
-      <dl className="facts">
+      <dl className="facts proof-prices">
         <div><dt>Opening observation</dt><dd>{usd(evidence.open)}</dd></div>
         <div><dt>Closing observation</dt><dd>{usd(evidence.close)}</dd></div>
-        <div><dt>Recalculated outcome</dt><dd>{evidence.outcome}</dd></div>
+        <div><dt>Recalculated outcome</dt><dd><strong>{evidence.outcome}</strong></dd></div>
       </dl>
-      <p className="notice success">Recalculated outcome matches the finalized record</p>
-      <p className="forecast-note">{details}</p>
+      <p className="proof-confirmed">Matches finalized payout</p>
       <ul className="forecast-records">
         {evidence.records.map(record => <li key={record.url}>
           <a href={record.url} target="_blank" rel="noreferrer">{record.label} ↗</a>
         </li>)}
       </ul>
-    </> : <div className={`notice ${result.rejected ? "error" : "subtle"}`} role="alert">
-      <strong>{result.rejected ? "Transaction rejected" : "Proof unavailable"}</strong>
+    </> : result.message ? <div className={`notice ${result.rejected ? "error" : "subtle"}`} role="alert">
+      <strong>{result.rejected ? "Transaction rejected" : "Proof temporarily unavailable"}</strong>
       <div>{result.message}</div>
-    </div>}
+    </div> : <p className="forecast-note">{closed ? "Waiting for a finalized payout." : "Payout verification begins after the window closes."}</p>}
+    <a className="venue-link" href={marketUrl} target="_blank" rel="noreferrer">Open market ↗</a>
   </section>;
 }
 
+function Rules({ ruleSource }: { ruleSource: string }) {
+  return <section className="panel rule-panel" aria-labelledby="rule-comparison">
+    <div className="proof-heading">
+      <h2 id="rule-comparison">Settlement rules</h2>
+      <span className="tag rule-tag">Different price inputs</span>
+    </div>
+    <div className="rule-rows">
+      <div className="rule-row rule-labels" aria-hidden="true"><span>Market</span><span>Price input</span><span>At each boundary</span></div>
+      <div className="rule-row"><strong>Jupiter Forecast</strong><span>Chainlink BTC/USD spot</span><span><i className="rule-symbol point" aria-hidden="true" />Spot price</span></div>
+      <div className="rule-row"><strong>Polymarket</strong><span>Chainlink BTC/USD TWAP</span><span><i className="rule-symbol band" aria-hidden="true" />60-second average</span></div>
+    </div>
+    <p className="rule-note">Both contracts pay <b>UP</b> when close ≥ open. The two feeds can move in opposite directions over the same window.</p>
+    <p className="rule-source">{ruleSource}</p>
+  </section>;
+}
+
+function shareUrl(link?: string, override?: { jupiter?: string; polymarket?: string }) {
+  const params = new URLSearchParams();
+  if (link) params.set("market", link);
+  if (override?.jupiter !== undefined) params.set("jupiter", override.jupiter);
+  if (override?.polymarket !== undefined) params.set("polymarket", override.polymarket);
+  return params.size ? `/compare?${params}` : "/compare";
+}
+
+const time = (seconds: number) => new Date(seconds * 1_000).toISOString().slice(11, 16);
+
 export default async function ComparePage({ searchParams }: {
-  searchParams: Promise<{ jupiter?: string | string[]; polymarket?: string | string[] }>;
+  searchParams: Promise<{ market?: string | string[]; jupiter?: string | string[]; polymarket?: string | string[] }>;
 }) {
   const query = await searchParams;
+  const now = Math.floor(Date.now() / 1_000);
+  const currentLink = `https://polymarket.com/event/btc-updown-15m-${now - now % 900}`;
+  const link = typeof query.market === "string" ? query.market.trim().slice(0, 360) : undefined;
   const jupiter = typeof query.jupiter === "string" ? query.jupiter.trim().slice(0, 100) : undefined;
   const polymarket = typeof query.polymarket === "string" ? query.polymarket.trim().slice(0, 80) : undefined;
-  const [sol, poly] = await Promise.all([
-    check(() => replayJupiter(Array.isArray(query.jupiter) ? "" : jupiter)),
-    check(() => replayPolymarket(Array.isArray(query.polymarket) ? "" : polymarket)),
-  ]);
-  const different = sol.evidence && poly.evidence && sol.evidence.outcome !== poly.evidence.outcome;
-  const date = new Date(forecastExample.opensAt * 1_000).toISOString().slice(0, 10);
-  const time = (seconds: number) => new Date(seconds * 1_000).toISOString().slice(11, 16);
+  let pair: ForecastPair | undefined;
+  let error: string | undefined;
+  try {
+    if (Array.isArray(query.market)) throw new ReviewError(400, "Import one market link at a time.");
+    pair = link === undefined ? forecastExample : await importForecastPair(link);
+  } catch (failure) {
+    error = failure instanceof ReviewError ? failure.message : "The market pair could not be loaded. Try again shortly.";
+  }
+  const scope = pair;
+  const closed = scope !== undefined && now >= scope.closesAt;
+  const [sol, poly, rule]: [Status, Status, { source: string; conflict?: boolean }] = scope ? await Promise.all([
+    closed || query.jupiter !== undefined
+      ? check(() => replayJupiter(scope, Array.isArray(query.jupiter) ? "" : jupiter)) : {},
+    closed || query.polymarket !== undefined
+      ? check(() => replayPolymarket(scope, Array.isArray(query.polymarket) ? "" : polymarket)) : {},
+    !closed ? verifyPolymarketWindow(scope)
+      .then(() => ({ source: "Both windows confirmed on-chain. Polymarket publishes the TWAP rule for this condition." }))
+      .catch(error => error instanceof ReviewError && error.status < 500
+        ? { source: error.message, conflict: true }
+        : { source: "Jupiter window confirmed on Solana. Polymarket rule shown from the market listing." })
+      : { source: "Settlement evidence for each venue is shown below." },
+  ]) : [{}, {}, { source: "" }];
+  const verified = !!(sol.evidence && poly.evidence);
+  const different = verified && sol.evidence?.outcome !== poly.evidence?.outcome;
+  const mode = !scope ? "Pair unavailable" : rule.conflict ? "Pair contested" : verified ? "Payouts verified" :
+    sol.rejected || poly.rejected ? "Proof rejected" : closed ? "Awaiting proof" :
+    now < scope.opensAt ? "Scheduled" : "Live window";
+  const cleanLink = shareUrl(link);
+  const testing = query.jupiter !== undefined || query.polymarket !== undefined;
 
-  return <main className="shell receipt-shell">
-    <div className="intro">
-      <h1>How two BTC markets settled</h1>
-      <p>Recalculate Jupiter Forecast and Polymarket from finalized mainnet records. No wallet required.</p>
-    </div>
-    <section className="panel receipt-summary forecast-summary" aria-labelledby="forecast-window">
-      <div>
-        <h2 id="forecast-window">BTC Up or Down</h2>
-        <p>{date} · {time(forecastExample.opensAt)}–{time(forecastExample.closesAt)} UTC</p>
-        <p>Each contract pays UP when its closing observation is at or above its opening observation.</p>
-        {query.jupiter === undefined && query.polymarket === undefined &&
-          <div className="receipt-share"><CopyLink /></div>}
-      </div>
-      {different && <div className="verdict">
-        <span>Finalized records</span>
-        <strong>Different outcomes</strong>
+  return <main className="shell terminal">
+    <header className="terminal-intro">
+      <div><p className="eyebrow">MARKET COMPARISON</p><h1>BTC settlement terminal</h1></div>
+      <Link href={shareUrl(currentLink)} className="secondary action-link" prefetch={false}>Open live window ↗</Link>
+    </header>
+    <section className="panel terminal-import" aria-label="Import a market pair">
+      <form className="input-row" action="/compare">
+        <div className="terminal-field">
+          <label htmlFor="forecast-link">Market link</label>
+          <input type="url" id="forecast-link" name="market" maxLength={360} defaultValue={link}
+            placeholder="Paste a Jupiter Forecast or Polymarket link" required />
+        </div>
+        <button className="primary" type="submit">Find matching market</button>
+      </form>
+      {error && <p className="notice error" role="alert">{error} <Link href="/compare">Open verified example ↗</Link></p>}
+    </section>
+    {scope && <>
+      <section className="panel market-strip" aria-label="Matched UTC window">
+        <div className="market-identity"><span className="btc-mark" aria-hidden="true">₿</span><div><h2>BTC / USD</h2>
+          <span>Up or Down · 15 minutes</span></div></div>
+        <div className="strip-data"><span>Window · UTC</span>
+          <strong>{new Date(scope.opensAt * 1_000).toISOString().slice(0, 10)} · {time(scope.opensAt)}–{time(scope.closesAt)}</strong></div>
+        <div className="strip-data"><span>Settlement</span>
+          <strong className={["Payouts verified", "Live window"].includes(mode) ? "live-status" : "pending-status"}>{mode}</strong></div>
+        <div className="strip-tools">
+          <WindowClock opensAt={scope.opensAt} closesAt={scope.closesAt} serverTime={now}
+            waiting={!verified && !testing && !rule.conflict && !sol.rejected && !poly.rejected} />
+          {!testing && <CopyLink />}
+        </div>
+      </section>
+      {rule.conflict ? <p className="notice error" role="alert">{rule.source} This pair could not be verified.</p> : <div className="terminal-rules">
+        <Rules ruleSource={rule.source} />
+        <section className="panel implication">
+          <h2>{verified ? "Contract payouts" : "Position comparison"}</h2>
+          {different ? <div data-testid="combined-payout">
+            <strong className="combined-amount">$0 + $0</strong>
+            <p>Jupiter {sol.evidence?.outcome === "UP" ? "DOWN" : "UP"} and Polymarket {poly.evidence?.outcome === "UP" ? "DOWN" : "UP"} would both pay zero in this window.</p>
+          </div> : verified ? <div>
+            <strong className="combined-amount">{sol.evidence?.outcome} / {poly.evidence?.outcome}</strong>
+            <p>The outcomes agree in this window. The price inputs differ.</p>
+          </div> : <>
+            <div className="boundary-diagram" aria-label="Jupiter samples one price. Polymarket averages a sixty-second window.">
+              <div><span>Jupiter</span><i className="point-sample" aria-hidden="true" /><strong>Spot</strong></div>
+              <div><span>Polymarket</span><i className="average-sample" aria-hidden="true" /><strong>60 s</strong></div>
+            </div>
+            <p>Two opposing positions can both pay zero.</p>
+          </>}
+        </section>
       </div>}
-    </section>
-    <div className="review-grid">
-      <VenueCard name="Jupiter Forecast" chain="Solana mainnet" source="Chainlink BTC/USD spot"
-        details="The market program successfully called the Chainlink verifier at both boundaries. The opening and closing values match the finalized market account."
-        result={sol} />
-      <VenueCard name="Polymarket" chain="Polygon mainnet" source="Chainlink BTC/USD · 60-second TWAP"
-        details="The Polygon reporter publishes both input values for this condition. The BinaryModule records the payout. These records attest to the reporter’s inputs."
-        result={poly} />
-    </div>
-    {different && <p className="notice subtle" data-testid="combined-payout">
-      A Jupiter {sol.evidence?.outcome === "UP" ? "DOWN" : "UP"} contract and a Polymarket {poly.evidence?.outcome === "UP" ? "DOWN" : "UP"} contract
-      would have returned <strong>$0 + $0</strong> in this window.
-    </p>}
-    <section className="panel" aria-labelledby="check-foreign-transaction">
-      <div className="section-lead">
+      <div className="review-grid venue-grid">
+        <VenueCard name="Jupiter Forecast" chain="SOLANA MAINNET" result={sol} closed={closed}
+          marketUrl={`https://jup.ag/prediction/BISON-${scope.jupiter.market}`} />
+        <VenueCard name="Polymarket" chain="POLYGON MAINNET" result={poly} closed={closed}
+          marketUrl={`https://polymarket.com/event/${scope.polymarket.slug}`} />
+      </div>
+      {!verified && closed && <p className="refresh-proofs"><a href={cleanLink}>Refresh finalized proofs ↗</a></p>}
+      {closed && <section className="panel terminal-advanced" aria-labelledby="check-foreign-transaction">
         <h2 id="check-foreign-transaction">Check a settlement transaction</h2>
-        <p>The check keeps the market and time window fixed while testing the transaction you supply.</p>
-      </div>
-      <form className="forecast-check-form" action="/compare">
-        <label htmlFor="forecast-jupiter">Jupiter settlement signature</label>
-        <input id="forecast-jupiter" name="jupiter" defaultValue={jupiter} maxLength={100} required />
-        <button type="submit" className="secondary">Check Jupiter transaction</button>
-      </form>
-      <form className="forecast-check-form" action="/compare">
-        <label htmlFor="forecast-polymarket">Polymarket payout hash</label>
-        <input id="forecast-polymarket" name="polymarket" defaultValue={polymarket} maxLength={80} required />
-        <button type="submit" className="secondary">Check Polymarket transaction</button>
-      </form>
-      <div className="audit-examples">
-        <Link prefetch={false} href={`/compare?jupiter=${forecastExample.jupiter.otherSettlement}`}>Try a different Jupiter market</Link>
-        <Link prefetch={false} href={`/compare?polymarket=${forecastExample.polymarket.otherPayout}`}>Try a different Polymarket condition</Link>
-        {(query.jupiter !== undefined || query.polymarket !== undefined) &&
-          <Link prefetch={false} href="/compare">Restore the reference transactions</Link>}
-      </div>
-    </section>
+        <div className="transaction-grid">
+          <form className="forecast-check-form" action="/compare">
+            {link && <input type="hidden" name="market" value={link} />}
+            <label htmlFor="forecast-jupiter">Jupiter settlement signature</label>
+            <input id="forecast-jupiter" name="jupiter" defaultValue={jupiter} maxLength={100} required />
+            <button type="submit" className="secondary">Check Jupiter transaction</button>
+          </form>
+          <form className="forecast-check-form" action="/compare">
+            {link && <input type="hidden" name="market" value={link} />}
+            <label htmlFor="forecast-polymarket">Polymarket payout hash</label>
+            <input id="forecast-polymarket" name="polymarket" defaultValue={polymarket} maxLength={80} required />
+            <button type="submit" className="secondary">Check Polymarket transaction</button>
+          </form>
+        </div>
+        <div className="audit-examples">
+          {!link && <Link prefetch={false} href={shareUrl(link, { jupiter: foreignExamples.jupiter })}>Try a different Jupiter market</Link>}
+          {!link && <Link prefetch={false} href={shareUrl(link, { polymarket: foreignExamples.polymarket })}>Try a different Polymarket condition</Link>}
+          {testing && <Link prefetch={false} href={cleanLink}>Restore the reference transactions</Link>}
+        </div>
+      </section>}
+    </>}
   </main>;
 }

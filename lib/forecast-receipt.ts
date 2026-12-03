@@ -1,61 +1,29 @@
 import { createHash } from "node:crypto";
-import { address, createSolanaRpc, getBase58Encoder, isSignature, signature } from "@solana/kit";
+import { getBase58Encoder, isSignature, signature } from "@solana/kit";
 import { rpcRequest } from "./devnet";
+import {
+  forecastConfig as config, forecastIssuer as issuer, fromRpc, readJupiterMarket,
+  requireProof, solanaRpcs, spotFeed, type ForecastPair,
+} from "./forecast-market";
 import { ReviewError } from "./review-error";
 
-export const forecastExample = {
-  opensAt: 1796314500,
-  closesAt: 1796315400,
-  jupiter: {
-    market: address("Dh5J4WwvwoS9qDsG5Jed2stCPuffYccj3YjvLqSEgVcr"),
-    opening: signature("3Lv6baa9yqRGufiuUUaAq5FMSA769vUMK2counBPUXhNx1jW81u4AHjiLfaAQVfywqaDGc239qjPD9EHKgfXxtyr"),
-    settlement: signature("2ocDJbT2cEWkTUPHEtk5pdguY6yPF3zM3mHXeXXKBMg7uxuyEiaQuBFA47fvbHcXFAaxR9b3aaE9TjZNPrExtj2R"),
-    otherSettlement: "qnB7o5479UkwTkX9zT44J5QJtPoVpKHeT5vcyuWH9WfXxo12S2LU7YSBFRW3gSMgQmLiWYVwcygYxpRfKnLydZo",
-  },
-  polymarket: {
-    condition: "0x01037bb9e4b933f33aae89a90b666711e9000000000000000000000000000000",
-    question: "0x4534691ad72f061377e176a4d867f796251a40cfebd968af2a329d85705f627c",
-    report: "0x5ee361e979ac85932b1258633ad5583939c820126f53e0f743e7d42864a41c94",
-    payout: "0x0e6972e14fa2e4858e4bc11bfc1c5a9da8d9ecac6c4884a970d5f671288f9ac5",
-    otherPayout: "0xee5766e51c8d0a83d4511285bff7a9a2abd16e36ba7bbcc978769fbc63245cc1",
-  },
+export const foreignExamples = {
+  jupiter: "qnB7o5479UkwTkX9zT44J5QJtPoVpKHeT5vcyuWH9WfXxo12S2LU7YSBFRW3gSMgQmLiWYVwcygYxpRfKnLydZo",
+  polymarket: "0xee5766e51c8d0a83d4511285bff7a9a2abd16e36ba7bbcc978769fbc63245cc1",
 };
 
-const issuer = "2sVcg2dBSUzXkmdZ8M5cp1LbnzDrWJmr6hktkHwB8nY3";
-const config = "8LczfBkVZJhGnTYH8nQke2YC3b83GFZ8qZtfuMRe6AN6";
 const verifier = "Gt9S41PtjR58CbG9JhJ3J6vxesqrNAswbWYbLNTMZA3c";
-const spotFeed = "00039d9e45394f473ab1f050a1b963e6b05351e52d71e507509ada0c95ed75b8";
 const polygonReporter = "0xc12ec12e0000326890ca5560def5eb5c22b16814";
 const polygonBinary = "0x1000008dd9001b968442c1000017eae6e0da00ba";
 const reportTopic = "0xdc53ded0d26e27b31f5cf0e3d4c9c4bbf186d45abf6b5f88af0b1534bfbe677f";
 const payoutTopic = "0xe560c1a2847d4cf2e66de11fe592605556989449f38cc3ab96e2e287daa68caa";
 const polygonAsset = "4254435f5553445f545741505f36300000000000000000000000000000000000";
-const solanaRpcs = ["https://solana-rpc.publicnode.com", "https://api.mainnet-beta.solana.com"].map(url => createSolanaRpc(url));
 const polygonRpcs = ["https://polygon.drpc.org", "https://polygon-bor-rpc.publicnode.com"];
 const base58 = getBase58Encoder();
 const anchorTag = (name: string) => createHash("sha256").update(name).digest().subarray(0, 8);
 
-function requireProof(condition: unknown, message: string): asserts condition {
-  if (!condition) throw new ReviewError(422, message);
-}
-
-async function fromRpc<Rpc, Result>(rpcs: Rpc[], read: (rpc: Rpc) => Promise<Result>, network: string): Promise<Result> {
-  for (const rpc of rpcs) {
-    try {
-      return await read(rpc);
-    } catch (error) {
-      if (error instanceof ReviewError && error.status < 500) throw error;
-    }
-  }
-  throw new ReviewError(503, `${network} evidence is temporarily unavailable from the public RPC endpoints.`);
-}
-
 function marketOutcome(open: bigint, close: bigint) {
   return close >= open ? "UP" as const : "DOWN" as const;
-}
-
-function readBigIntLE(bytes: Buffer) {
-  return BigInt.asIntN(bytes.length * 8, BigInt(`0x${Buffer.from(bytes).reverse().toString("hex")}`));
 }
 
 async function solanaTransaction(id: string) {
@@ -72,14 +40,14 @@ async function solanaTransaction(id: string) {
   return { ...tx, meta: tx.meta };
 }
 
-function oraclePrice(tx: Awaited<ReturnType<typeof solanaTransaction>>, boundary: number, instruction: string) {
+function oraclePrice(tx: Awaited<ReturnType<typeof solanaTransaction>>, market: string, boundary: number, instruction: string) {
   const calls = tx.transaction.message.instructions;
   const issuerCalls = calls.filter(ix => ix.programId === issuer && "data" in ix);
   const call = issuerCalls[0];
   requireProof(issuerCalls.length === 1 && "data" in call &&
     Buffer.from(base58.encode(call.data)).subarray(0, 8).equals(anchorTag(instruction)),
   "The transaction does not contain the expected Jupiter Forecast instruction.");
-  requireProof(call.accounts[1] === forecastExample.jupiter.market,
+  requireProof(call.accounts[1] === market,
     "This transaction belongs to a different Jupiter Forecast market.");
   const groups = tx.meta.innerInstructions ?? [];
   const oracleCalls = groups.flatMap(group => group.instructions
@@ -104,39 +72,74 @@ function oraclePrice(tx: Awaited<ReturnType<typeof solanaTransaction>>, boundary
   return price;
 }
 
-export async function replayJupiter(settlement: string = forecastExample.jupiter.settlement) {
-  const { jupiter, opensAt, closesAt } = forecastExample;
-  const closeTx = await solanaTransaction(settlement);
-  const close = oraclePrice(closeTx, closesAt, "global:resolve_market_with_chainlink");
-  const [openTx, market] = await Promise.all([
-    solanaTransaction(jupiter.opening),
-    fromRpc(solanaRpcs, rpc => rpc.getAccountInfo(jupiter.market, {
-      commitment: "finalized", encoding: "base64", minContextSlot: closeTx.slot,
-    }).send(rpcRequest()), "Solana"),
+const openInstruction = "global:update_market_with_chainlink";
+const closeInstruction = "global:resolve_market_with_chainlink";
+
+type SolanaHistory = Awaited<ReturnType<typeof jupiterHistory>>;
+
+async function jupiterHistory(market: ForecastPair["jupiter"]["market"], before?: string) {
+  return fromRpc(solanaRpcs, rpc => rpc.getSignaturesForAddress(market, {
+    commitment: "finalized", limit: 100, before: before ? signature(before) : undefined,
+  }).send(rpcRequest()), "Solana");
+}
+
+async function findJupiterTransactions(pair: ForecastPair, closeSlot: bigint) {
+  const market = pair.jupiter.market;
+  const history: SolanaHistory[number][] = [];
+  let before: string | undefined;
+  for (let page = 0; page < 3; page += 1) {
+    const rows = await jupiterHistory(market, before);
+    history.push(...rows);
+    const oldest = rows.at(-1);
+    if (!oldest || rows.length < 100 || (oldest.blockTime != null && oldest.blockTime < BigInt(pair.opensAt))) break;
+    before = oldest.signature;
+  }
+  async function find(rows: SolanaHistory[number][], instruction: string) {
+    for (const row of rows.slice(0, 8)) {
+      const tx = await solanaTransaction(row.signature);
+      if (tx.transaction.message.instructions.some(ix => ix.programId === issuer && "data" in ix &&
+          ix.accounts[1] === market &&
+          Buffer.from(base58.encode(ix.data)).subarray(0, 8).equals(anchorTag(instruction)))) return tx;
+    }
+    throw new ReviewError(503, "The expected Jupiter price transaction has not been found in finalized market history.");
+  }
+  const recent = history.filter(row => row.err === null);
+  const opening = recent.filter(row => row.blockTime != null && row.blockTime >= BigInt(pair.opensAt) &&
+    row.blockTime <= BigInt(pair.closesAt)).reverse();
+  return Promise.all([
+    find(opening, openInstruction),
+    find(recent.filter(row => row.slot === closeSlot), closeInstruction),
   ]);
-  const open = oraclePrice(openTx, opensAt, "global:update_market_with_chainlink");
+}
+
+export async function replayJupiter(pair: ForecastPair, settlement?: string) {
+  const { jupiter, opensAt, closesAt } = pair;
+  const supplied = settlement === undefined ? undefined : await solanaTransaction(settlement);
+  if (supplied) oraclePrice(supplied, jupiter.market, closesAt, closeInstruction);
+  const market = await readJupiterMarket(jupiter.market, supplied?.slot);
+  if (market.settledSlot === 0n) return null;
+  const [openTx, detectedClose] = await findJupiterTransactions(pair, market.settledSlot);
+  const closeTx = supplied ?? detectedClose;
+  const open = oraclePrice(openTx, jupiter.market, opensAt, openInstruction);
+  const close = oraclePrice(closeTx, jupiter.market, closesAt, closeInstruction);
   const outcome = marketOutcome(open, close);
-  const account = market.value;
-  requireProof(account?.owner === issuer && !account.executable, "The market account has an unexpected owner.");
-  const data = Buffer.from(account.data[0], "base64");
-  // shortcut: the observed 676-byte Forecast account layout, until the issuer publishes a versioned IDL.
-  requireProof(data.length === 676 && data.subarray(0, 8).equals(anchorTag("account:Market")) && data[8] === 1 &&
-    data.readBigUInt64LE(9) === BigInt(opensAt) && data.readBigUInt64LE(62) === BigInt(closesAt) &&
-    data.subarray(22, 54).toString("hex") === spotFeed && openTx.slot < closeTx.slot &&
-    readBigIntLE(data.subarray(70, 86)) === open && readBigIntLE(data.subarray(86, 102)) === close &&
-    data.readBigUInt64LE(594) === closeTx.slot && data.readUInt16LE(592) === (outcome === "UP" ? 10_000 : 0),
+  requireProof(market.opensAt === opensAt && market.closesAt === closesAt && openTx.slot < closeTx.slot &&
+    market.open === open && market.close === close && market.settledSlot === closeTx.slot &&
+    market.upBps === (outcome === "UP" ? 10_000 : 0),
   "The recorded Jupiter Forecast settlement does not match these observations.");
   return {
     outcome, open, close,
     records: [
-      { label: "Opening price transaction", url: `https://explorer.solana.com/tx/${jupiter.opening}` },
-      { label: "Closing price and outcome transaction", url: `https://explorer.solana.com/tx/${settlement}` },
+      { label: "Opening price transaction", url: `https://explorer.solana.com/tx/${openTx.transaction.signatures[0]}` },
+      { label: "Closing price and outcome transaction", url: `https://explorer.solana.com/tx/${closeTx.transaction.signatures[0]}` },
       { label: "Finalized market account", url: `https://explorer.solana.com/address/${jupiter.market}` },
     ],
   };
 }
 
-type PolygonLog = { address: string; topics: string[]; data: string; removed?: boolean };
+type PolygonLog = {
+  address: string; topics: string[]; data: string; removed?: boolean; transactionHash: string;
+};
 type PolygonReceipt = { transactionHash: string; status: string; blockNumber: string; logs: PolygonLog[] };
 
 function polygonRpc<T>(method: string, params: unknown[]) {
@@ -160,9 +163,9 @@ async function polygonReceipt(id: string) {
   return receipt;
 }
 
-function polygonEvent(receipt: PolygonReceipt, contract: string, event: string) {
+function polygonEvent(receipt: PolygonReceipt, contract: string, event: string, condition: string) {
   const logs = receipt.logs.filter(log => log.address.toLowerCase() === contract && log.topics[0] === event && !log.removed);
-  const matches = logs.filter(log => log.topics[1] === forecastExample.polymarket.condition);
+  const matches = logs.filter(log => log.topics[1] === condition);
   requireProof(matches.length > 0, logs.length ? "This transaction belongs to a different Polymarket condition." :
     "The transaction does not contain the expected Polymarket event.");
   requireProof(matches.length === 1, "The Polymarket event could not be identified unambiguously.");
@@ -174,38 +177,100 @@ function words(data: string, length: number) {
   return Array.from({ length }, (_, index) => BigInt(`0x${data.slice(2 + 64 * index, 66 + 64 * index)}`));
 }
 
-export async function replayPolymarket(transaction: string = forecastExample.polymarket.payout) {
-  requireProof(/^0x[0-9a-f]{64}$/i.test(transaction), "Enter a valid Polygon transaction hash.");
-  const id = transaction.toLowerCase();
-  const { polymarket, opensAt, closesAt } = forecastExample;
-  const payout = await polygonReceipt(id);
-  const payoutLog = polygonEvent(payout, polygonBinary, payoutTopic);
-  const [report, head, window] = await Promise.all([
-    polygonReceipt(polymarket.report),
-    polygonRpc<{ number: string }>("eth_getBlockByNumber", ["finalized", false]),
+function hexBlock(value: bigint) {
+  return `0x${(value > 0n ? value : 0n).toString(16)}`;
+}
+
+async function finalizedPolygonHead() {
+  const head = await polygonRpc<{ number: string }>("eth_getBlockByNumber", ["finalized", false]);
+  return BigInt(head.number);
+}
+
+async function findPolygonEvent(contract: string, event: string, condition: string, from: bigint, to: bigint) {
+  const logs = await polygonRpc<PolygonLog[]>("eth_getLogs", [{
+    address: contract, topics: [event, condition], fromBlock: hexBlock(from), toBlock: hexBlock(to),
+  }]);
+  if (!logs.length) throw new ReviewError(503, "The matching finalized Polygon transaction is still being indexed.");
+  requireProof(logs.length === 1 && !logs[0].removed && logs[0].address.toLowerCase() === contract &&
+    logs[0].topics[0] === event && logs[0].topics[1] === condition,
+  "The matching Polygon event is ambiguous.");
+  return logs[0].transactionHash;
+}
+
+async function indexedPayoutBlock(condition: string) {
+  const result = await fetch(`https://data-api.polymarket.com/v2/resolutions?condition=${condition}`, {
+    cache: "no-store", signal: AbortSignal.timeout(4_000),
+  }).catch(() => null);
+  if (!result?.ok) return undefined;
+  const { data } = await result.json().catch(() => ({})) as {
+    data?: { condition_id: string; resolved_block: number; status: string }[];
+  };
+  const entry = data?.find(item => item.condition_id === condition && item.status === "resolved");
+  return entry && Number.isSafeInteger(entry.resolved_block) && entry.resolved_block > 0
+    ? BigInt(entry.resolved_block) : undefined;
+}
+
+async function polygonPayout(condition: string, head: bigint) {
+  const final = await polygonRpc<string>("eth_call", [
+    { to: polygonBinary, data: `0x8b005065${condition.slice(2)}` }, "finalized",
+  ]);
+  if (words(final, 1)[0] !== 1n) return null;
+  const indexed = await indexedPayoutBlock(condition);
+  if (indexed !== undefined && indexed <= head) {
+    return polygonReceipt(await findPolygonEvent(polygonBinary, payoutTopic, condition, indexed, indexed));
+  }
+  return polygonReceipt(await findPolygonEvent(polygonBinary, payoutTopic, condition, head - 256n, head));
+}
+
+export async function verifyPolymarketWindow(pair: ForecastPair) {
+  const window = await polygonRpc<string>("eth_call", [
+    { to: polygonReporter, data: `0x310e8bae${pair.polymarket.condition.slice(2)}` }, "finalized",
+  ]);
+  const [asset, duration, start, end] = words(window, 4);
+  requireProof(asset === BigInt(`0x${polygonAsset}`) && duration === BigInt(pair.closesAt - pair.opensAt) &&
+    start === BigInt(pair.opensAt) && end === BigInt(pair.closesAt),
+  "The Polygon reporter is not bound to this BTC window and calculation.");
+}
+
+export async function replayPolymarket(pair: ForecastPair, transaction?: string) {
+  const { polymarket, opensAt, closesAt } = pair;
+  const { condition } = polymarket;
+  let supplied: PolygonReceipt | undefined;
+  if (transaction !== undefined) {
+    requireProof(/^0x[0-9a-f]{64}$/i.test(transaction), "Enter a valid Polygon transaction hash.");
+    supplied = await polygonReceipt(transaction.toLowerCase());
+    polygonEvent(supplied, polygonBinary, payoutTopic, condition);
+  }
+  const head = await finalizedPolygonHead();
+  const payout = supplied ?? await polygonPayout(condition, head);
+  if (!payout) return null;
+  const payoutLog = polygonEvent(payout, polygonBinary, payoutTopic, condition);
+  const payoutBlock = BigInt(payout.blockNumber);
+  requireProof(payoutBlock <= head, "The Polymarket payout has not reached finalized commitment.");
+  const [reportId, , question] = await Promise.all([
+    findPolygonEvent(polygonReporter, reportTopic, condition, payoutBlock - 128n, payoutBlock),
+    verifyPolymarketWindow(pair),
     polygonRpc<string>("eth_call", [
-      { to: polygonReporter, data: `0x310e8bae${polymarket.condition.slice(2)}` }, "finalized",
+      { to: polygonReporter, data: `0xefbcb9d5${polygonAsset}${(closesAt - opensAt).toString(16).padStart(64, "0")}${opensAt.toString(16).padStart(64, "0")}` },
+      "finalized",
     ]),
   ]);
-  const source = polygonEvent(report, polygonReporter, reportTopic);
-  const [asset, duration, start, end] = words(window, 4);
-  requireProof(asset === BigInt(`0x${polygonAsset}`) && duration === BigInt(closesAt - opensAt) &&
-    start === BigInt(opensAt) && end === BigInt(closesAt) && source.topics[2] === polymarket.question,
-  "The Polygon reporter is not bound to this BTC window and calculation.");
+  const report = await polygonReceipt(reportId);
+  const source = polygonEvent(report, polygonReporter, reportTopic, condition);
+  requireProof(source.topics[2] === question, "The Polygon price report is for a different question.");
   const [open, close, reportedPayout] = words(source.data, 3);
   const outcome = marketOutcome(open, close);
   const up = outcome === "UP" ? 1_000_000n : 0n;
   const [offset, count, actualUp, actualDown] = words(payoutLog.data, 4);
-  requireProof(BigInt(report.blockNumber) <= BigInt(payout.blockNumber) &&
-    BigInt(payout.blockNumber) <= BigInt(head.number) && open > 0n && close > 0n &&
+  requireProof(BigInt(report.blockNumber) <= payoutBlock && open > 0n && close > 0n &&
     open < (1n << 191n) && close < (1n << 191n) && reportedPayout === up &&
     offset === 32n && count === 2n && actualUp === up && actualDown === 1_000_000n - up,
   "The finalized Polymarket payout does not match the reporter observations.");
   return {
     outcome, open, close,
     records: [
-      { label: "Price report transaction", url: `https://polygonscan.com/tx/${polymarket.report}` },
-      { label: "Payout transaction", url: `https://polygonscan.com/tx/${id}` },
+      { label: "Price report transaction", url: `https://polygonscan.com/tx/${reportId}` },
+      { label: "Payout transaction", url: `https://polygonscan.com/tx/${payout.transactionHash}` },
     ],
   };
 }
