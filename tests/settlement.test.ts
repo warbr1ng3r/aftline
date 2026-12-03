@@ -34,6 +34,7 @@ async function setup(t: TestContext) {
     winningSide: 0,
     count: 9,
     witnessAvailable: true,
+    simulationThrottle: [] as string[],
     sendCount: 0,
     finalized: false,
     settlementSlot: context.slot,
@@ -126,6 +127,9 @@ async function setup(t: TestContext) {
         result = { context, value: { blockhash: fixedHash, lastValidBlockHeight: 40 } };
         break;
       case "simulateTransaction":
+        if (state.simulationThrottle.length) {
+          return new Response(null, { status: 429, headers: { "Retry-After": state.simulationThrottle.shift()! } });
+        }
         result = { context, value: { err: null } };
         break;
       case "sendTransaction":
@@ -195,6 +199,15 @@ test("refuses a wrong side even when simulation passes and refuses signing with 
   const correct = await reviewSettlement(market, "NO", payer.address);
   assert.equal(correct.decision, "ready");
   assert.equal(typeof correct.transaction, "string");
+});
+
+test("rechecks a throttled simulation before offering a transaction to sign", async t => {
+  const { market, payer, state } = await setup(t);
+  state.simulationThrottle = ["0"];
+  assert.equal((await reviewSettlement(market, "NO", payer.address)).decision, "ready");
+  state.simulationThrottle = ["45"];
+  await assert.rejects(reviewSettlement(market, "NO", payer.address), /Try again in 45 seconds/);
+  assert.equal(state.sendCount, 0);
 });
 
 test("rejects a signed wrong outcome and snapshots that differ from the live source", async t => {

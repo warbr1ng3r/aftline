@@ -12,7 +12,7 @@ import {
   signature,
   verifySignature,
 } from "@solana/kit";
-import { explorerUrl, getDevnetRpc, rpcRequest } from "./devnet";
+import { devnetReader, explorerUrl, getDevnetRpc, rpcRequest } from "./devnet";
 import {
   BLOCK_MEMO_PREFIX,
   SOURCE_MEMO_PREFIX,
@@ -116,20 +116,22 @@ export async function reviewSettlement(
   const evidence = await fetchEvidence(rule);
   const observation = makeObservation(rule, evidence);
   const rpc = await getDevnetRpc();
+  const read = devnetReader();
   let simulation: Simulation = "unavailable";
+  let throttledSimulation: ReviewError | undefined;
   let wire: string | undefined;
   try {
-    const { value: lifetime } = await rpc.getLatestBlockhash({ commitment: "confirmed" }).send(rpcRequest());
+    const { value: lifetime } = await read(rpc.getLatestBlockhash({ commitment: "confirmed" }));
     wire = wireTransaction(buildSettlementTransaction(market, snapshot.authority, candidate, evidence, lifetime));
-    const { value } = await rpc.simulateTransaction(wire as Parameters<typeof rpc.simulateTransaction>[0], {
+    const { value } = await read(rpc.simulateTransaction(wire as Parameters<typeof rpc.simulateTransaction>[0], {
       encoding: "base64",
       commitment: "confirmed",
       sigVerify: false,
       replaceRecentBlockhash: false,
-    }).send(rpcRequest());
+    }));
     simulation = value.err === null ? "passed" : "failed";
-  } catch {
-    // The source comparison remains actionable during an RPC outage.
+  } catch (error) {
+    if (error instanceof ReviewError && error.retryAfter !== undefined) throttledSimulation = error;
   }
 
   const details = { candidate, observation, simulation };
@@ -143,6 +145,7 @@ export async function reviewSettlement(
   if (wallet !== snapshot.authority) {
     return { ...details, decision: "needs-authority", reason: "Connect this market’s authority to approve the transaction." };
   }
+  if (throttledSimulation) throw throttledSimulation;
   if (simulation !== "passed" || !wire) {
     return { ...details, decision: "blocked", reason: "The rule agrees. Signing requires a successful devnet simulation." };
   }
