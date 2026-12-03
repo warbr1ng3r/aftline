@@ -216,7 +216,8 @@ export function fetchEvidence(rule: Rule, approved?: Evidence): Promise<Evidence
 
   const key = `${rule.anchorSlot}:${rule.endsAt}`;
   const existing = closingChecks.get(key);
-  if (existing) return existing;
+  // Reuse the slot search, but require a fresh read of those blocks before signing.
+  if (existing) return existing.then(witness => fetchClosingEvidence(rule, witness));
   if (closingChecks.size >= 24) closingChecks.delete(closingChecks.keys().next().value!);
   const check = fetchClosingEvidence(rule).catch(error => {
     if (closingChecks.get(key) === check) closingChecks.delete(key);

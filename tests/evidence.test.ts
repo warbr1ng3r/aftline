@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { fetchCandle } from "../lib/coinbase";
+import { DEVNET_GENESIS } from "../lib/devnet";
 import {
   calculateOutcome,
   evidenceDigest,
   evidenceMemo,
+  fetchEvidence,
   makeRuleName,
   observationLabel,
   parseRule,
@@ -70,6 +72,39 @@ test("requires a parent at the trading cutoff and a pre-cutoff ancestor for new 
   assert.equal(calculateOutcome(rule, proof), "YES");
   assert.throws(() => readEvidenceMemo(evidenceMemo({ ...proof, parentTime: endTime - 1 }), rule));
   assert.throws(() => readEvidenceMemo(evidenceMemo({ ...proof, previousTime: endTime }), rule));
+});
+
+test("rechecks the finalized block before returning cached closing evidence", async t => {
+  const rule = parseRule("SD3 FROM 1020 TX >= 10", endTime)!;
+  let available = true;
+  let searches = 0;
+  t.mock.method(globalThis, "fetch", async (_input: unknown, init?: RequestInit) => {
+    const { id, method, params } = JSON.parse(String(init?.body));
+    const slot = params?.[0];
+    let result: unknown;
+    switch (method) {
+      case "getGenesisHash": result = DEVNET_GENESIS; break;
+      case "getSlot": searches += 1; result = 1045; break;
+      case "getBlockTime": result = endTime + (slot < 1042 ? -1 : slot === 1042 ? 0 : 1); break;
+      case "getBlocksWithLimit": result = [slot === 1043 ? 1044 : slot]; break;
+      case "getBlock": result = available ? {
+        blockhash: hash,
+        previousBlockhash: hash,
+        parentSlot: slot === 1044 ? 1042 : 1041,
+        blockTime: slot === 1044 ? endTime + 1 : endTime,
+        signatures: [],
+      } : null; break;
+      default: assert.fail(`Unexpected RPC method: ${method}`);
+    }
+    return Response.json({ jsonrpc: "2.0", id, result });
+  });
+
+  const first = await fetchEvidence(rule);
+  available = false;
+  await assert.rejects(fetchEvidence(rule), /finalized closing block is temporarily unavailable/);
+  available = true;
+  assert.deepEqual(await fetchEvidence(rule), first);
+  assert.equal(searches, 1);
 });
 
 test("commits an exact Coinbase minute and compares prices at full decimal precision", () => {
