@@ -19,7 +19,7 @@ Open [the local app](http://localhost:3000). Import a PREDICT account address, n
 
 The default comparison opens a saved receipt from finalized mainnet records for the December 3, 2026, 16:15–16:30 UTC window. **Recheck on-chain evidence** reruns both verifiers. Imported markets and submitted transaction proofs always use network data.
 
-[Watch the walkthrough](https://settlement-check-tau.vercel.app/walkthrough) to see Jupiter settle UP and Polymarket settle DOWN for the same December 3, 2026, 16:15–16:30 UTC window. The video shows the price inputs, finalized payouts, and rejection of a transaction from a different market.
+[Watch the walkthrough](https://settlement-check-tau.vercel.app/walkthrough) to follow a live BTC window from position selection through finalized payouts. The video also shows the December 3, 2026, 16:15–16:30 UTC round where Jupiter settled UP and Polymarket settled DOWN, how Aftline checks Jupiter's Solana transactions and finalized market account, and the rejection of a transaction from another market.
 
 **Audit a settled market** accepts an address, market ID, or devnet link. The audit shows the outcome from the finalized PREDICT account, separately recalculates supported rules, and identifies the evidence memo when it finds the resolve transaction in recent history. It can show an external settlement even when its rule cannot be recalculated. The signed receipt remains the proof for the evidence recorded at the time of resolution.
 

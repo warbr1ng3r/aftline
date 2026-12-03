@@ -138,6 +138,9 @@ input::placeholder { color: var(--muted); }
   border-radius: 12px;
   background: var(--surface);
 }
+.walkthrough-proof + .walkthrough-proof { margin-top: 1rem; }
+.walkthrough-proof ol { padding-left: 1.45rem; line-height: 1.55; }
+.walkthrough-proof li + li { margin-top: .45rem; }
 .text-button { color: var(--accent); border: 0; padding: 0; background: transparent; text-align: left; font-size: .875rem; font-weight: 675; }
 .text-button:hover:not(:disabled) { text-decoration: underline; }
 .import-panel .text-button { margin-top: .75rem; }

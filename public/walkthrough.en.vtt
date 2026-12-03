@@ -1,29 +1,46 @@
 WEBVTT
 
-00:00:00.450 --> 00:00:07.578
-Two Bitcoin markets. The same fifteen minutes. Opposite payouts.
-Aftline shows how both outcomes were calculated.
+00:00:00.280 --> 00:00:05.114
+You hold a Bitcoin position on Jupiter Forecast and consider hedging it on Polymarket.
 
-00:00:08.409 --> 00:00:15.012
-Paste a link from Jupiter Forecast or Polymarket.
-Aftline finds the matching market for the exact UTC window.
+00:00:05.244 --> 00:00:08.795
+Choose opposite sides before close and see when both would pay zero.
 
-00:00:15.844 --> 00:00:22.281
-Jupiter uses two Chainlink spot observations.
-Polymarket uses the sixty-second time-weighted averages.
+00:00:09.513 --> 00:00:13.136
+The window closes. Aftline waits for finalized records.
 
-00:00:23.112 --> 00:00:32.348
-On December third, Jupiter's inputs rose and Polymarket's fell.
-Aftline recalculates both outcomes and checks the finalized Solana and Polygon records.
+00:00:13.847 --> 00:00:17.570
+After close, this same tab verifies both mainnet payouts.
 
-00:00:33.178 --> 00:00:39.688
-In this window, Jupiter Down and Polymarket Up would both pay zero.
-Each proof links to the original transaction.
+00:00:17.700 --> 00:00:22.319
+This round settled Down on both venues. One of the chosen positions would pay out.
 
-00:00:40.520 --> 00:00:47.215
-Here is a real Solana settlement from a different round.
-Aftline rejects it because the transaction's market does not match.
+00:00:23.047 --> 00:00:26.987
+Earlier that day, spot went up while the sixty-second average fell.
 
-00:00:48.046 --> 00:00:54.710
-Copy the receipt to share the original rules, prices, and payout evidence.
-Anyone can check them without a wallet.
+00:00:27.117 --> 00:00:29.944
+Jupiter settled Up. Polymarket settled Down.
+
+00:00:30.074 --> 00:00:33.848
+The Jupiter Down and Polymarket Up positions would both have paid zero.
+
+00:00:34.580 --> 00:00:38.583
+Click Recheck to verify the receipt again from the original chain records.
+
+00:00:39.313 --> 00:00:44.138
+On Solana, Aftline matches both Jupiter instructions to the same market account.
+
+00:00:44.268 --> 00:00:49.396
+It checks the Chainlink verifier call, Bitcoin feed, and both observation times.
+
+00:00:49.526 --> 00:00:55.192
+The closing price rose. The calculated outcome and payout must match Jupiter’s finalized account.
+
+00:00:55.913 --> 00:00:59.672
+A valid Solana transaction from another round still fails this check.
+
+00:00:59.802 --> 00:01:02.736
+Aftline rejects it because the market account differs.
+
+00:01:03.447 --> 00:01:07.945
+Open the comparison on Aftline and verify the evidence without connecting a wallet.

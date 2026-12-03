@@ -1,11 +1,15 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { forecastReference } from "@/lib/forecast-reference";
 
 export const metadata: Metadata = {
-  title: "Video walkthrough · Aftline",
-  description: "Verify why Jupiter Forecast settled UP and Polymarket settled DOWN in the same 15-minute Bitcoin window.",
+  title: "From live window to verified payout · Aftline",
+  description: "Follow a live Bitcoin window from position selection to finalized payouts, then verify why two opposing positions could both pay zero.",
 };
 
+const recordedWindow = "/compare?market=https%3A%2F%2Fpolymarket.com%2Fevent%2Fbtc-updown-15m-1796329800";
+const recordedJupiterPayout = "https://explorer.solana.com/tx/SoTzMZD34XDnAQjc55BBnvXrZT5ASFWkoBzvzigtvZEDx5MB3ik2QiFRBm7w223GUwcdDKUFw27XqgfKu1LBXh1";
+const recordedPolymarketPayout = "https://polygonscan.com/tx/0x76a11231c85e132ec60183d9fa0e94d6f3e0b99d25ee878a0d7b1ed6632a136f";
 const settlementSignature = "33txPZLbz2oF33WB8Nn4LW7rsaRTpPM1VZvF2buYTM8QTJpE9VkGZxt2L8RWyc3Gxyiz4JYZbM9qtaCttThGyAze";
 const tradeSignature = "5j2yDSN99amTMZ83C5CtF1UsVRbsFUMhFFbXr4mavmooRwbMEQTYFTxW62omdGuBtr4TLM7Hes476UVabLDxXacR";
 const payoutSignature = "Ws2TciA6YCyJPqG539tME2pJG4oaLxmdS7uHQp3akt4V3vUPm33k9mNVYSyvfzeWvTxFBcUZXBzzEgiFmarK1Lz";
@@ -15,8 +19,8 @@ export default function WalkthroughPage() {
   return (
     <main className="shell receipt-shell">
       <div className="intro">
-        <h1>One BTC window, opposite payouts</h1>
-        <p>Jupiter Forecast settled UP and Polymarket settled DOWN on December 3, 2026, from 16:15 to 16:30 UTC.</p>
+        <h1>From live window to verified payout</h1>
+        <p>Check opposing positions before a BTC window closes. Follow the same tab through finalization, then see the mainnet round where both opposing positions would have paid zero.</p>
       </div>
       <video
         className="walkthrough-video"
@@ -31,10 +35,31 @@ export default function WalkthroughPage() {
         <a href="/walkthrough.mp4">Open the walkthrough video</a>
       </video>
       <div className="home-actions">
-        <Link className="primary action-link" href="/compare">Open the BTC receipt</Link>
-        <Link className="secondary action-link" href="/try">Try the PREDICT devnet workflow</Link>
+        <Link className="primary action-link" href="/compare">Open the $0 + $0 receipt</Link>
+        <Link className="secondary action-link" href={recordedWindow}>Open the recorded live window</Link>
       </div>
-      <section id="payout-proof" className="panel" aria-labelledby="payout-heading">
+      <section id="recorded-window" className="panel walkthrough-proof" aria-labelledby="recorded-heading">
+        <h2 id="recorded-heading">Recorded live window</h2>
+        <p>December 3, 2026, 20:30–20:45 UTC. Both markets settled DOWN. The selected Jupiter DOWN and Polymarket UP positions would have paid out on Jupiter only.</p>
+        <div className="audit-examples">
+          <a href={recordedJupiterPayout} target="_blank" rel="noreferrer">Jupiter closing transaction ↗</a>
+          <a href={recordedPolymarketPayout} target="_blank" rel="noreferrer">Polymarket payout transaction ↗</a>
+        </div>
+      </section>
+      <section id="solana-proof" className="panel walkthrough-proof" aria-labelledby="solana-heading">
+        <h2 id="solana-heading">How Aftline verifies Jupiter on Solana</h2>
+        <p>Evidence from the December 3, 16:15–16:30 UTC reference window.</p>
+        <ol>
+          <li>Read the finalized opening and closing transactions and match the Jupiter instructions to the market account.</li>
+          <li>Check the successful Chainlink verifier call, the BTC/USD feed, and the time boundary in both reports.</li>
+          <li>Recalculate the outcome and match the prices, closing slot, and payout to the finalized market account.</li>
+        </ol>
+        <div className="audit-examples">
+          {forecastReference.jupiter.records.map(record => <a key={record.url} href={record.url} target="_blank" rel="noreferrer">{record.label} ↗</a>)}
+          <Link href="/compare?recheck=1">Recheck the receipt ↗</Link>
+        </div>
+      </section>
+      <section id="payout-proof" className="panel walkthrough-proof" aria-labelledby="payout-heading">
         <h2 id="payout-heading">Devnet trade and payout</h2>
         <dl className="facts">
           <div><dt>Trade</dt><dd>1 mUSDC for 1.839660 NO tokens</dd></div>
@@ -45,6 +70,7 @@ export default function WalkthroughPage() {
           <a href={explorer(tradeSignature)} target="_blank" rel="noreferrer">PREDICT trade ↗</a>
           <Link href={`/receipts/${settlementSignature}`}>Settlement receipt ↗</Link>
           <a href={explorer(payoutSignature)} target="_blank" rel="noreferrer">PREDICT payout ↗</a>
+          <Link href="/try">Try the PREDICT devnet workflow ↗</Link>
         </div>
       </section>
     </main>
