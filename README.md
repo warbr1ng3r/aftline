@@ -19,6 +19,14 @@ Open [the local app](http://localhost:3000). Import a PREDICT account address, n
 
 **Audit a settled market** accepts an address, market ID, or devnet link. The audit shows the outcome from the finalized PREDICT account, separately recalculates supported rules, and identifies the evidence memo when it finds the resolve transaction in recent history. It can show an external settlement even when its rule cannot be recalculated. The signed receipt remains the proof for the evidence recorded at the time of resolution.
 
+The [deliberate devnet mismatch](https://settlement-check-tau.vercel.app/audit?market=123TEzCivYhQo7yjdRbijB2Jk1ZMsaxbNsm3TUeJthAg) shows a successful native PREDICT settlement with `YES`, while the committed Coinbase rule yields `NO`. This was an unseeded test market.
+
+### Devnet trade and payout
+
+A separate test trader spent 1 mUSDC to buy 1.839660 NO tokens through PREDICT. Settlement Check blocked YES, verified the $65.17 closing price, and finalized NO. The trader claimed 1.839660 mUSDC through PREDICT, confirmed by the finalized collateral balance change.
+
+[Market creation](https://explorer.solana.com/tx/4iusnTrRp9DPe3hkWYAQ99iuwgPnwKzYhi8mg6VUqVcoCj1P6SQ2p2BSqtdGxKdQaL892uDfHXX3w2FMjw5LT3oF?cluster=devnet) · [PREDICT trade](https://explorer.solana.com/tx/5j2yDSN99amTMZ83C5CtF1UsVRbsFUMhFFbXr4mavmooRwbMEQTYFTxW62omdGuBtr4TLM7Hes476UVabLDxXacR?cluster=devnet) · [Settlement receipt](https://settlement-check-tau.vercel.app/receipts/33txPZLbz2oF33WB8Nn4LW7rsaRTpPM1VZvF2buYTM8QTJpE9VkGZxt2L8RWyc3Gxyiz4JYZbM9qtaCttThGyAze) · [PREDICT payout](https://explorer.solana.com/tx/Ws2TciA6YCyJPqG539tME2pJG4oaLxmdS7uHQp3akt4V3vUPm33k9mNVYSyvfzeWvTxFBcUZXBzzEgiFmarK1Lz?cluster=devnet)
+
 On that historical receipt, **Test this rule** runs the same observation checks used to verify the receipt. The actual update passes. The simulated cases demonstrate how an early timestamp or a different feed is rejected. The recorded settlement and its transaction links stay visible throughout.
 
 Set the optional values from [the environment example](.env.example) in `.env.local` for the web app. Keep custom RPC credentials on the server.
