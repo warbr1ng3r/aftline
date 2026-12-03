@@ -1,53 +1,62 @@
 WEBVTT
 
-00:00:00.100 --> 00:00:05.906
-A prediction market can pay out the wrong side, even
-when Solana says the transaction is valid.
+00:00:00.100 --> 00:00:05.259
+A prediction market can pay the wrong side even when
+Solana accepts the transaction.
 
-00:00:05.906 --> 00:00:09.663
-Settlement Check gives market operators an evidence
-check before they sign.
+00:00:05.259 --> 00:00:08.943
+Settlement Check catches that mistake before the
+operator's wallet opens.
 
-00:00:10.375 --> 00:00:17.359
-This finalized Predict market asks whether the first
-block after a committed time boundary had at least one
-hundred transactions.
+00:00:09.503 --> 00:00:15.582
+This PREDICT market requires at least one hundred
+transactions in the block chosen by its closing
+rule.
 
-00:00:17.359 --> 00:00:18.407
-It had sixteen.
+00:00:15.582 --> 00:00:17.013
+The source recorded sixteen.
 
-00:00:20.561 --> 00:00:21.295
+00:00:17.579 --> 00:00:18.428
 Propose yes.
 
-00:00:21.295 --> 00:00:24.966
-In the original run, the network simulation passed for
-yes.
+00:00:18.428 --> 00:00:20.551
+The original Solana simulation passed.
 
-00:00:24.966 --> 00:00:29.371
-Settlement Check compared the proposed outcome to the
-evidence and blocked signing.
+00:00:20.551 --> 00:00:24.798
+The rule still yields no, so Settlement Check blocks
+signing.
 
-00:00:30.030 --> 00:00:32.955
-Choose no, and the same rule and observation agree.
+00:00:25.327 --> 00:00:27.515
+Choose no and the evidence agrees.
 
-00:00:32.955 --> 00:00:35.555
-The market operator can sign the matching outcome.
+00:00:27.515 --> 00:00:32.256
+The public receipt links the rule, the source, and
+the finalized Solana transaction.
 
-00:00:35.555 --> 00:00:38.805
-This replay is open to anyone and needs no wallet.
+00:00:34.067 --> 00:00:38.463
+Even when another client settles the market, anyone
+can audit its address.
 
-00:00:40.219 --> 00:00:42.851
-Traders can open the finalized public receipt.
+00:00:38.463 --> 00:00:43.226
+In this unseeded test, PREDICT recorded yes, but the
+committed rule yields no.
 
-00:00:42.851 --> 00:00:48.868
-It links the exact rule, the source observation, and
-the Solana transaction that recorded the settlement.
+00:00:43.226 --> 00:00:45.058
+The page shows the conflict.
 
-00:00:49.589 --> 00:00:56.488
-Here is the same check on a second real market, with
-Coinbase's Solana dollar price instead of a block
-count.
+00:00:45.581 --> 00:00:50.258
+On a separate devnet market, a trader bought NO with
+one test USDC.
 
-00:00:56.488 --> 00:00:59.592
-Try both outcomes yourself, then verify the public
-receipt.
+00:00:50.258 --> 00:00:52.056
+Settlement Check verified the outcome.
+
+00:00:52.056 --> 00:00:56.013
+PREDICT paid one point eight three nine six six test
+USDC.
+
+00:00:56.986 --> 00:00:59.647
+Try the signing check or audit a market yourself.
+
+00:00:59.647 --> 00:01:01.422
+Both are open without a wallet.

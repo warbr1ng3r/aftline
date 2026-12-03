@@ -15,7 +15,7 @@ Open [the local app](http://localhost:3000). Import a PREDICT account address, n
 
 **Try a real market** replays the outcome check for two finalized devnet markets. The replay evaluates the committed rule against the evidence included in the original settlement memo. The linked receipt independently checks that evidence against Solana or Coinbase.
 
-[Watch the one-minute walkthrough](https://settlement-check-tau.vercel.app/walkthrough) for the blocked outcome, matching outcome, and public receipt.
+[Watch the walkthrough](https://settlement-check-tau.vercel.app/walkthrough) for the signing check, an independent audit, and a finalized devnet payout.
 
 **Audit a settled market** accepts an address, market ID, or devnet link. The audit shows the outcome from the finalized PREDICT account, separately recalculates supported rules, and identifies the evidence memo when it finds the resolve transaction in recent history. It can show an external settlement even when its rule cannot be recalculated. The signed receipt remains the proof for the evidence recorded at the time of resolution.
 

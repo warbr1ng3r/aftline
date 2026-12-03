@@ -3,12 +3,18 @@ import Link from "next/link";
 
 export const metadata: Metadata = {
   title: "Video walkthrough · Settlement Check",
-  description: "See Settlement Check block an incorrect PREDICT outcome and inspect a finalized Solana receipt.",
+  description: "See Settlement Check block an incorrect outcome, audit an external settlement, and follow a PREDICT payout.",
 };
+
+const mismatchMarket = "123TEzCivYhQo7yjdRbijB2Jk1ZMsaxbNsm3TUeJthAg";
+const settlementSignature = "33txPZLbz2oF33WB8Nn4LW7rsaRTpPM1VZvF2buYTM8QTJpE9VkGZxt2L8RWyc3Gxyiz4JYZbM9qtaCttThGyAze";
+const tradeSignature = "5j2yDSN99amTMZ83C5CtF1UsVRbsFUMhFFbXr4mavmooRwbMEQTYFTxW62omdGuBtr4TLM7Hes476UVabLDxXacR";
+const payoutSignature = "Ws2TciA6YCyJPqG539tME2pJG4oaLxmdS7uHQp3akt4V3vUPm33k9mNVYSyvfzeWvTxFBcUZXBzzEgiFmarK1Lz";
+const explorer = (signature: string) => `https://explorer.solana.com/tx/${signature}?cluster=devnet`;
 
 export default function WalkthroughPage() {
   return (
-    <main className="shell">
+    <main className="shell receipt-shell">
       <div className="intro">
         <h1>Settlement Check walkthrough</h1>
       </div>
@@ -26,8 +32,21 @@ export default function WalkthroughPage() {
       </video>
       <div className="home-actions">
         <Link className="primary action-link" href="/try">Try a real market</Link>
-        <Link className="secondary action-link" href="/">Open Settlement Check</Link>
+        <Link className="secondary action-link" href={`/audit?market=${mismatchMarket}`}>Inspect the deliberate mismatch</Link>
       </div>
+      <section id="payout-proof" className="panel" aria-labelledby="payout-heading">
+        <h2 id="payout-heading">Devnet trade and payout</h2>
+        <dl className="facts">
+          <div><dt>Trade</dt><dd>1 mUSDC for 1.839660 NO tokens</dd></div>
+          <div><dt>Finalized PREDICT outcome</dt><dd>NO</dd></div>
+          <div><dt>Claim balance increase</dt><dd><strong>1.839660 mUSDC</strong></dd></div>
+        </dl>
+        <div className="audit-examples">
+          <a href={explorer(tradeSignature)} target="_blank" rel="noreferrer">PREDICT trade ↗</a>
+          <Link href={`/receipts/${settlementSignature}`}>Settlement receipt ↗</Link>
+          <a href={explorer(payoutSignature)} target="_blank" rel="noreferrer">PREDICT payout ↗</a>
+        </div>
+      </section>
     </main>
   );
 }
