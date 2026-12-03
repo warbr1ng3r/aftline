@@ -9,6 +9,29 @@ import { readWireTransaction } from "../../lib/transaction";
 
 test.use({ trace: "off" });
 
+test("replays both sides on two finalized markets without a wallet", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  await page.goto("/");
+  await page.getByRole("link", { name: "Try a real market" }).click();
+  await expect(page.getByRole("heading", { name: "Try a real market" })).toBeVisible();
+  await expect(page.getByText("16 transactions", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "YES", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Blocked before signing" })).toBeVisible();
+  await expect(page.getByText(/In the original run, Solana simulation passed for YES/)).toBeVisible();
+  const receipt = page.getByRole("link", { name: "Verify the finalized receipt" });
+  await expect(receipt).toHaveAttribute("href", /\/receipts\/5fRwufug/);
+  await page.getByRole("button", { name: "NO", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Matches the rule" })).toBeVisible();
+
+  await page.getByRole("button", { name: "Coinbase SOL/USD", exact: true }).click();
+  await expect(page.getByText("$72.05 closing price", { exact: true })).toBeVisible();
+  await expect(receipt).toHaveCount(0);
+  await page.getByRole("button", { name: "YES", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Blocked before signing" })).toBeVisible();
+  await expect(receipt).toHaveAttribute("href", /\/receipts\/3SVv91fU/);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});
+
 type Registration = { register(wallet: unknown): void };
 declare global {
   interface Window {

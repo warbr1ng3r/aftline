@@ -13,6 +13,8 @@ pnpm dev
 
 Open [the local app](http://localhost:3000). Import a PREDICT account address, numeric market ID, or a supported devnet Explorer or PREDICT URL. **See a finalized Pyth settlement on devnet** opens a historical receipt without a wallet. The same receipt route recognizes finalized transactions from the supported Pyth resolver, finds its earlier rule and Pyth update, and verifies the PREDICT outcome on public devnet.
 
+**Try a real market** replays the outcome check for two finalized devnet markets. The replay evaluates the committed rule against the evidence included in the original settlement memo. The linked receipt independently checks that evidence against Solana or Coinbase.
+
 On that historical receipt, **Test this rule** runs the same observation checks used to verify the receipt. The actual update passes. The simulated cases demonstrate how an early timestamp or a different feed is rejected. The recorded settlement and its transaction links stay visible throughout.
 
 Set the optional values from [the environment example](.env.example) in `.env.local` for the web app. Keep custom RPC credentials on the server.
