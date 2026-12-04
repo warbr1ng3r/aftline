@@ -54,6 +54,16 @@ test("finds all six opposing outcomes and returns to the full journal by keyboar
     await expect(link).toHaveAttribute("href", expectedRecheck(windows.find(window => window.opensAt === opensAt)!));
   }
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  for (const width of [320, 280]) {
+    await page.setViewportSize({ width, height: 800 });
+    expect(await table.locator("th, td").evaluateAll(cells => cells.every(cell => {
+      const bounds = cell.getBoundingClientRect();
+      const text = document.createRange();
+      text.selectNodeContents(cell);
+      return Array.from(text.getClientRects()).every(line => line.left >= bounds.left - 1 && line.right <= bounds.right + 1);
+    })), `Journal cell contents fit at ${width}px`).toBe(true);
+  }
+  await page.setViewportSize({ width: 320, height: 800 });
 
   const download = page.getByRole("link", { name: "Download journal JSON" });
   await expect(download).toHaveAttribute("href", "/api/evidence/btc-windows", { timeout: 3_000 });
