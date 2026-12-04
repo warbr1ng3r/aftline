@@ -125,7 +125,7 @@ export function PositionCheck({ market, proofs, sharedSide, comparisonPath }: {
       </div>
     </form>
     <div aria-live="polite">
-      <p>Your other position is <strong>Polymarket {polymarket}</strong>.</p>
+      <p>The hypothetical Polymarket position is <strong>{polymarket}</strong>.</p>
       <p>Both pay zero if Jupiter settles <strong>{polymarket}</strong> and Polymarket settles <strong>{jupiter}</strong>.</p>
       {proofs && <dl className="facts" aria-label="Hypothetical position payouts">
         <div><dt>Jupiter Forecast {jupiter}</dt><dd>{payoutLabel(proofs.jupiter, jupiter)}</dd></div>

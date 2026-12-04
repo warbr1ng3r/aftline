@@ -78,7 +78,7 @@ test("shares the chosen sides in the same window with a different browser", asyn
       await shared.goto(url.href);
       await expect(shared.getByRole("region", { name: "Matched UTC window" })).toContainText(interval);
       await expect(shared.getByRole("button", { name: `Jupiter ${jupiter}`, exact: true })).toHaveAttribute("aria-pressed", "true");
-      await expect(shared.getByText(`Your other position is Polymarket ${polymarket}.`)).toBeVisible();
+      await expect(shared.getByText(`The hypothetical Polymarket position is ${polymarket}.`, { exact: true })).toBeVisible();
       await expect(shared.getByText("2 of 2 positions pay out")).toBeVisible();
       await expect(shared.getByRole("button", { name: /connect wallet/i })).toHaveCount(0);
       expect(await shared.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);

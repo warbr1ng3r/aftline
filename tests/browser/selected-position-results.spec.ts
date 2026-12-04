@@ -6,6 +6,7 @@ const hit = "Would pay out";
 const miss = "Would pay $0";
 
 async function expectPositionResults(page: Page, jupiter: [string, string], polymarket: [string, string], count: number) {
+  await expect(page.getByText(`The hypothetical Polymarket position is ${polymarket[0]}.`, { exact: true })).toBeVisible({ timeout: 3_000 });
   const results = page.getByLabel("Hypothetical position payouts");
   await expect(results.locator("dt")).toHaveText([`Jupiter Forecast ${jupiter[0]}`, `Polymarket ${polymarket[0]}`], { timeout: 3_000 });
   await expect(results.locator("dd")).toHaveText([jupiter[1], polymarket[1]]);
