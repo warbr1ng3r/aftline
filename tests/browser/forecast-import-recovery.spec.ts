@@ -316,6 +316,38 @@ test("rechecks the live Polymarket rule after its RPC recovers and before either
   expect(rechecks).toBe(1);
 });
 
+test("offers a native recheck of the same selected market after a live rule conflict", async ({ browser, importServer }) => {
+  const { base, published } = importServer;
+  const path = `/compare?${new URLSearchParams({ market, side: "UP" })}`;
+  const context = await browser.newContext({ javaScriptEnabled: false, viewport: { width: 320, height: 800 } });
+  try {
+    await writeFile(published, "rule-mismatched");
+    const page = await context.newPage();
+    await page.goto(`${base}${path}`);
+    const matched = page.getByRole("region", { name: "Matched UTC window" });
+    await expect(matched).toContainText("Pair contested");
+    const alert = page.getByRole("alert");
+    await expect(alert).toContainText("The Polygon reporter is not bound to this BTC window");
+    await expect(page.getByRole("button", { name: "Jupiter UP" })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "Open receipt JSON" })).toHaveCount(0);
+    const retry = alert.getByRole("link", { name: "Recheck market pair" });
+    await expect(retry).toHaveAttribute("href", path, { timeout: 1_500 });
+
+    await writeFile(published, "rule-recovered");
+    const navigation = page.waitForRequest(request => request.isNavigationRequest() && request.url() === `${base}${path}`);
+    await retry.focus();
+    await page.keyboard.press("Enter");
+    expect((await navigation).method()).toBe("GET");
+    await expect(matched).toContainText("Live window");
+    await expect(page.getByText(/Both windows confirmed on-chain/)).toBeVisible();
+    await expect(page.getByRole("button", { name: "Jupiter UP" })).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByRole("link", { name: "Open receipt JSON" })).toHaveCount(0);
+    expect(page.url()).toBe(`${base}${path}`);
+  } finally {
+    await context.close();
+  }
+});
+
 test("keeps manual import available when the one late automatic attempt fails", async ({ page, importServer }) => {
   const { base, published } = importServer;
   const initialUrl = `${base}/compare?${new URLSearchParams({ market: jupiter, side: "UP" })}`;

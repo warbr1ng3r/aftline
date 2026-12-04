@@ -361,7 +361,10 @@ export default async function ComparePage({ searchParams }: {
         {" · "}<Link href={shareUrl(undefined, { reverse: !reverse })} prefetch={false}>Other $0 + $0 case ↗</Link>
       </p>}
       {isReference && recheck && <p className="reference-note"><PositionProofLink href={cleanLink}>Open saved receipt ↗</PositionProofLink></p>}
-      {rule.conflict ? <p className="notice error" role="alert">{rule.source} This pair could not be verified.</p> : <div className="terminal-rules">
+      {rule.conflict ? <p className="notice error" role="alert">
+        {rule.source} This pair could not be verified.{" "}
+        <PositionProofLink href={retryLink}>Recheck market pair ↗</PositionProofLink>
+      </p> : <div className="terminal-rules">
         <Rules ruleSource={retryMessage(rule.source, ruleRetryAfter)} />
         <section className="panel implication">
           <h2>{outcomes ? "Contract payouts" : "Position comparison"}</h2>
@@ -383,7 +386,7 @@ export default async function ComparePage({ searchParams }: {
         <VenueCard id="polymarket-proof" name="Polymarket" chain="POLYGON MAINNET" result={poly} closed={closed}
           marketUrl={`https://polymarket.com/event/${scope.polymarket.slug}`} />
       </div>
-      {!outcomes && closed && !waiting && <p className="refresh-proofs"><PositionProofLink href={retryLink}>Refresh finalized proofs ↗</PositionProofLink></p>}
+      {!outcomes && closed && !waiting && !rule.conflict && <p className="refresh-proofs"><PositionProofLink href={retryLink}>Refresh finalized proofs ↗</PositionProofLink></p>}
       {closed && <section className="panel terminal-advanced" aria-labelledby="check-foreign-transaction">
         <h2 id="check-foreign-transaction">Check a settlement transaction</h2>
         <div className="transaction-grid">

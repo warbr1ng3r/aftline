@@ -29,7 +29,7 @@ const account = {
   data: [data.toString("base64"), "base64"], owner: issuer, executable: false, lamports: 1, rentEpoch: 0, space: 676,
 };
 const word = value => value.toString(16).padStart(64, "0");
-const polygonWindow = `0x4254435f5553445f545741505f36300000000000000000000000000000000000${word(900)}${word(opensAt)}${word(closesAt)}`;
+const polygonWindow = start => `0x4254435f5553445f545741505f36300000000000000000000000000000000000${word(900)}${word(start)}${word(start + 900)}`;
 
 const { window: archiveWindow, jupiter, polymarket } = archive.receipt;
 const archiveOpening = Buffer.alloc(8);
@@ -105,7 +105,7 @@ globalThis.fetch = async (input, options) => {
     }
     if (method === "eth_call" && params[0].data === `0x310e8bae${condition.slice(2)}`) {
       if (mode === "rule-throttled") return new Response(null, { status: 429, headers: { "Retry-After": "24" } });
-      return Response.json({ jsonrpc: "2.0", id, result: polygonWindow });
+      return Response.json({ jsonrpc: "2.0", id, result: polygonWindow(mode === "rule-mismatched" ? opensAt - 900 : opensAt) });
     }
     throw new Error(`Unexpected ${method} request during the import recovery test`);
   }
