@@ -479,6 +479,7 @@ test("prefers the finalized-head provider for Polygon state without reordering p
   const reserve = "polygon-bor-rpc.publicnode.com";
   const key = (method: string, param: unknown) => JSON.stringify([method, param]);
   const captured = new Map(capture.captured.map(entry => [key(entry.method, entry.param), entry.result]));
+  const report = new URL(polymarket.proofs[0].url).pathname.split("/").at(-1)!;
   const payout = new URL(polymarket.proofs[1].url).pathname.split("/").at(-1)!;
   const receipt = captured.get(key("eth_getTransactionReceipt", payout));
   assert(receipt && typeof receipt === "object" && "blockNumber" in receipt && typeof receipt.blockNumber === "string" &&
@@ -488,6 +489,7 @@ test("prefers the finalized-head provider for Polygon state without reordering p
   const discovery: string[] = [];
   let indexReads = 0;
   let failedPrimaryCalls = 0;
+  let logIdentity: { receipt: string; hash: string } | undefined;
 
   t.mock.method(globalThis, "fetch", async (input: unknown, init?: RequestInit) => {
     const { hostname } = new URL(String(input));
@@ -522,13 +524,17 @@ test("prefers the finalized-head provider for Polygon state without reordering p
       return reply(logs);
     }
     if (method === "eth_getLogs") {
-      const report = new URL(polymarket.proofs[0].url).pathname.split("/").at(-1)!;
       const record = captured.get(key("eth_getTransactionReceipt", report));
       assert(record && typeof record === "object" && "logs" in record);
       return reply(record.logs);
     }
     const result = captured.get(key(method, target));
     assert.notEqual(result, undefined, `Unexpected ${hostname} ${method}`);
+    if (method === "eth_getTransactionReceipt" && logIdentity && target === logIdentity.receipt) {
+      assert(result && typeof result === "object" && "logs" in result && Array.isArray(result.logs));
+      const { hash } = logIdentity;
+      return reply({ ...result, logs: result.logs.map(log => ({ ...log, transactionHash: hash })) });
+    }
     return reply(result);
   });
 
@@ -555,6 +561,14 @@ test("prefers the finalized-head provider for Polygon state without reordering p
   discovery.length = 0;
   await assert.rejects(replayPolymarket(scope), { status: 422 });
   assert.deepEqual(discovery, [reserve + " eth_call", primary + " eth_getLogs", reserve + " eth_getLogs"]);
+
+  mode = "transport";
+  for (const receiptId of [report, payout]) {
+    logIdentity = { receipt: receiptId, hash: `0x${"0".repeat(64)}` };
+    await assert.rejects(replayPolymarket(scope), { status: 422, message: "The Polygon event does not match the transaction receipt." });
+    logIdentity = { receipt: receiptId, hash: receiptId.toUpperCase() };
+    assert.deepEqual(await replayPolymarket(scope), proof);
+  }
 });
 
 test("keeps the original RPC available for indexed and broad Polygon searches", async t => {

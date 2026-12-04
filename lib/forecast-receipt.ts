@@ -479,12 +479,18 @@ function polygonEvents(receipt: PolygonReceipt, contract: string, event: string)
   return receipt.logs.filter(log => log.address.toLowerCase() === contract && log.topics[0] === event && !log.removed);
 }
 
+function requirePolygonEventReceipt(log: PolygonLog, receipt: PolygonReceipt) {
+  requireProof(log.transactionHash.toLowerCase() === receipt.transactionHash.toLowerCase(),
+    "The Polygon event does not match the transaction receipt.");
+}
+
 function polygonEvent(receipt: PolygonReceipt, contract: string, event: string, condition: string) {
   const logs = polygonEvents(receipt, contract, event);
   const matches = logs.filter(log => log.topics[1] === condition);
   requireProof(matches.length > 0, logs.length ? "This transaction belongs to a different Polymarket condition." :
     "The transaction does not contain the expected Polymarket event.");
   requireProof(matches.length === 1, "The Polymarket event could not be identified unambiguously.");
+  requirePolygonEventReceipt(matches[0], receipt);
   return matches[0];
 }
 
@@ -846,8 +852,9 @@ async function replayPinnedPolymarketEvidence(window: PolygonWindow, transaction
   requireProof(reports.length === 1, "The Polymarket event could not be identified unambiguously.");
   const source = reports[0];
   const condition = source.topics[1];
-  requireProof(/^0x01[0-9a-f]{32}0{30}$/.test(condition) && source.transactionHash === report.transactionHash,
+  requireProof(/^0x01[0-9a-f]{32}0{30}$/.test(condition),
     "The transaction does not contain a valid Polymarket condition.");
+  requirePolygonEventReceipt(source, report);
   const polymarket = { condition, slug: `btc-updown-15m-${window.opensAt}` };
   if (payout instanceof ReviewError) {
     readPolymarketPriceReport(source);
@@ -859,8 +866,7 @@ async function replayPinnedPolymarketEvidence(window: PolygonWindow, transaction
     if (finality instanceof ReviewError) throw strongestPolygonFailure(finality, payout);
     return { polymarket, evidence: null, retryAfter: payout.retryAfter };
   }
-  const payoutLog = polygonEvent(payout, polygonBinary, payoutTopic, condition);
-  requireProof(payoutLog.transactionHash === payout.transactionHash, "The transaction does not contain a valid Polymarket condition.");
+  polygonEvent(payout, polygonBinary, payoutTopic, condition);
   const evidence = await replayPolymarketReceipt({ ...window, polymarket }, { supplied: payout, pinned: { report, question } });
   return { polymarket, evidence };
 }
