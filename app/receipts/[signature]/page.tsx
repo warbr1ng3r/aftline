@@ -65,7 +65,7 @@ export default async function PublicReceipt({ params }: { params: Promise<{ sign
         <span className="tag success">✓ Finalized on Solana</span>
         <h2 id="receipt-name">{market.name}</h2>
         <p>{market.ruleDescription}</p>
-        <div className="receipt-share"><CopyLink /></div>
+        <div className="receipt-share"><CopyLink path={`/receipts/${receipt.signature}`} nativeFallback /></div>
       </div>
       <div className="verdict">
         <span>Recorded outcome</span>

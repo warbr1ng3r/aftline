@@ -9,7 +9,7 @@ import { expect, test, type Request } from "@playwright/test";
 test.use({ viewport: { width: 320, height: 800 } });
 test.skip(Boolean(process.env.SETTLEMENT_E2E_URL), "Requires an isolated server for receipt outages");
 
-test("keeps receipt retries available and respects the source delay before rechecking", async ({ page, request }) => {
+test("keeps receipt retries available and respects the source delay before rechecking", async ({ browser, page, request }) => {
   const listener = createServer().listen(0, "127.0.0.1");
   await once(listener, "listening");
   const address = listener.address();
@@ -69,6 +69,23 @@ test("keeps receipt retries available and respects the source delay before reche
     await exhaustRefreshes();
     await expect(retry).toHaveAttribute("href", path);
     await expect(page.getByText("Finalized on Solana")).toBeVisible();
+
+    const receiver = await browser.newContext({ javaScriptEnabled: false, viewport: { width: 280, height: 800 } });
+    try {
+      const reopened = await receiver.newPage();
+      await reopened.goto(url);
+      await reopened.getByRole("navigation", { name: "Primary" }).getByRole("link", { name: "Receipts" }).focus();
+      await reopened.keyboard.press("Tab");
+      const share = reopened.getByRole("link", { name: "Open receipt link", exact: true });
+      await expect(share).toHaveAttribute("href", path);
+      await expect(share).toBeFocused();
+      await reopened.keyboard.press("Tab");
+      await expect(reopened.getByRole("link", { name: "Retry this receipt" })).toBeFocused();
+      await reopened.keyboard.press("Tab");
+      await expect(reopened.getByRole("link", { name: "Inspect the published source" })).toBeFocused();
+    } finally {
+      await receiver.close();
+    }
 
     await writeFile(outage, "throttled");
     await retry.focus();
