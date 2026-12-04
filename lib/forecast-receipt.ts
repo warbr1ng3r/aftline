@@ -643,15 +643,18 @@ async function findPolygonPayout(condition: string, head: bigint, index: Polygon
   const { block: indexed } = index;
   let requests = 0;
   let retryAfter = index.retryAfter;
-  function reader(activeSignal: AbortSignal): typeof polygonRpc {
-    return <T>(method: string, params: unknown[], isPending?: (result: T) => boolean) =>
-      fromRpc(polygonRpcs, async url => {
-        if (activeSignal.aborted || requests >= 24) {
+  function reader(activeSignal: AbortSignal, prestartReserve = false): typeof polygonRpc {
+    return async <T>(method: string, params: unknown[], isPending?: (result: T) => boolean) => {
+      async function request(url: string, readSignal = activeSignal) {
+        if (readSignal.aborted || requests >= 24) {
           throw new ReviewError(503, "The Polymarket payout search is temporarily unavailable.");
         }
         requests++;
+        return polygonRequest<T>(url, method, params, readSignal);
+      }
+      const failover = (read: (url: string) => Promise<NonNullable<T>>) => fromRpc(polygonRpcs, async url => {
         try {
-          return await polygonRequest<T>(url, method, params, activeSignal);
+          return await read(url);
         } catch (error) {
           if (error instanceof ReviewError && error.status === 503 && error.retryAfter !== undefined) {
             retryAfter = Math.max(retryAfter ?? 0, error.retryAfter);
@@ -659,6 +662,36 @@ async function findPolygonPayout(condition: string, head: bigint, index: Polygon
           throw error;
         }
       }, "Polygon", isPending);
+      if (!prestartReserve || activeSignal.aborted) return failover(request);
+
+      const cancelReserve = new AbortController();
+      const reserveSignal = AbortSignal.any([activeSignal, cancelReserve.signal]);
+      const deadline = Promise.withResolvers<never>();
+      const onDeadline = () => deadline.reject(activeSignal.reason);
+      activeSignal.addEventListener("abort", onDeadline, { once: true });
+      let reserve: Promise<NonNullable<T>> | undefined;
+      let reserveReady = false;
+      const timer = setTimeout(() => {
+        if (activeSignal.aborted || requests >= 24) return;
+        reserve = request(polygonRpcs[1], reserveSignal).finally(() => { reserveReady = !activeSignal.aborted; });
+        void reserve.catch(() => undefined);
+      }, 1_000);
+
+      try {
+        return await failover(async url => {
+          if (url === polygonRpcs[0]) return Promise.race([request(url), deadline.promise]);
+          clearTimeout(timer);
+          // Keep the primary's decision order, even when the reserve has already replied.
+          if (reserve && reserveReady) return reserve;
+          activeSignal.throwIfAborted();
+          return Promise.race([reserve ?? request(url), deadline.promise]);
+        });
+      } finally {
+        clearTimeout(timer);
+        activeSignal.removeEventListener("abort", onDeadline);
+        cancelReserve.abort();
+      }
+    };
   }
 
   if (indexed !== undefined && indexed <= head) {
@@ -681,7 +714,8 @@ async function findPolygonPayout(condition: string, head: bigint, index: Polygon
         if (nextTip <= tip) break;
         tip = nextTip;
       }
-      return await findPolygonEvent(polygonBinary, payoutTopic, condition, tip - 256n, tip, read);
+      const scan = attempt === 0 ? reader(signal, true) : read;
+      return await findPolygonEvent(polygonBinary, payoutTopic, condition, tip - 256n, tip, scan);
     } catch (error) {
       if (!(error instanceof ReviewError) || error.status !== 503) throw error;
     }

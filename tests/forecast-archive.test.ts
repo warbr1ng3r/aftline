@@ -631,6 +631,122 @@ test("keeps the original RPC available for indexed and broad Polygon searches", 
   }
 });
 
+test("prestarts the reserve for a slow broad payout lookup while preserving primary priority", async t => {
+  const { window, polymarket } = capture.receipt;
+  const scope = { ...window, polymarket };
+  const primary = "polygon.drpc.org";
+  const reserve = "polygon-bor-rpc.publicnode.com";
+  const key = (method: string, value: unknown) => JSON.stringify([method, value]);
+  const records = new Map(capture.captured.map(entry => [key(entry.method, entry.param), entry.result]));
+  const [,, report, payout] = new URL(capture.path, "http://localhost").searchParams.get("receipt")!.split(",");
+  const payoutReceipt = records.get(key("eth_getTransactionReceipt", payout));
+  const priceReceipt = records.get(key("eth_getTransactionReceipt", report));
+  assert(payoutReceipt && typeof payoutReceipt === "object" && "logs" in payoutReceipt && Array.isArray(payoutReceipt.logs));
+  assert(priceReceipt && typeof priceReceipt === "object" && "logs" in priceReceipt);
+  const logs = payoutReceipt.logs;
+  const foreign = logs.map(log => ({ ...log, topics: [log.topics[0], condition] }));
+  const limited = (retryAfter: string) => new Response(null, { status: 429, headers: { "Retry-After": retryAfter } });
+  const timeout = AbortSignal.timeout;
+  let mode: "fast" | "hung-primary" | "slow-primary" | "foreign-primary" | "throttled" | "hung-reserve" = "fast";
+  let budget = new AbortController();
+  let primaryStarted = Promise.withResolvers<void>();
+  let completePrimary = Promise.withResolvers<void>();
+  let completeReserve = Promise.withResolvers<void>();
+  const lookup: string[] = [];
+  let receiptReads = 0;
+  const signals = new Map<string, AbortSignal>();
+
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.mock.method(AbortSignal, "timeout", (ms: number) => ms === 5_000 ? budget.signal : timeout(ms));
+  t.mock.method(globalThis, "fetch", async (input: unknown, init?: RequestInit) => {
+    const { hostname } = new URL(String(input));
+    if (hostname === "data-api.polymarket.com") return Response.json({ data: [] });
+    assert(hostname === primary || hostname === reserve);
+    const { id, method, params } = JSON.parse(String(init?.body));
+    const reply = (result: unknown) => Response.json({ jsonrpc: "2.0", id, result });
+    const [target, tag] = params;
+    if (method === "eth_call" && target.to === polygonBinary) {
+      return tag === "finalized" ? reply(words(1n)) : new Response(null, { status: 503 });
+    }
+    if (method === "eth_getLogs" && target.address === polygonBinary) {
+      lookup.push(hostname);
+      assert.equal(target.topics[1], polymarket.condition);
+      if (init?.signal) signals.set(hostname, init.signal);
+      if (hostname === reserve) {
+        if (mode === "slow-primary") return reply(foreign);
+        if (mode === "throttled") return limited("61");
+        if (mode === "hung-reserve") await completeReserve.promise;
+        return reply(logs);
+      }
+      primaryStarted.resolve();
+      if (mode !== "fast") await completePrimary.promise;
+      if (mode === "foreign-primary") return reply(foreign);
+      if (mode === "throttled") return limited("23");
+      if (mode === "hung-reserve") return reply([]);
+      return reply(logs);
+    }
+    if (method === "eth_getLogs") return reply(priceReceipt.logs);
+    if (method === "eth_getTransactionReceipt") receiptReads++;
+    const record = records.get(key(method, target));
+    assert.notEqual(record, undefined, `Unexpected ${hostname} ${method}`);
+    return reply(record);
+  });
+
+  for (const phase of ["fast", "hung-primary", "slow-primary", "foreign-primary", "throttled", "hung-reserve"] as const) {
+    await t.test(phase, async () => {
+      mode = phase;
+      budget = new AbortController();
+      primaryStarted = Promise.withResolvers<void>();
+      completePrimary = Promise.withResolvers<void>();
+      completeReserve = Promise.withResolvers<void>();
+      receiptReads = 0;
+      lookup.length = 0;
+      signals.clear();
+      const result = replayPolymarket(scope);
+      let finished = false;
+      void result.then(() => { finished = true; }, () => { finished = true; });
+      await primaryStarted.promise;
+      try {
+        if (phase === "fast") {
+          assert.deepEqual((await result)?.records, polymarket.proofs);
+          t.mock.timers.tick(5_000);
+          assert.deepEqual(lookup, [primary]);
+          return;
+        }
+        t.mock.timers.tick(1_000);
+        await setImmediate();
+        assert.deepEqual(lookup, [primary, reserve]);
+        assert.equal(signals.get(primary)?.aborted, false);
+        assert.equal(finished, false);
+        if (phase !== "hung-primary") completePrimary.resolve();
+        if (phase === "hung-reserve") await setImmediate();
+        if (phase === "hung-primary" || phase === "hung-reserve") budget.abort();
+        if (phase === "hung-reserve") {
+          await setImmediate();
+          assert(finished, "the search must not wait for a reserve past its deadline");
+          await assert.rejects(result, { status: 503 });
+          assert.equal(receiptReads, 0);
+        } else if (phase === "foreign-primary" || phase === "throttled") {
+          await assert.rejects(result, phase === "foreign-primary" ? { status: 422 } : { status: 503, retryAfter: 61 });
+          assert.equal(receiptReads, 0);
+        } else {
+          const proof = await result;
+          assert.equal(proof?.outcome, polymarket.outcome);
+          assert.deepEqual(proof?.records, polymarket.proofs);
+          assert.equal(receiptReads, 2);
+        }
+        assert.equal(signals.get(reserve)?.aborted, true);
+        assert.deepEqual(lookup, [primary, reserve]);
+      } finally {
+        completePrimary.resolve();
+        completeReserve.resolve();
+        budget.abort();
+        await result.catch(() => undefined);
+      }
+    });
+  }
+});
+
 test("preserves throttling across pinned Polygon receipts and canonical block reads", async t => {
   const scope = capture.receipt.window;
   const [,, report, payout] = new URL(capture.path, "http://localhost").searchParams.get("receipt")!.split(",");
