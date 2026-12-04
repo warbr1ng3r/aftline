@@ -1,5 +1,25 @@
 import { expect, test } from "@playwright/test";
 
+test("remembers a position across reloads for its own market", async ({ page }) => {
+  await page.goto("/compare");
+  await page.getByText("Check opposing positions", { exact: true }).click();
+  await page.getByRole("button", { name: "Jupiter UP", exact: true }).click();
+  await expect(page.getByText("2 of 2 positions pay out")).toBeVisible();
+
+  await page.reload();
+  await expect(page.getByText("2 of 2 positions pay out")).toBeVisible({ timeout: 3_000 });
+
+  const otherCase = page.getByRole("link", { name: "Other $0 + $0 case" });
+  await otherCase.click();
+  await page.getByText("Check opposing positions", { exact: true }).click();
+  await expect(page.getByText("0 of 2 positions pay out")).toBeVisible();
+  await page.getByRole("button", { name: "Jupiter DOWN", exact: true }).click();
+  await expect(page.getByText("2 of 2 positions pay out")).toBeVisible();
+
+  await otherCase.click();
+  await expect(page.getByRole("button", { name: "Jupiter UP", exact: true })).toHaveAttribute("aria-pressed", "true");
+});
+
 test("opens the saved BTC receipt, compares positions, and rejects another market’s transactions", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 800 });
   await page.goto("/");

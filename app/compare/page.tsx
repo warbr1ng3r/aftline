@@ -215,7 +215,7 @@ export default async function ComparePage({ searchParams }: {
             <strong className="combined-amount">{outcomes.jupiter} / {outcomes.polymarket}</strong>
             <p>The outcomes agree in this window. The price inputs differ.</p>
           </div> : null}
-          <PositionCheck key={scope.jupiter.market} outcomes={outcomes} />
+          <PositionCheck key={scope.jupiter.market} market={scope.jupiter.market} outcomes={outcomes} />
         </section>
       </div>}
       <div className="review-grid venue-grid">

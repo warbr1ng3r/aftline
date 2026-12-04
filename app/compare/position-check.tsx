@@ -1,12 +1,35 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 type Side = "UP" | "DOWN";
 
-export function PositionCheck({ outcomes }: { outcomes?: { jupiter: Side; polymarket: Side } }) {
+export function PositionCheck({ market, outcomes }: { market: string; outcomes?: { jupiter: Side; polymarket: Side } }) {
+  const storageKey = `aftline:forecast-side:${market}`;
   const [jupiter, setJupiter] = useState<Side>(outcomes && outcomes.jupiter !== outcomes.polymarket ? outcomes.polymarket : "DOWN");
   const [expanded, setExpanded] = useState(!outcomes);
+
+  useEffect(() => {
+    try {
+      const saved = sessionStorage.getItem(storageKey);
+      if (saved === "UP" || saved === "DOWN") {
+        setJupiter(saved);
+        setExpanded(true);
+      }
+    } catch {
+      // The comparison remains available when the browser blocks storage.
+    }
+  }, [storageKey]);
+
+  function choose(side: Side) {
+    setJupiter(side);
+    try {
+      sessionStorage.setItem(storageKey, side);
+    } catch {
+      // Keep the choice on the current page.
+    }
+  }
+
   const polymarket = jupiter === "UP" ? "DOWN" : "UP";
   const wins = outcomes && Number(outcomes.jupiter === jupiter) + Number(outcomes.polymarket === polymarket);
 
@@ -15,7 +38,7 @@ export function PositionCheck({ outcomes }: { outcomes?: { jupiter: Side; polyma
     <div className="choices" role="group" aria-label="Select your Jupiter Forecast side">
       {(["UP", "DOWN"] as const).map(side => <button key={side}
         type="button" className={side === jupiter ? "choice selected" : "choice"}
-        aria-pressed={side === jupiter} onClick={() => setJupiter(side)}>
+        aria-pressed={side === jupiter} onClick={() => choose(side)}>
         Jupiter {side}
       </button>)}
     </div>
