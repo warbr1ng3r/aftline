@@ -11,13 +11,14 @@ const polygonBinary = "0x1000008dd9001b968442c1000017eae6e0da00ba";
 const payoutTopic = "0xe560c1a2847d4cf2e66de11fe592605556989449f38cc3ab96e2e287daa68caa";
 
 const readMode = () => readFileSync(modeFile, "utf8");
-Date.now = () => readMode() === "before-close" ? 1796358660 * 1_000 : actualClock();
+Date.now = () => ["before-close", "missing-before-close"].includes(readMode()) ? 1796358660 * 1_000 : actualClock();
 
 globalThis.fetch = async (input, options) => {
   const { hostname, pathname } = new URL(input.url ?? input);
   const mode = readMode();
   if (hostname === "gamma-api.polymarket.com") {
     if (mode === "healthy") return checkout(input, options);
+    if (mode === "missing" || mode === "missing-before-close") return new Response(null, { status: 404 });
     if (mode === "truncated") {
       return new Response('{"slug":', { headers: { "content-type": "application/json" } });
     }

@@ -11,6 +11,7 @@ const opening = "4r4VDdZkKBJ3w5Cde4qvCuWQQiB4eCqL9ntyMsD963iVtitERh8aLWkzJp2QWTP
 const closing = "2GhhbJreGsXqA1GBULYMeHcA9BcNFT3d4Wc5Pn2sGmQrFXsHdq3ufpVPLxt7bDYFSi2mXaKDQxbdXw2wB2VbNd4U";
 const report = "0x059c515a50754e86046d04ffe5c3a484743647bcc19d90919876a9a5a837c9b7";
 const payout = "0x08a31067eb64de205fefdbae9069c64c1112bf405ec69edf9daf17692d2149cc";
+const foreignClosing = "2ocDJbT2cEWkTUPHEtk5pdguY6yPF3zM3mHXeXXKBMg7uxuyEiaQuBFA47fvbHcXFAaxR9b3aaE9TjZNPrExtj2R";
 const foreignPayout = "0x204df1a853e3ee5a72b526fcd16fb584b317319b08b649475876b046981ca0a2";
 const foreignReport = "0x1ddd8d0b918f50df39b3aa8f99de8305347bed488dd9366e40374c03150a8543";
 const receipt = [opening, closing, report, payout].join(",");
@@ -100,6 +101,49 @@ test("verifies the same pinned settlement when a successful catalog response is 
   await page.goto(link({ market, receipt }));
   await expect(window).toContainText("Payouts verified");
   await expect(page.getByRole("link", { name: /Payout transaction/ })).toHaveAttribute("href", `https://polygonscan.com/tx/${payout}`);
+});
+
+test("verifies a closed pinned settlement after the catalog removes its listing", async ({ page, pinnedServer }) => {
+  const { base, mode } = pinnedServer;
+  const link = (query: Record<string, string>) => `${base}/compare?${new URLSearchParams(query)}`;
+  const window = page.getByRole("region", { name: "Matched UTC window" });
+  const missing = page.getByText("Polymarket has no BTC 15-minute market for this exact window yet.");
+  const retry = page.getByRole("button", { name: "Retry market import" });
+  await writeFile(mode, "missing");
+  await page.goto(link({ market, receipt, side: "UP" }));
+  await expect(window).toContainText("04:30–04:45");
+  await expect(window).toContainText("Payouts verified");
+  await expect(page.getByText("Matches finalized payout", { exact: true })).toHaveCount(2);
+  await expect(page.getByRole("button", { name: "Jupiter UP" })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByText("1 of 2 positions pay out", { exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: /Closing price and outcome transaction/ })).toHaveAttribute("href", `https://explorer.solana.com/tx/${closing}`);
+  await expect(page.getByRole("link", { name: /Payout transaction/ })).toHaveAttribute("href", `https://polygonscan.com/tx/${payout}`);
+
+  for (const url of [link({ market }), link({ market: `${market}?ref=example`, receipt })]) {
+    await page.goto(url);
+    await expect(missing).toBeVisible();
+    await expect(retry).toHaveCount(0);
+    await expect(window).toHaveCount(0);
+  }
+
+  await page.goto(link({ market, receipt: [opening, closing, report].join(",") }));
+  await expect(page.getByText("Shared receipt rejected. Its transaction identifiers are invalid.")).toBeVisible();
+  await expect(window).toHaveCount(0);
+
+  await page.goto(link({ market, receipt: [opening, closing, report, foreignPayout].join(",") }));
+  await expect(page.getByText("This transaction belongs to a different Polymarket condition.")).toBeVisible();
+  await expect(window).toHaveCount(0);
+
+  await page.goto(link({ market, receipt: [opening, foreignClosing, report, payout].join(",") }));
+  await expect(page.getByText("This transaction belongs to a different Jupiter Forecast market.")).toBeVisible();
+  await expect(window).toContainText("Proof rejected");
+  await expect(page.getByRole("button", { name: "Copy receipt link" })).toHaveCount(0);
+
+  await writeFile(mode, "missing-before-close");
+  await page.goto(link({ market, receipt }));
+  await expect(missing).toBeVisible();
+  await expect(retry).toBeVisible();
+  await expect(window).toHaveCount(0);
 });
 
 test("rejects foreign or ambiguous payout evidence and contradictory catalog data", async ({ page, pinnedServer }) => {

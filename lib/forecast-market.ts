@@ -24,8 +24,15 @@ export type ForecastPair = {
 };
 
 export class PolymarketCatalogUnavailable extends ReviewError {
-  constructor(public readonly opensAt: number, public readonly condition?: string) {
-    super(503, "The Polymarket catalog is temporarily unavailable.");
+  readonly condition?: string;
+
+  constructor(public readonly opensAt: number, {
+    condition, listingMissing = false,
+  }: { condition?: string; listingMissing?: boolean } = {}) {
+    super(listingMissing ? missingMarketStatus(opensAt) : 503, listingMissing
+      ? "Polymarket has no BTC 15-minute market for this exact window yet."
+      : "The Polymarket catalog is temporarily unavailable.");
+    this.condition = condition;
   }
 }
 
@@ -43,10 +50,10 @@ export function requireProof(condition: unknown, message: string): asserts condi
   if (!condition) throw new ReviewError(422, message);
 }
 
-function missingMarket(opensAt: number, message: string) {
+function missingMarketStatus(opensAt: number) {
   const now = Math.floor(Date.now() / 1_000);
   const stillPublishing = now >= opensAt - 300 && now < opensAt + 900 + 300;
-  return new ReviewError(stillPublishing ? 503 : 404, message);
+  return stillPublishing ? 503 : 404;
 }
 
 export async function fromRpc<Rpc, Result>(rpcs: Rpc[], read: (rpc: Rpc) => Promise<Result>, network: string,
@@ -197,7 +204,7 @@ async function findJupiterMarket(opensAt: number) {
     }
   }
   if (completed < sources.length) throw new ReviewError(503, "Jupiter Forecast market lookup is temporarily unavailable.");
-  throw missingMarket(opensAt, "Jupiter Forecast has no finalized BTC 15-minute market for this window yet.");
+  throw new ReviewError(missingMarketStatus(opensAt), "Jupiter Forecast has no finalized BTC 15-minute market for this window yet.");
 }
 
 async function readPolymarket(opensAt: number) {
@@ -205,7 +212,7 @@ async function readPolymarket(opensAt: number) {
   const response = await fetch(`https://gamma-api.polymarket.com/markets/slug/${slug}`, {
     cache: "no-store", signal: AbortSignal.timeout(8_000),
   }).catch(() => null);
-  if (response?.status === 404) throw missingMarket(opensAt, "Polymarket has no BTC 15-minute market for this exact window yet.");
+  if (response?.status === 404) throw new PolymarketCatalogUnavailable(opensAt, { listingMissing: true });
   if (!response?.ok) throw new PolymarketCatalogUnavailable(opensAt);
   const { slug: catalogSlug, conditionId, eventStartTime, endDate, resolutionSource, outcomes } =
     (await response.json().catch(() => null) as {
@@ -227,7 +234,7 @@ async function readPolymarket(opensAt: number) {
   requireProof(checks.every(([value, matches]) => typeof value !== "string" || matches),
   "The Polymarket contract could not be matched by exact window, outcome order, and published BTC TWAP rule.");
   if (condition === undefined || typeof outcomes !== "string" || checks.some(([value]) => typeof value !== "string")) {
-    throw new PolymarketCatalogUnavailable(opensAt, condition);
+    throw new PolymarketCatalogUnavailable(opensAt, { condition });
   }
   return { condition, slug };
 }
