@@ -29,12 +29,16 @@ async function verifyReceipt(market: Address, receipt: NonNullable<ReturnType<ty
   const { opensAt, closesAt, settledSlot } = await readJupiterMarket(market, { preferSettled: true });
   if (Date.now() < closesAt * 1_000 || settledSlot === 0n) return null;
   const window = { opensAt, closesAt };
-  const [jupiter, { evidence: polymarket }] = await Promise.all([
+  const [jupiter, { polymarket: { condition, slug }, evidence: polymarket }] = await Promise.all([
     replayJupiter({ ...window, jupiter: { market } }, undefined, receipt.jupiter),
     replayPinnedPolymarket(window, receipt.payout, receipt.report),
   ]);
   if (!jupiter || !polymarket) return null;
-  return { window, jupiter: venueReceipt(jupiter), polymarket: venueReceipt(polymarket) };
+  return {
+    window,
+    jupiter: { market, ...venueReceipt(jupiter) },
+    polymarket: { condition, slug, ...venueReceipt(polymarket) },
+  };
 }
 
 export async function GET(req: Request) {

@@ -236,6 +236,7 @@ test("serves only verified pinned settlements as JSON through RPC and catalog ou
   const verified = {
     window: { opensAt: 1796358600, closesAt: 1796359500 },
     jupiter: {
+      market: market.split("BISON-")[1],
       outcome: "DOWN", open: "52010.04063258216", close: "51785.155842372333",
       proofs: [
         { label: "Opening price transaction", url: `https://explorer.solana.com/tx/${opening}` },
@@ -243,6 +244,8 @@ test("serves only verified pinned settlements as JSON through RPC and catalog ou
       ],
     },
     polymarket: {
+      condition: "0x01c20675ce6dc2883d27085e44ffa8966b000000000000000000000000000000",
+      slug: "btc-updown-15m-1796358600",
       outcome: "DOWN", open: "52019.411450341546262528", close: "51851.32574079337889792",
       proofs: [
         { label: "Price report transaction", url: `https://polygonscan.com/tx/${report}` },

@@ -6,6 +6,7 @@
       "closesAt": 1796366700
     },
     "jupiter": {
+      "market": "3fQKpYTCoR8rQArF9fNYdoUxUw6ZZaE8PhPTD9yh3CA6",
       "outcome": "UP",
       "open": "51790.971615057105",
       "close": "52438.94917317537",
@@ -21,6 +22,8 @@
       ]
     },
     "polymarket": {
+      "condition": "0x01c13d04350d745f48e43de15bc87b36ff000000000000000000000000000000",
+      "slug": "btc-updown-15m-1796365800",
       "outcome": "UP",
       "open": "51823.19384861209526272",
       "close": "52467.476320217099927552",
