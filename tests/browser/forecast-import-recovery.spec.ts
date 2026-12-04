@@ -386,8 +386,10 @@ test("retries the same market, pins and side from a native link without JavaScri
     const journalEntry = windows.find(entry => entry.opensAt === 1796325300)!;
     const receipt = [journalEntry.jupiter.openingTransaction, journalEntry.jupiter.settlementTransaction,
       journalEntry.polymarket.reportTransaction, journalEntry.polymarket.settlementTransaction].join(",");
-    const retryPath = `/compare?${new URLSearchParams({ market: jupiter, receipt, side: "DOWN" })}`;
-    await page.goto(`${base}${retryPath}`);
+    const query = new URLSearchParams({ market: jupiter, receipt, side: "DOWN" });
+    const retryPath = `/compare/refresh?${query}`;
+    const positionPath = `/compare?${query}#opposing-positions`;
+    await page.goto(`${base}${positionPath}`);
 
     await expect(page.getByText("Polymarket has no BTC 15-minute market for this exact window yet.")).toBeVisible();
     const retry = page.getByRole("link", { name: "Retry market import" });
@@ -399,7 +401,8 @@ test("retries the same market, pins and side from a native link without JavaScri
     const navigation = page.waitForRequest(request => request.isNavigationRequest() && request.url() === `${base}${retryPath}`);
     await page.keyboard.press("Enter");
     expect((await navigation).method()).toBe("GET");
-    await expect(page).toHaveURL(`${base}${retryPath}`);
+    await expect(page).toHaveURL(`${base}${positionPath}`);
+    await expect(page.locator("#opposing-positions")).toBeInViewport();
     await expect(page.getByRole("region", { name: "Matched UTC window" })).toContainText("19:15–19:30");
     await expect(page.getByRole("button", { name: "Jupiter DOWN" })).toHaveAttribute("aria-pressed", "true");
 

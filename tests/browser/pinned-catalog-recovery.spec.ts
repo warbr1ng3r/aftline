@@ -389,6 +389,7 @@ test("preserves catalog backoff while a shared proof is unavailable", async ({ b
     const receipt = [capture.receipt.jupiter, capture.receipt.polymarket].flatMap(({ proofs }) =>
       proofs.map(({ url }) => new URL(url).pathname.split("/").at(-1))).join(",");
     const link = new URL(`/compare?${new URLSearchParams({ market, receipt, side: "UP" })}`, base);
+    link.hash = "opposing-positions";
     const strip = page.getByRole("region", { name: "Matched UTC window" });
     const up = page.getByRole("button", { name: "Jupiter UP", exact: true });
 
@@ -396,13 +397,19 @@ test("preserves catalog backoff while a shared proof is unavailable", async ({ b
     await page.goto(link.href);
     const retryImport = page.getByRole("link", { name: "Retry market import" });
     await expect(retryImport).toBeVisible();
-    expect(await retryImport.getAttribute("href")).toBe(link.pathname + link.search);
+    await expect(retryImport).toHaveAttribute("href", `/compare/refresh${link.search}`);
     await expect(page.getByRole("alert")).toContainText("Try again in 67 seconds.", { timeout: 2_000 });
     await expect(strip).toHaveCount(0);
     await expect(page.getByRole("link", { name: "Open receipt JSON" })).toHaveCount(0);
 
     await writeFile(mode, "captured-proof-catalog-backoff-partial");
+    const redirected = page.waitForResponse(response => response.url() === `${base}/compare/refresh${link.search}`);
     await retryImport.press("Enter");
+    expect((await redirected).status()).toBe(303);
+    await expect(page).toHaveURL(link.href);
+    const positions = page.locator("#opposing-positions");
+    await expect(positions).toBeInViewport();
+    await expect(positions).toBeFocused();
     await expect(strip).toContainText("Awaiting proof");
     await expect(up).toHaveAttribute("aria-pressed", "true");
     await expect(page.getByRole("region", { name: "Polymarket" }).getByRole("alert"))
