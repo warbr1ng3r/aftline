@@ -153,14 +153,15 @@ test("keeps a position changed after opening a shared link through a manual proo
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 
   await rm(outage);
-  await Promise.all([
+  const [refreshed] = await Promise.all([
     page.waitForRequest(isRecheckRefresh, { timeout: 5_000 }),
     page.getByRole("link", { name: "Refresh finalized proofs" }).click(),
   ]);
+  expect(new URL(refreshed.url()).searchParams.get("side")).toBe("UP");
   await expect(page.getByText("Payouts verified", { exact: true })).toBeVisible({ timeout: 35_000 });
   await expect(up).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByText("2 of 2 positions pay out")).toBeVisible();
-  expect(page.url()).toBe(url);
+  expect(page.url()).toBe(`${base}/compare?recheck=1&side=UP`);
 });
 
 test("rechecks a journal window through finalized records while market and history indexes are unavailable", async ({ page, settlementServer }) => {

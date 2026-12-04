@@ -38,6 +38,12 @@ export function PositionCheck({ market, outcomes, sharedSide, comparisonPath }: 
 
   function choose(side: Side) {
     setJupiter(side);
+    const url = new URL(window.location.href);
+    const [current, duplicate] = url.searchParams.getAll("side");
+    if (duplicate === undefined && (current === "UP" || current === "DOWN") && current !== side) {
+      url.searchParams.set("side", side);
+      window.history.replaceState(null, "", url);
+    }
     try {
       sessionStorage.setItem(storageKey, side);
     } catch {
