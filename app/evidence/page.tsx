@@ -4,14 +4,15 @@ import windows from "./btc-windows.json";
 
 export const metadata: Metadata = {
   title: "BTC settlement evidence · Aftline",
-  description: "Original Solana and Polygon transactions for 24 consecutive BTC 15-minute windows.",
+  description: "Original Solana and Polygon transactions for 48 consecutive BTC 15-minute windows.",
 };
 
 const utcTime = (seconds: number) => new Date(seconds * 1_000).toISOString().slice(11, 16);
 const first = windows[0].opensAt;
 const end = windows[windows.length - 1].opensAt + 900;
 const date = new Date(first * 1_000).toISOString().slice(0, 10);
-const divergent = windows.filter(({ jupiter, polymarket }) => jupiter.outcome !== polymarket.outcome).length;
+const divergent = windows.filter(({ jupiter, polymarket }) => jupiter.outcome !== polymarket.outcome);
+const jupiterUp = divergent.filter(({ jupiter }) => jupiter.outcome === "UP").length;
 const retried = windows.filter(window => window.retried).length;
 
 export default function BtcSettlementEvidence() {
@@ -20,12 +21,14 @@ export default function BtcSettlementEvidence() {
       <h1>BTC settlement evidence</h1>
       <p>{date} · {utcTime(first)}–{utcTime(end)} UTC · Jupiter Forecast and Polymarket</p>
     </header>
-    <p>{windows.length} consecutive windows with both payouts verified. {divergent} had opposite outcomes.
+    <p>{windows.length} consecutive windows with both payouts verified. {divergent.length} had opposite outcomes.
+      {" "}{jupiterUp} settled Jupiter UP and Polymarket DOWN. {divergent.length - jupiterUp} settled Jupiter DOWN and Polymarket UP.</p>
+    <p>Each row links to original price and settlement transactions from this fixed twelve-hour sample.
       {" "}{retried} windows completed after a retry following a Solana RPC read failure.</p>
-    <p>Each row links to the original opening, report, and settlement transactions. This sample covers a fixed six-hour interval.</p>
+    <h2>$0 payouts on both positions</h2>
     <div className="home-actions">
-      <Link className="primary action-link" href="/compare" prefetch={false}>Open BTC comparison</Link>
-      <Link className="secondary action-link" href="/walkthrough?v=live-solana">Watch the walkthrough</Link>
+      <Link className="secondary action-link" href="/compare" prefetch={false}>Jupiter DOWN + Polymarket UP</Link>
+      <Link className="secondary action-link" href="/compare?example=reverse" prefetch={false}>Jupiter UP + Polymarket DOWN</Link>
     </div>
     <table className="evidence-table" aria-label="Verified BTC settlement windows">
       <thead>
@@ -39,7 +42,7 @@ export default function BtcSettlementEvidence() {
             <th scope="row">
               <span className="evidence-time">{utcTime(opensAt)}–{utcTime(opensAt + 900)}</span>
               {different && <span className="evidence-divergence">Outcomes differ</span>}
-              <Link href={`/compare?${new URLSearchParams({ market })}`} prefetch={false}>Recheck ↗</Link>
+              <Link href={`/compare?${new URLSearchParams({ market, recheck: "1" })}`} prefetch={false}>Recheck ↗</Link>
             </th>
             <td>
               <span className={`outcome outcome-${jupiter.outcome.toLowerCase()}`}>{jupiter.outcome}</span>

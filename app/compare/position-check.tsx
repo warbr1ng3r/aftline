@@ -5,7 +5,7 @@ import { useState } from "react";
 type Side = "UP" | "DOWN";
 
 export function PositionCheck({ outcomes }: { outcomes?: { jupiter: Side; polymarket: Side } }) {
-  const [jupiter, setJupiter] = useState<Side>("DOWN");
+  const [jupiter, setJupiter] = useState<Side>(outcomes && outcomes.jupiter !== outcomes.polymarket ? outcomes.polymarket : "DOWN");
   const [expanded, setExpanded] = useState(!outcomes);
   const polymarket = jupiter === "UP" ? "DOWN" : "UP";
   const wins = outcomes && Number(outcomes.jupiter === jupiter) + Number(outcomes.polymarket === polymarket);

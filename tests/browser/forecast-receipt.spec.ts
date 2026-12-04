@@ -63,18 +63,50 @@ test("imports an exact finalized pair from either venue", async ({ page }) => {
   await expect(poly.getByRole("link", { name: "Payout transaction" })).toHaveAttribute("href", /\/tx\/0xddd71319/);
 });
 
-test("publishes the transaction journal for all 24 consecutive BTC windows", async ({ page }) => {
+test("publishes the transaction journal for all 48 consecutive BTC windows", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 800 });
   await page.goto("/evidence");
   const table = page.getByRole("table", { name: "Verified BTC settlement windows" });
-  await expect(table.getByRole("row")).toHaveCount(25);
-  await expect(table.getByRole("link", { name: /\btx\b/ })).toHaveCount(96);
-  await expect(table.getByRole("rowheader").first()).toContainText("14:15–14:30");
+  await expect(table.getByRole("row")).toHaveCount(49);
+  await expect(table.getByRole("link", { name: /\btx\b/ })).toHaveCount(192);
+  await expect(table.getByRole("rowheader").first()).toContainText("08:15–08:30");
   await expect(table.getByRole("rowheader").last()).toContainText("20:00–20:15");
   const divergent = table.getByRole("row").filter({ hasText: "Outcomes differ" });
-  await expect(divergent).toHaveCount(1);
-  await expect(divergent).toContainText("16:15–16:30");
-  await expect(divergent.getByRole("link", { name: "Settlement tx" })).toHaveAttribute("href", /\/tx\/2ocDJbT2/);
-  await expect(divergent.getByRole("link", { name: "Payout tx" })).toHaveAttribute("href", /\/tx\/0x0e6972e1/);
+  await expect(divergent).toHaveCount(6);
+  const original = divergent.filter({ hasText: "16:15–16:30" });
+  await expect(original.getByRole("link", { name: "Settlement tx" })).toHaveAttribute("href", /\/tx\/2ocDJbT2/);
+  await expect(original.getByRole("link", { name: "Payout tx" })).toHaveAttribute("href", /\/tx\/0x0e6972e1/);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+
+  await divergent.filter({ hasText: "11:30–11:45" }).getByRole("link", { name: "Recheck" }).click();
+  await expect(page.getByText("Matches finalized payout")).toHaveCount(2);
+  await expect(page.getByTestId("combined-payout")).toContainText("Jupiter UP and Polymarket DOWN would both pay zero");
+});
+
+test("keeps the reverse example bound to its own window through a recheck and a rejected proof", async ({ page }) => {
+  await page.goto("/compare");
+  await page.getByRole("link", { name: "Other $0 + $0 case" }).click();
+  const strip = page.getByRole("region", { name: "Matched UTC window" });
+  await expect(strip).toContainText("11:30–11:45");
+  await expect(page.getByText("Saved mainnet receipt", { exact: false })).toBeVisible();
+  await page.getByText("Check opposing positions", { exact: true }).click();
+  const jupiter = page.getByRole("region", { name: "Jupiter Forecast", exact: true });
+  const polymarket = page.getByRole("region", { name: "Polymarket", exact: true });
+  await expect(page.getByRole("button", { name: "Jupiter UP", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByText("0 of 2 positions pay out")).toBeVisible();
+  await expect(jupiter.getByRole("link", { name: "Closing price and outcome transaction" })).toHaveAttribute("href", /\/tx\/E4Fct6XS/);
+  await expect(polymarket.getByRole("link", { name: "Payout transaction" })).toHaveAttribute("href", /\/tx\/0x49a87c51/);
+
+  await page.getByRole("link", { name: "Recheck on-chain evidence" }).click();
+  await expect(strip).toContainText("11:30–11:45");
+  await expect(page.getByText("Matches finalized payout")).toHaveCount(2);
+  await expect(page.getByText("Saved mainnet receipt", { exact: false })).toHaveCount(0);
+  await page.getByRole("link", { name: "Open saved receipt" }).click();
+  await page.getByLabel("Polymarket payout hash").fill("0x0e6972e14fa2e4858e4bc11bfc1c5a9da8d9ecac6c4884a970d5f671288f9ac5");
+  await page.getByRole("button", { name: "Check Polymarket transaction" }).click();
+  await expect(strip).toContainText("11:30–11:45");
+  await expect(polymarket.getByRole("alert")).toContainText("This transaction belongs to a different Polymarket condition.");
+  await expect(page.getByTestId("combined-payout")).toHaveCount(0);
+  await page.getByRole("link", { name: "Restore the reference transactions" }).click();
+  await expect(page.getByTestId("combined-payout")).toContainText("Jupiter UP and Polymarket DOWN would both pay zero");
 });

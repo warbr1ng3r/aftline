@@ -1,10 +1,11 @@
 import type { Metadata } from "next";
 import { unstable_cache } from "next/cache";
 import Link from "next/link";
-import { forecastExample, importForecastPair, parseForecastLink, type ForecastPair } from "@/lib/forecast-market";
+import { importForecastPair, parseForecastLink, type ForecastPair } from "@/lib/forecast-market";
 import { foreignExamples, replayJupiter, replayPolymarket, verifyPolymarketWindow } from "@/lib/forecast-receipt";
-import { forecastReference, forecastReferencePayout } from "@/lib/forecast-reference";
+import { forecastReference, reverseForecastReference } from "@/lib/forecast-reference";
 import { ReviewError } from "@/lib/review-error";
+import journal from "../evidence/btc-windows.json";
 import { CopyLink } from "../receipts/_components/copy-link";
 import { PositionCheck } from "./position-check";
 import { RetryImport } from "./retry-import";
@@ -98,23 +99,27 @@ function Rules({ ruleSource }: { ruleSource: string }) {
   </section>;
 }
 
-function shareUrl(link?: string, override?: { jupiter?: string; polymarket?: string }) {
+function shareUrl(link?: string, options: { reverse?: boolean; recheck?: boolean; jupiter?: string; polymarket?: string } = {}) {
   const params = new URLSearchParams();
   if (link) params.set("market", link);
-  if (override?.jupiter !== undefined) params.set("jupiter", override.jupiter);
-  if (override?.polymarket !== undefined) params.set("polymarket", override.polymarket);
+  if (options.reverse) params.set("example", "reverse");
+  if (options.recheck) params.set("recheck", "1");
+  if (options.jupiter !== undefined) params.set("jupiter", options.jupiter);
+  if (options.polymarket !== undefined) params.set("polymarket", options.polymarket);
   return params.size ? `/compare?${params}` : "/compare";
 }
 
 const time = (seconds: number) => new Date(seconds * 1_000).toISOString().slice(11, 16);
 
 export default async function ComparePage({ searchParams }: {
-  searchParams: Promise<{ market?: string | string[]; jupiter?: string | string[]; polymarket?: string | string[]; recheck?: string | string[] }>;
+  searchParams: Promise<{ market?: string | string[]; jupiter?: string | string[]; polymarket?: string | string[]; recheck?: string | string[]; example?: string | string[] }>;
 }) {
   const query = await searchParams;
   const now = Math.floor(Date.now() / 1_000);
   const currentLink = `https://polymarket.com/event/btc-updown-15m-${now - now % 900}`;
   const link = typeof query.market === "string" ? query.market.trim().slice(0, 360) : undefined;
+  const reverse = query.market === undefined && query.example === "reverse";
+  const reference = reverse ? reverseForecastReference : forecastReference;
   const jupiter = typeof query.jupiter === "string" ? query.jupiter.trim().slice(0, 100) : undefined;
   const polymarket = typeof query.polymarket === "string" ? query.polymarket.trim().slice(0, 80) : undefined;
   let pair: ForecastPair | undefined;
@@ -122,7 +127,7 @@ export default async function ComparePage({ searchParams }: {
   let canRetry = false;
   try {
     if (Array.isArray(query.market)) throw new ReviewError(400, "Import one market link at a time.");
-    pair = link === undefined ? forecastExample : await readForecastPair(link);
+    pair = link === undefined ? reference.pair : await readForecastPair(link);
   } catch (failure) {
     error = failure instanceof ReviewError ? failure.message : "The market pair could not be loaded. Try again shortly.";
     canRetry = !(failure instanceof ReviewError) || failure.status >= 500;
@@ -131,16 +136,21 @@ export default async function ComparePage({ searchParams }: {
   const closed = scope !== undefined && now >= scope.closesAt;
   const testing = query.jupiter !== undefined || query.polymarket !== undefined;
   const recheck = query.recheck === "1";
+  const journalEntry = recheck && scope && link !== undefined
+    ? journal.find(entry => entry.opensAt === scope.opensAt && entry.jupiter.market === scope.jupiter.market)
+    : undefined;
+  const knownPayout = link === undefined ? reference.polygonPayout : journalEntry?.polymarket.settlementTransaction;
+  const polygonProof = Array.isArray(query.polymarket) ? "" : polymarket ?? knownPayout;
   const isReference = link === undefined && !testing;
   const showingReference = closed && isReference && !recheck;
   const [sol, poly, rule]: [Status, Status, { source: string; conflict?: boolean }] = showingReference ? [
-    { evidence: forecastReference.jupiter }, { evidence: forecastReference.polymarket },
+    { evidence: reference.jupiter }, { evidence: reference.polymarket },
     { source: "Saved receipt from finalized mainnet records." },
   ] : scope ? await Promise.all([
     closed || query.jupiter !== undefined
       ? check(() => replayJupiter(scope, Array.isArray(query.jupiter) ? "" : jupiter)) : {},
     closed || query.polymarket !== undefined
-      ? check(() => replayPolymarket(scope, isReference ? forecastReferencePayout : Array.isArray(query.polymarket) ? "" : polymarket)) : {},
+      ? check(() => replayPolymarket(scope, polygonProof)) : {},
     !closed ? verifyPolymarketWindow(scope)
       .then(() => ({ source: "Both windows confirmed on-chain. Polymarket publishes the TWAP rule for this condition." }))
       .catch(error => error instanceof ReviewError && error.status < 500
@@ -153,8 +163,9 @@ export default async function ComparePage({ searchParams }: {
   const mode = !scope ? "Pair unavailable" : rule.conflict ? "Pair contested" : outcomes ? "Payouts verified" :
     sol.rejected || poly.rejected ? "Proof rejected" : closed ? "Awaiting proof" :
     now < scope.opensAt ? "Scheduled" : "Live window";
-  const cleanLink = shareUrl(link);
-  const retryLink = recheck && link === undefined ? "/compare?recheck=1" : cleanLink;
+  const cleanLink = shareUrl(link, { reverse });
+  const recheckLink = shareUrl(link, { reverse, recheck: true });
+  const retryLink = recheck ? recheckLink : cleanLink;
 
   return <main className="shell terminal">
     <header className="terminal-intro">
@@ -189,9 +200,10 @@ export default async function ComparePage({ searchParams }: {
         </div>
       </section>
       {showingReference && <p className="reference-note">
-        Saved mainnet receipt · <Link href="/compare?recheck=1" prefetch={false}>Recheck on-chain evidence ↗</Link>
+        Saved mainnet receipt · <Link href={recheckLink} prefetch={false}>Recheck on-chain evidence ↗</Link>
+        {" · "}<Link href={shareUrl(undefined, { reverse: !reverse })} prefetch={false}>Other $0 + $0 case ↗</Link>
       </p>}
-      {isReference && recheck && <p className="reference-note"><Link href="/compare">Open saved receipt ↗</Link></p>}
+      {isReference && recheck && <p className="reference-note"><Link href={cleanLink}>Open saved receipt ↗</Link></p>}
       {rule.conflict ? <p className="notice error" role="alert">{rule.source} This pair could not be verified.</p> : <div className="terminal-rules">
         <Rules ruleSource={rule.source} />
         <section className="panel implication">
@@ -218,20 +230,22 @@ export default async function ComparePage({ searchParams }: {
         <div className="transaction-grid">
           <form className="forecast-check-form" action="/compare">
             {link && <input type="hidden" name="market" value={link} />}
+            {reverse && <input type="hidden" name="example" value="reverse" />}
             <label htmlFor="forecast-jupiter">Jupiter settlement signature</label>
             <input id="forecast-jupiter" name="jupiter" defaultValue={jupiter} maxLength={100} required />
             <button type="submit" className="secondary">Check Jupiter transaction</button>
           </form>
           <form className="forecast-check-form" action="/compare">
             {link && <input type="hidden" name="market" value={link} />}
+            {reverse && <input type="hidden" name="example" value="reverse" />}
             <label htmlFor="forecast-polymarket">Polymarket payout hash</label>
             <input id="forecast-polymarket" name="polymarket" defaultValue={polymarket} maxLength={80} required />
             <button type="submit" className="secondary">Check Polymarket transaction</button>
           </form>
         </div>
         <div className="audit-examples">
-          {!link && <Link prefetch={false} href={shareUrl(link, { jupiter: foreignExamples.jupiter })}>Try a different Jupiter market</Link>}
-          {!link && <Link prefetch={false} href={shareUrl(link, { polymarket: foreignExamples.polymarket })}>Try a different Polymarket condition</Link>}
+          {!link && <Link prefetch={false} href={shareUrl(link, { reverse, jupiter: foreignExamples.jupiter })}>Try a different Jupiter market</Link>}
+          {!link && <Link prefetch={false} href={shareUrl(link, { reverse, polymarket: foreignExamples.polymarket })}>Try a different Polymarket condition</Link>}
           {testing && <Link prefetch={false} href={cleanLink}>Restore the reference transactions</Link>}
         </div>
       </section>}
