@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import type { Outcome } from "@/lib/evidence";
 import type { MarketSnapshot } from "@/lib/markets";
+import { invalidReceiptInputMessage, maxReceiptInputLength, parseReceiptInput } from "@/lib/receipt-input";
 import type { ReviewResult } from "@/lib/settlement";
 import MarketQueue from "./market-queue";
 import { signExactTransaction, walletClient as client } from "./wallet-client";
@@ -350,22 +351,9 @@ export default function ReviewDesk({ example, initialMarket, initialAddress }: {
 
   function openReceipt(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setReceiptError("");
-    try {
-      let id = lookup.trim();
-      if (!isSignature(id)) {
-        const link = new URL(id);
-        const match = /^\/tx\/([^/]+)$/.exec(link.pathname);
-        if (!match || link.origin !== "https://explorer.solana.com" || link.username || link.password ||
-            link.searchParams.size !== 1 || link.searchParams.get("cluster") !== "devnet") {
-          throw new Error("Invalid Solana devnet Explorer link.");
-        }
-        id = match[1];
-      }
-      router.push(`/receipts/${parseSignature(id)}`);
-    } catch {
-      setReceiptError("Paste a valid Solana transaction signature or devnet Explorer link.");
-    }
+    const id = parseReceiptInput(lookup);
+    setReceiptError(id ? "" : invalidReceiptInputMessage);
+    if (id) router.push(`/receipts/${id}`);
   }
 
   const busy = status !== null;
@@ -493,10 +481,11 @@ export default function ReviewDesk({ example, initialMarket, initialAddress }: {
           <h2 id="receipt-lookup-heading">Open a public receipt</h2>
           <p>Paste a finalized settlement signature or its Solana Explorer devnet link.</p>
         </div>
-        <form className="input-row" onSubmit={openReceipt}>
+        <form className="input-row" action="/receipts" method="get" onSubmit={openReceipt}>
           <label htmlFor="receipt-input" className="sr-only">Settlement transaction signature or devnet Explorer link</label>
-          <input id="receipt-input" ref={restoreReceiptInput} value={lookup} onChange={event => setLookup(event.target.value)} placeholder="Signature or devnet Explorer link" maxLength={240} required />
-          <button className="secondary" type="submit" disabled={!lookup.trim()}>Open receipt</button>
+          <input id="receipt-input" name="transaction" ref={restoreReceiptInput} value={lookup} onChange={event => setLookup(event.target.value)}
+            placeholder="Signature or devnet Explorer link" maxLength={maxReceiptInputLength} required />
+          <button className="secondary" type="submit">Open receipt</button>
         </form>
         {latestSignature && <p className="example-link"><a href={`/receipts/${latestSignature}`}>Open my latest receipt ↗</a></p>}
         {receiptError && <p className="notice error" role="alert">{receiptError}</p>}

@@ -1041,6 +1041,12 @@ test("opens a public receipt pasted before hydration without editing it again", 
   const receiptPath = `/receipts/${signature}`;
   const releaseScripts = Promise.withResolvers<void>();
   let waitingScripts = 0;
+  const nativeLookups: string[] = [];
+  await page.addInitScript(signature => sessionStorage.setItem("settlement-check:latest-signature", signature), signature);
+  await page.route(url => url.pathname === "/receipts", route => {
+    nativeLookups.push(route.request().url());
+    return route.continue();
+  });
   await page.route(url => url.pathname.startsWith("/_next/static/") && url.pathname.endsWith(".js"), async route => {
     waitingScripts++;
     await releaseScripts.promise;
@@ -1058,15 +1064,18 @@ test("opens a public receipt pasted before hydration without editing it again", 
     await lookup.focus();
     await page.keyboard.insertText(explorer);
     await expect(lookup).toHaveValue(explorer);
-    await expect(opener).toBeDisabled();
+    await expect(opener).toBeEnabled();
+    const latestReceipt = page.getByRole("link", { name: "Open my latest receipt" });
+    await expect(latestReceipt).toHaveCount(0);
 
     releaseScripts.resolve();
-    await expect(opener).toBeEnabled({ timeout: 5_000 });
+    await expect(latestReceipt).toBeVisible({ timeout: 5_000 });
     await expect(lookup).toHaveValue(explorer);
     await expect(lookup).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(page).toHaveURL(url => url.pathname === receiptPath);
     await expect(page.getByRole("heading", { name: "Local test finalized receipt" })).toBeVisible();
+    expect(nativeLookups).toEqual([]);
   } finally {
     releaseScripts.resolve();
   }
