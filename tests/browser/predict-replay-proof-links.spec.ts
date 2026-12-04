@@ -10,6 +10,8 @@ test("opens both recorded PREDICT receipts by keyboard without JavaScript", asyn
   ];
   for (const [index, [name, path]] of receipts.entries()) {
     await page.goto("/try");
+    await expect(page.getByRole("button", { name: /^(YES|NO)$/ })).toHaveCount(0, { timeout: 3_000 });
+    await expect(page.locator("noscript p").filter({ hasText: "The interactive replay requires JavaScript." })).toBeVisible();
     await page.getByRole("navigation", { name: "Primary" }).getByRole("link", { name: "Receipts" }).focus();
     for (let tab = 0; tab <= index; tab++) await page.keyboard.press("Tab");
     const proof = page.getByRole("link", { name });

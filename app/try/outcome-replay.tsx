@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { Outcome } from "@/lib/evidence";
 
 export type ReplayMarket = {
@@ -17,6 +17,11 @@ export type ReplayMarket = {
 export function OutcomeReplay({ markets }: { markets: ReplayMarket[] }) {
   const [selected, setSelected] = useState(0);
   const [proposal, setProposal] = useState<Outcome | null>(null);
+  const [ready, setReady] = useState(false);
+
+  useEffect(() => setReady(true), []);
+  if (!ready) return null;
+
   const market = markets[selected];
   const blocked = proposal !== null && proposal !== market.outcome;
 

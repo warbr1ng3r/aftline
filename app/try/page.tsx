@@ -49,6 +49,7 @@ export default function TryMarketPage() {
         <p>Replay the pre-sign check on a finalized PREDICT market. You can try either outcome without a wallet.</p>
       </div>
       <noscript>
+        <p>Verify the recorded outcome in a finalized receipt. The interactive replay requires JavaScript.</p>
         <div className="home-actions">
           {markets.map(market => <a key={market.receipt} href={market.receipt}>{market.name} receipt ↗</a>)}
         </div>
