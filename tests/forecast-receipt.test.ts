@@ -24,15 +24,22 @@ function jupiterTransaction(signature: string, market: string, opening = false) 
   report.writeBigUInt64BE(BigInt(boundary), 56);
   report.writeBigUInt64BE(BigInt(boundary), 88);
   report.writeBigUInt64BE(price, 216);
+  // Model the instruction envelope for the synthetic report rather than using a real signature.
+  const mockReportVector = Buffer.alloc(4 + report.length);
+  mockReportVector.writeUInt32LE(report.length);
+  report.copy(mockReportVector, 4);
+  const withReport = (name: string) => encode.decode(Buffer.concat([
+    createHash("sha256").update(`global:${name}`).digest().subarray(0, 8), mockReportVector,
+  ]));
   return {
     slot, blockTime: boundary, transaction: {
       signatures: [signature], message: { instructions: [{ programId: forecastIssuer,
-        data: encode.decode(createHash("sha256").update(`global:${instruction}`).digest().subarray(0, 8)),
+        data: withReport(instruction),
         accounts: [market, market, forecastConfig, verifier],
       }] },
     },
     meta: {
-      err: null, innerInstructions: [{ index: 0, instructions: [{ programId: verifier }] }],
+      err: null, innerInstructions: [{ index: 0, instructions: [{ programId: verifier, data: withReport("verify") }] }],
       logMessages: [`Program return: ${verifier} ${report.toString("base64")}`, `Program ${verifier} success`],
     },
   };
@@ -162,9 +169,26 @@ test("verifies archived Jupiter payouts from the original issuer event after acc
     jupiter: { market: address(archived.jupiter.market) } };
   const { openingTransaction, settlementTransaction } = archived.jupiter;
   let settlement = structuredClone(closedMarket.settlement);
+  let incompleteOpening: "primary" | "both" | undefined;
+  const openingReads: string[] = [];
+  const primary = "solana-rpc.publicnode.com";
+  const reserve = "api.mainnet-beta.solana.com";
   t.mock.method(globalThis, "fetch", async (input: unknown, init?: RequestInit) => {
-    if (new URL(String(input)).hostname === "solana-rpc.publicnode.com") return new Response(null, { status: 503 });
+    const host = new URL(String(input)).hostname;
     const { id, method, params } = JSON.parse(String(init?.body));
+    if (incompleteOpening && method === "getTransaction" && params[0] === openingTransaction) {
+      openingReads.push(host);
+      if (host === primary || incompleteOpening === "both") {
+        const opening = structuredClone(closedMarket.opening);
+        const invoke = opening.meta.innerInstructions.flatMap(group => group.instructions)
+          .find(ix => ix.programId === verifier);
+        assert(invoke && "data" in invoke);
+        invoke.data = "";
+        return Response.json({ jsonrpc: "2.0", id, result: opening });
+      }
+    } else if (host === primary && !incompleteOpening) {
+      return new Response(null, { status: 503 });
+    }
     assert.equal(params[1].commitment ?? "finalized", "finalized");
     if (method === "getAccountInfo") assert.equal(params[0], pair.jupiter.market);
     else assert.equal(method, "getTransaction");
@@ -181,6 +205,15 @@ test("verifies archived Jupiter payouts from the original issuer event after acc
   assert.equal(result?.close, 56154265000342700000000n);
   assert.deepEqual(result?.records.slice(0, 2).map(record => record.url),
     [openingTransaction, settlementTransaction].map(signature => `https://explorer.solana.com/tx/${signature}`));
+
+  incompleteOpening = "primary";
+  assert.deepEqual(await replay(), result);
+  assert.deepEqual(openingReads, [primary, reserve]);
+  incompleteOpening = "both";
+  openingReads.length = 0;
+  await assert.rejects(replay(), { status: 503 });
+  assert.deepEqual(openingReads, [primary, reserve]);
+  incompleteOpening = undefined;
 
   for (const [offset, value] of [[17, 0], [49, 0], [57, 0], [59, 0]] as const) {
     settlement = structuredClone(closedMarket.settlement);
@@ -421,6 +454,7 @@ test("retries incomplete finalized Jupiter transactions while keeping readable c
     { transaction: jupiterTransaction(settlementTransaction, market, true).transaction },
     { transaction: jupiterTransaction(settlementTransaction, foreign.jupiter.market).transaction },
     { meta: { ...closing.meta, innerInstructions: [] } },
+    { meta: { ...closing.meta, innerInstructions: opening.meta.innerInstructions } },
     { meta: { ...closing.meta, logMessages: [returnPrefix + wrongReport.toString("base64"), closing.meta.logMessages[1]] } },
     { transaction: { ...closing.transaction, message: { instructions: [] } } },
     ...readableButWrong,

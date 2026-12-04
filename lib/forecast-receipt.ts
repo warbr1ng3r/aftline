@@ -26,6 +26,11 @@ const polygonHistoricalStateReserve = "https://tenderly.rpc.polygon.community";
 const polygonHistoricalStateRpcs = [polygonRpcs[0], polygonHistoricalStateReserve];
 const base58 = getBase58Encoder();
 const anchorTag = (name: string) => createHash("sha256").update(name).digest().subarray(0, 8);
+const openInstruction = "global:update_market_with_chainlink";
+const closeInstruction = "global:resolve_market_with_chainlink";
+const oracleOpenTag = anchorTag(openInstruction);
+const oracleCloseTag = anchorTag(closeInstruction);
+const verifierTag = anchorTag("global:verify");
 
 function marketOutcome(open: bigint, close: bigint) {
   return close >= open ? "UP" as const : "DOWN" as const;
@@ -51,7 +56,7 @@ const globalSolanaReads = globalThis as typeof globalThis & {
 const inFlightSolanaTransactionReads = globalSolanaReads.aftlineInFlightSolanaTransactionReads ??=
   new Map<string, SolanaTransactionRead>();
 
-async function solanaTransaction(id: string, { expectedSlot, preferredRpc }: {
+async function solanaTransaction(id: string, market: string, { expectedSlot, preferredRpc }: {
   expectedSlot?: bigint; preferredRpc?: typeof solanaRpcs[number];
 } = {}) {
   requireProof(isSignature(id), "Enter a valid Solana transaction signature.");
@@ -83,32 +88,63 @@ async function solanaTransaction(id: string, { expectedSlot, preferredRpc }: {
         !Array.isArray(meta.logMessages) || meta.logMessages.some(line => typeof line !== "string")) {
       throw new ReviewError(503, "The finalized Solana transaction data is incomplete.");
     }
-    return { ...value, meta, rpc };
+    const tx = { ...value, meta, rpc };
+    if (incompleteOracleInput(tx, market)) {
+      throw new ReviewError(503, "The finalized Chainlink verifier input is incomplete.");
+    }
+    return tx;
   }, "Solana");
 }
 
 type SolanaTransaction = Awaited<ReturnType<typeof solanaTransaction>>;
 
-function oraclePrice(tx: SolanaTransaction, market: string, boundary: number, instruction: string) {
+function oracleInvocation(tx: SolanaTransaction) {
   const calls = tx.transaction.message.instructions;
-  const issuerCalls = calls.filter(ix => ix.programId === issuer && "data" in ix);
+  const issuerCalls = calls.filter(ix => "data" in ix).filter(ix => ix.programId === issuer);
   const call = issuerCalls[0];
-  requireProof(issuerCalls.length === 1 && "data" in call &&
-    Buffer.from(base58.encode(call.data)).subarray(0, 8).equals(anchorTag(instruction)),
-  "The transaction does not contain the expected Jupiter Forecast instruction.");
+  if (issuerCalls.length !== 1) return {};
+  const nested = (tx.meta.innerInstructions ?? []).flatMap(group => group.instructions
+    .filter(ix => ix.programId === verifier)
+    .map(ix => ({ index: group.index, ix })));
+  return { call, verification: nested.length === 1 && nested[0].index === calls.indexOf(call) ? nested[0].ix : undefined };
+}
+
+function oracleInput(data: unknown) {
+  return typeof data === "string" && /^[1-9A-HJ-NP-Za-km-z]+$/.test(data) ? Buffer.from(base58.encode(data)) : undefined;
+}
+
+function missingVectorBytes(input: Buffer) {
+  return input.length < 12 || input.readUInt32LE(8) > input.length - 12;
+}
+
+function incompleteOracleInput(tx: SolanaTransaction, market: string) {
+  const { call, verification } = oracleInvocation(tx);
+  if (call?.accounts[1] !== market || call.accounts[2] !== config || call.accounts[3] !== verifier || !verification) return false;
+  const input = oracleInput(call.data);
+  const tag = input?.subarray(0, 8);
+  if (!input || !(tag?.equals(oracleOpenTag) || tag?.equals(oracleCloseTag))) return false;
+  const verified = oracleInput("data" in verification ? verification.data : undefined);
+  return missingVectorBytes(input) || !verified || verified.length < 8 ||
+    (verified.subarray(0, 8).equals(verifierTag) && missingVectorBytes(verified));
+}
+
+function oraclePrice(tx: SolanaTransaction, market: string, boundary: number, instruction: string) {
+  const { call, verification } = oracleInvocation(tx);
+  const input = oracleInput(call?.data);
+  requireProof(call && input?.subarray(0, 8).equals(anchorTag(instruction)),
+    "The transaction does not contain the expected Jupiter Forecast instruction.");
   requireProof(call.accounts[1] === market,
     "This transaction belongs to a different Jupiter Forecast market.");
-  const groups = tx.meta.innerInstructions ?? [];
-  const oracleCalls = groups.flatMap(group => group.instructions
-    .filter(ix => ix.programId === verifier)
-    .map(() => group.index));
   const logs = tx.meta.logMessages ?? [];
   const prefix = `Program return: ${verifier} `;
   const reports = logs.filter(line => line.startsWith(prefix));
-  requireProof(call.accounts[2] === config && call.accounts[3] === verifier &&
-    oracleCalls.length === 1 && oracleCalls[0] === calls.indexOf(call) &&
+  requireProof(call.accounts[2] === config && call.accounts[3] === verifier && verification &&
     reports.length === 1 && logs.includes(`Program ${verifier} success`),
   "A unique successful Chainlink verification was not found inside the market instruction.");
+  const verified = oracleInput("data" in verification ? verification.data : undefined);
+  requireProof(input && verified && input.length > 12 && verified.subarray(0, 8).equals(verifierTag) &&
+    input.readUInt32LE(8) === input.length - 12 && input.subarray(8).equals(verified.subarray(8)),
+    "The Chainlink verifier did not receive the Jupiter Forecast instruction's report.");
   const report = Buffer.from(reports[0].slice(prefix.length), "base64");
   requireProof(report.length === 288 && report.subarray(0, 32).toString("hex") === spotFeed &&
     tx.blockTime != null, "The Chainlink report does not contain the expected BTC/USD feed.");
@@ -121,8 +157,6 @@ function oraclePrice(tx: SolanaTransaction, market: string, boundary: number, in
   return price;
 }
 
-const openInstruction = "global:update_market_with_chainlink";
-const closeInstruction = "global:resolve_market_with_chainlink";
 const marketResolvedEvent = Buffer.concat([Buffer.from("e445a52e51cb9a1d", "hex"), anchorTag("event:MarketResolved")]);
 const issuerEventAuthority = "DSv6nw6XZoW9TAqeSrXNMJJecBxocEWVFpg9Rq7RM2pG";
 
@@ -201,7 +235,7 @@ async function findJupiterTransactions(pair: JupiterPair, closeSlot: bigint, pre
       const cached = finalized.get(key) ?? throttled.get(key);
       let read = reads.get(key);
       if (!cached && !read) {
-        read = solanaTransaction(row.signature, { expectedSlot: row.slot, preferredRpc: rpc }).then(tx => {
+        read = solanaTransaction(row.signature, market, { expectedSlot: row.slot, preferredRpc: rpc }).then(tx => {
           finalized.set(key, tx);
           return tx;
         }, (error: unknown) => {
@@ -277,7 +311,7 @@ async function replayClosedJupiterHistory(pair: JupiterPair, snapshot: ClosedJup
         const earlier = finalized.get(key) ?? throttled.get(key);
         if (earlier) return earlier;
         try {
-          const transaction = await solanaTransaction(row.signature, { expectedSlot: row.slot, preferredRpc: rpc });
+          const transaction = await solanaTransaction(row.signature, market, { expectedSlot: row.slot, preferredRpc: rpc });
           finalized.set(key, transaction);
           return transaction;
         } catch (error) {
@@ -318,7 +352,7 @@ export async function replayJupiter(pair: JupiterPair, settlement?: string, jour
 }, snapshot?: JupiterSnapshot) {
   const { jupiter, closesAt } = pair;
   const knownSettlement = settlement ?? journal?.settlementTransaction;
-  const supplied = knownSettlement === undefined ? undefined : await solanaTransaction(knownSettlement);
+  const supplied = knownSettlement === undefined ? undefined : await solanaTransaction(knownSettlement, jupiter.market);
   if (supplied) oraclePrice(supplied, jupiter.market, closesAt, closeInstruction);
   const settledSnapshot = supplied && snapshot?.market === jupiter.market && snapshot.settledSlot !== 0n &&
     typeof snapshot.contextSlot === "bigint" && snapshot.contextSlot >= supplied.slot;
@@ -329,7 +363,7 @@ export async function replayJupiter(pair: JupiterPair, settlement?: string, jour
     onSettledFromReserve: knownSettlement === undefined ? () => { preferReserveHistory = true; } : undefined,
   });
   const pinnedOpening = settlement === undefined && journal && supplied
-    ? solanaTransaction(journal.openingTransaction, { preferredRpc: supplied.rpc }) : undefined;
+    ? solanaTransaction(journal.openingTransaction, jupiter.market, { preferredRpc: supplied.rpc }) : undefined;
   // The account check still takes precedence if the opening read fails first.
   void pinnedOpening?.catch(() => undefined);
   let market: JupiterSnapshot;
@@ -349,7 +383,7 @@ export async function replayJupiter(pair: JupiterPair, settlement?: string, jour
     return replayClosedJupiterHistory(pair, market);
   }
   const transactions = journal && supplied
-    ? [await (pinnedOpening ?? solanaTransaction(journal.openingTransaction, { preferredRpc: supplied.rpc })), supplied]
+    ? [await (pinnedOpening ?? solanaTransaction(journal.openingTransaction, jupiter.market, { preferredRpc: supplied.rpc })), supplied]
     : "compactedSlot" in market ? undefined : await findJupiterTransactions(pair, market.settledSlot, preferReserveHistory);
   if (!transactions) throw new ReviewError(503, "Open a receipt with the original Jupiter Forecast transactions for this closed market.");
   const [openTx, detectedClose] = transactions;
