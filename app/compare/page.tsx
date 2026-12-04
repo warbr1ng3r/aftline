@@ -7,6 +7,7 @@ import { importForecastPair, parseForecastLink, PolymarketCatalogUnavailable, re
 import { foreignExamples, replayJupiter, replayPinnedPolymarketForCompare, replayPolymarket, verifyPolymarketWindow } from "@/lib/forecast-receipt";
 import { forecastReference, reverseForecastReference } from "@/lib/forecast-reference";
 import { readSharedReceipt } from "@/lib/forecast-share";
+import { retryMessage } from "@/lib/retry-after";
 import { ReviewError } from "@/lib/review-error";
 import journal from "../evidence/btc-windows.json";
 import { CopyLink } from "../receipts/_components/copy-link";
@@ -101,12 +102,6 @@ async function verifyCompactedImport(pair: ForecastPair, pins: ReturnType<typeof
 function signedUsd(amount: bigint) {
   if (amount < 0n) return `−${usd(-amount)}`;
   return `${amount > 0n ? "+" : ""}${usd(amount)}`;
-}
-
-function retryMessage(message: string, retryAfter?: number) {
-  if (!retryAfter) return message;
-  const reason = message.replace(/ Try again in \d+ seconds?\.$/, "");
-  return `${reason} Try again in ${retryAfter} ${retryAfter === 1 ? "second" : "seconds"}.`;
 }
 
 function VenueCard({ id, name, chain, marketUrl, result, closed }: {

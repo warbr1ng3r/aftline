@@ -128,7 +128,34 @@ test("keeps receipt retries available and respects the source delay before reche
     expect(conflict.status()).toBe(422);
     expect(await conflict.json()).toEqual({ error: "The signed price conflicts with the published Coinbase candle." });
 
-    await writeFile(outage, "healthy");
+    const delayedReader = await browser.newContext({ javaScriptEnabled: false, viewport: { width: 280, height: 800 } });
+    try {
+      await writeFile(outage, "throttled");
+      const reopened = await delayedReader.newPage();
+      expect((await reopened.goto(url))?.status()).toBe(200);
+      const notice = reopened.getByText(/^The signed evidence is available\./);
+      await expect(notice).toContainText("Try again in 10 seconds.", { timeout: 1_500 });
+      await expect(reopened.getByText(/Try again in 10 seconds\./)).toHaveCount(1);
+      await expect(reopened.getByText("Finalized on Solana")).toBeVisible();
+      await expect(reopened.locator(".verdict")).toContainText("NO");
+      await expect(reopened.getByRole("link", { name: "Open machine-readable receipt" })).toHaveAttribute("href", `/api${path}`);
+
+      await writeFile(outage, "healthy");
+      const nativeRetry = reopened.getByRole("link", { name: "Retry this receipt" });
+      await expect(nativeRetry).toHaveAttribute("href", path);
+      await nativeRetry.focus();
+      const [recheck] = await Promise.all([
+        reopened.waitForResponse(response => response.url() === url && response.request().isNavigationRequest()),
+        reopened.keyboard.press("Enter"),
+      ]);
+      expect(recheck.status()).toBe(200);
+      await expect(reopened.getByText("Closing price matches the published Coinbase candle")).toBeVisible();
+      await expect(nativeRetry).toHaveCount(0);
+      await expect(notice).toHaveCount(0);
+    } finally {
+      await delayedReader.close();
+    }
+
     await page.clock.runFor(1_200);
     await expect.poll(() => refreshes.length).toBe(1);
     await expect(page.getByText("Closing price matches the published Coinbase candle")).toBeVisible();

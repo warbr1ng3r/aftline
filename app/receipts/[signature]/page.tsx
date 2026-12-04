@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { explorerUrl } from "@/lib/devnet";
+import { retryMessage } from "@/lib/retry-after";
 import { ReviewError } from "@/lib/review-error";
 import { getReceipt } from "@/lib/settlement";
 import { CopyLink } from "../_components/copy-link";
@@ -51,7 +52,7 @@ export default async function PublicReceipt({ params }: { params: Promise<{ sign
   const { evidence } = observation;
   const sourceLabel = receipt.sourceCheck === "matches"
     ? receipt.kind === "price" ? "Closing price matches the published Coinbase candle" : "Block witness verified on Solana"
-    : "The signed evidence is available. Waiting for the source to return data for a fresh check.";
+    : retryMessage("The signed evidence is available. Waiting for the source to return data for a fresh check.", receipt.sourceRetryAfter);
 
   return <main className="shell receipt-shell">
     {receipt.sourceCheck === "unavailable" && <ReceiptAutoRefresh signature={signature} retryAfter={receipt.sourceRetryAfter} />}

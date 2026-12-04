@@ -15,3 +15,9 @@ export function retryAfterSeconds(header: string | null) {
 export function serviceRetryAfter(status: number | undefined, headers: Headers | undefined) {
   if (status === 429 || status === 503) return retryAfterSeconds(headers?.get("Retry-After") ?? null);
 }
+
+export function retryMessage(message: string, retryAfter?: number) {
+  if (!retryAfter) return message;
+  const reason = message.replace(/ Try again in \d+ seconds?\.$/, "");
+  return `${reason} Try again in ${retryAfter} ${retryAfter === 1 ? "second" : "seconds"}.`;
+}
