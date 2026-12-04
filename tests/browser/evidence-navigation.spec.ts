@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import windows from "../../app/evidence/btc-windows.json" with { type: "json" };
 
 test.use({ javaScriptEnabled: false, viewport: { width: 320, height: 800 } });
@@ -107,6 +107,49 @@ test("finds all six opposing outcomes and returns to the full journal by keyboar
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/\/evidence$/);
   await expect(table.getByRole("row")).toHaveCount(49);
+});
+
+const featuredCases = [
+  { opensAt: 1796314500, window: "16:15–16:30", jupiter: "DOWN", polymarket: "UP" },
+  { opensAt: 1796297400, window: "11:30–11:45", jupiter: "UP", polymarket: "DOWN" },
+] as const;
+
+async function checkFeaturedCases(page: Page, hydrated = false) {
+  for (const { window, jupiter, polymarket } of featuredCases) {
+    await page.goto("/evidence");
+    const link = page.getByRole("link", { name: `Jupiter ${jupiter} + Polymarket ${polymarket}`, exact: true });
+    await link.focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("region", { name: "Matched UTC window" })).toContainText(window);
+    expect(new URL(page.url()).searchParams.get("side")).toBe(jupiter);
+    expect(new URL(page.url()).hash).toBe("#opposing-positions");
+    await expect(page.locator("#opposing-positions")).toBeInViewport();
+    if (hydrated) await expect(page.getByRole("button", { name: "Copy comparison link" })).toBeVisible();
+    await expect(page.getByRole("button", { name: `Jupiter ${jupiter}`, exact: true })).toHaveAttribute("aria-pressed", "true");
+    const payouts = page.getByLabel("Hypothetical position payouts");
+    await expect(payouts).toBeVisible();
+    await expect(payouts.locator("dt")).toHaveText([`Jupiter Forecast ${jupiter}`, `Polymarket ${polymarket}`]);
+    await expect(payouts.locator("dd")).toHaveText(["Would pay $0", "Would pay $0"]);
+    await expect(page.getByText("0 of 2 positions pay out")).toBeVisible();
+  }
+}
+
+test("opens both featured zero-paying positions from the journal without JavaScript", async ({ page }) => {
+  await checkFeaturedCases(page);
+});
+
+test.describe("journal with JavaScript", () => {
+  test.use({ javaScriptEnabled: true });
+
+  test("opens the featured journal positions despite a conflicting saved selection", async ({ page }) => {
+    const previousChoices = featuredCases.map(({ opensAt, polymarket }) => ({
+      market: windows.find(entry => entry.opensAt === opensAt)!.jupiter.market, side: polymarket,
+    }));
+    await page.addInitScript(choices => {
+      for (const { market, side } of choices) sessionStorage.setItem(`aftline:forecast-side:${market}`, side);
+    }, previousChoices);
+    await checkFeaturedCases(page, true);
+  });
 });
 
 test("rechecks a divergent row and shows the two zero-paying positions without JavaScript", async ({ page }) => {

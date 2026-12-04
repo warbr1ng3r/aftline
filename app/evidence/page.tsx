@@ -35,8 +35,8 @@ export default async function BtcSettlementEvidence({ searchParams }: {
     </p>
     <h2>$0 payouts on both positions</h2>
     <div className="home-actions">
-      <Link className="secondary action-link" href="/compare" prefetch={false}>Jupiter DOWN + Polymarket UP</Link>
-      <Link className="secondary action-link" href="/compare?example=reverse" prefetch={false}>Jupiter UP + Polymarket DOWN</Link>
+      <Link className="secondary action-link" href="/compare?side=DOWN#opposing-positions" prefetch={false}>Jupiter DOWN + Polymarket UP</Link>
+      <Link className="secondary action-link" href="/compare?example=reverse&side=UP#opposing-positions" prefetch={false}>Jupiter UP + Polymarket DOWN</Link>
     </div>
     <nav className="home-actions" aria-label="Journal views">
       <Link href="/evidence" className={`${oppositeOnly ? "secondary" : "primary"} action-link`}
