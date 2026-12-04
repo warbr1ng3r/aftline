@@ -9,7 +9,7 @@ import { forecastReference, reverseForecastReference } from "@/lib/forecast-refe
 import { ReviewError } from "@/lib/review-error";
 import journal from "../evidence/btc-windows.json";
 import { CopyLink } from "../receipts/_components/copy-link";
-import { PositionCheck, PositionProofInput, PositionProofLink } from "./position-check";
+import { PositionCheck, PositionProofForm, PositionProofLink } from "./position-check";
 import { RetryImport } from "./retry-import";
 import { WindowClock } from "./window-clock";
 
@@ -48,7 +48,8 @@ async function check(read: () => Promise<Evidence | null>): Promise<Status> {
   }
 }
 
-function VenueCard({ name, chain, marketUrl, result, closed }: {
+function VenueCard({ id, name, chain, marketUrl, result, closed }: {
+  id: string;
   name: string;
   chain: string;
   marketUrl: string;
@@ -56,7 +57,7 @@ function VenueCard({ name, chain, marketUrl, result, closed }: {
   closed: boolean;
 }) {
   const { evidence } = result;
-  return <section className="panel forecast-venue" aria-label={name}>
+  return <section id={id} className="panel forecast-venue" tabIndex={-1} aria-label={name}>
     <div className="forecast-venue-heading">
       <div>
         <span className="venue-chain">{chain}</span>
@@ -289,35 +290,33 @@ export default async function ComparePage({ searchParams }: {
         </section>
       </div>}
       <div className="review-grid venue-grid">
-        <VenueCard name="Jupiter Forecast" chain="SOLANA MAINNET" result={sol} closed={closed}
+        <VenueCard id="jupiter-proof" name="Jupiter Forecast" chain="SOLANA MAINNET" result={sol} closed={closed}
           marketUrl={`https://jup.ag/prediction/BISON-${scope.jupiter.market}`} />
-        <VenueCard name="Polymarket" chain="POLYGON MAINNET" result={poly} closed={closed}
+        <VenueCard id="polymarket-proof" name="Polymarket" chain="POLYGON MAINNET" result={poly} closed={closed}
           marketUrl={`https://polymarket.com/event/${scope.polymarket.slug}`} />
       </div>
       {!outcomes && closed && !waiting && <p className="refresh-proofs"><PositionProofLink href={retryLink}>Refresh finalized proofs ↗</PositionProofLink></p>}
       {closed && <section className="panel terminal-advanced" aria-labelledby="check-foreign-transaction">
         <h2 id="check-foreign-transaction">Check a settlement transaction</h2>
         <div className="transaction-grid">
-          <form className="forecast-check-form" action="/compare">
+          <PositionProofForm className="forecast-check-form" action="/compare#jupiter-proof">
             {link && <input type="hidden" name="market" value={link} />}
             {reverse && <input type="hidden" name="example" value="reverse" />}
             {recheck && <input type="hidden" name="recheck" value="1" />}
-            <PositionProofInput />
             {retryReceipt && <input type="hidden" name="receipt" value={retryReceipt} />}
             <label htmlFor="forecast-jupiter">Jupiter settlement signature</label>
             <input id="forecast-jupiter" name="jupiter" defaultValue={jupiter} maxLength={100} required />
             <button type="submit" className="secondary">Check Jupiter transaction</button>
-          </form>
-          <form className="forecast-check-form" action="/compare">
+          </PositionProofForm>
+          <PositionProofForm className="forecast-check-form" action="/compare#polymarket-proof">
             {link && <input type="hidden" name="market" value={link} />}
             {reverse && <input type="hidden" name="example" value="reverse" />}
             {recheck && <input type="hidden" name="recheck" value="1" />}
-            <PositionProofInput />
             {retryReceipt && <input type="hidden" name="receipt" value={retryReceipt} />}
             <label htmlFor="forecast-polymarket">Polymarket payout hash</label>
             <input id="forecast-polymarket" name="polymarket" defaultValue={polymarket} maxLength={80} required />
             <button type="submit" className="secondary">Check Polymarket transaction</button>
-          </form>
+          </PositionProofForm>
         </div>
         <div className="audit-examples">
           {!link && <PositionProofLink href={shareUrl(link, { reverse, recheck, jupiter: foreignExamples.jupiter })}>Try a different Jupiter market</PositionProofLink>}

@@ -11,31 +11,40 @@ test("keeps the edited position through native proof forms and restoring the rec
   const original = `/compare?${new URLSearchParams({ market, receipt, recheck: "1", side: "UP" })}`;
   const up = page.getByRole("button", { name: "Jupiter UP", exact: true });
   const down = page.getByRole("button", { name: "Jupiter DOWN", exact: true });
+  const jupiter = page.getByRole("region", { name: "Jupiter Forecast" });
+  const polymarket = page.getByRole("region", { name: "Polymarket" });
 
   await page.goto(original);
   await expect(page.getByText("0 of 2 positions pay out")).toBeVisible();
   await down.click();
   await expect(page.getByText("2 of 2 positions pay out")).toBeVisible();
-  await page.getByLabel("Jupiter settlement signature").fill(archived.jupiter.settlementTransaction);
-  await page.getByRole("button", { name: "Check Jupiter transaction" }).click();
+  const jupiterSignature = page.getByLabel("Jupiter settlement signature");
+  await jupiterSignature.fill(archived.jupiter.settlementTransaction);
+  await jupiterSignature.press("Enter");
   await expect(page).toHaveURL(url => url.searchParams.get("jupiter") === archived.jupiter.settlementTransaction);
   expect(new URL(page.url()).searchParams.get("side")).toBe("DOWN");
+  await expect(jupiter).toBeFocused();
+  await expect(jupiter.getByText("Matches finalized payout")).toBeInViewport();
   await expect(page.getByText("2 of 2 positions pay out")).toBeVisible();
 
   await up.click();
   const foreignPayout = windows[0].polymarket.settlementTransaction;
-  await page.getByLabel("Polymarket payout hash").fill(foreignPayout);
-  await page.getByRole("button", { name: "Check Polymarket transaction" }).click();
+  const polymarketHash = page.getByLabel("Polymarket payout hash");
+  await polymarketHash.fill(foreignPayout);
+  await polymarketHash.press("Enter");
   await expect(page).toHaveURL(url => url.searchParams.get("polymarket") === foreignPayout);
   expect(new URL(page.url()).searchParams.get("side")).toBe("UP");
-  await expect(page.getByRole("region", { name: "Polymarket" }).getByRole("alert"))
-    .toContainText("This transaction belongs to a different Polymarket condition.");
+  const rejection = polymarket.getByRole("alert");
+  await expect(polymarket).toBeFocused();
+  await expect(rejection).toBeInViewport();
+  await expect(rejection).toContainText("This transaction belongs to a different Polymarket condition.");
   await expect(page.getByTestId("combined-payout")).toHaveCount(0);
   await expect(up).toHaveAttribute("aria-pressed", "true");
 
   await down.click();
   await page.getByRole("link", { name: "Restore the reference transactions" }).click();
   await expect(page.getByText("2 of 2 positions pay out")).toBeVisible();
+  expect(new URL(page.url()).hash).toBe("");
   expect(Object.fromEntries(new URL(page.url()).searchParams)).toEqual({ market, recheck: "1", side: "DOWN", receipt });
 
   const receiver = await browser.newContext({ viewport: { width: 320, height: 800 } });
@@ -43,10 +52,22 @@ test("keeps the edited position through native proof forms and restoring the rec
     const shared = await receiver.newPage();
     await shared.goto(new URL(original, page.url()).href);
     await expect(shared.getByText("0 of 2 positions pay out")).toBeVisible();
+    expect(await shared.evaluate(() => window.scrollY)).toBe(0);
   } finally {
     await receiver.close();
   }
   await page.goto(original);
   await expect(page.getByText("0 of 2 positions pay out")).toBeVisible();
   await expect(up).toHaveAttribute("aria-pressed", "true");
+
+  await jupiterSignature.fill(archived.jupiter.settlementTransaction);
+  await expect(down).toBeEnabled();
+  // Submit before Next can render the updated hidden field.
+  await down.evaluate(button => {
+    const form = document.querySelector<HTMLInputElement>("#forecast-jupiter")!.form!;
+    (button as HTMLButtonElement).click();
+    form.requestSubmit();
+  });
+  await expect(page).toHaveURL(url => url.searchParams.get("jupiter") === archived.jupiter.settlementTransaction &&
+    url.searchParams.get("side") === "DOWN");
 });

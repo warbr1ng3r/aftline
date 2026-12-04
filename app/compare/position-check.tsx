@@ -11,9 +11,24 @@ function positionSide(params: URLSearchParams) {
   return duplicate === undefined && (side === "UP" || side === "DOWN") ? side : undefined;
 }
 
-export function PositionProofInput() {
+function syncProofPosition(form: HTMLFormElement | null) {
+  if (!form) return;
+  const writeSide = ({ formData }: FormDataEvent) => {
+    // The address bar updates before Next commits its search params.
+    const side = positionSide(new URLSearchParams(window.location.search));
+    if (side) formData.set("side", side);
+    else formData.delete("side");
+  };
+  form.addEventListener("formdata", writeSide);
+  return () => form.removeEventListener("formdata", writeSide);
+}
+
+export function PositionProofForm({ children, ...props }: ComponentProps<"form">) {
   const side = positionSide(useSearchParams());
-  return side ? <input type="hidden" name="side" value={side} /> : null;
+  return <form {...props} ref={syncProofPosition}>
+    {side && <input type="hidden" name="side" value={side} />}
+    {children}
+  </form>;
 }
 
 export function PositionProofLink({ href, ...props }: ComponentProps<"a"> & { href: string }) {
