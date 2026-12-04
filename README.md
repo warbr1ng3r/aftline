@@ -25,7 +25,7 @@ The [16:15–16:30 UTC receipt](https://settlement-check-tau.vercel.app/compare)
 
 The settlement evidence journal links to 192 original transactions across 48 consecutive BTC windows on December 3, 08:15–20:15 UTC. Both payouts were verified for every window. Six had opposite outcomes, three in each direction. **Recheck** reads these original transactions and finalized market state directly, so the journal also works when discovery indexes are down. [Evidence journal](https://settlement-check-tau.vercel.app/evidence) · [Journal JSON](https://settlement-check-tau.vercel.app/api/evidence/btc-windows)
 
-When Jupiter compacts a closed market account, Aftline recalculates both prices from the original Chainlink reports and matches the payout to the issuer's finalized `MarketResolved` event. An archived Jupiter or Polymarket link can recover the proof when the original transactions and the matching market can be identified unambiguously.
+When Jupiter compacts a closed market account, Aftline recalculates both prices from the original Chainlink reports and matches the payout to the issuer's finalized `MarketResolved` event. An archived Jupiter or Polymarket link can recover the proof when the original transactions and the matching market can be identified unambiguously. [Import and payout sources](research/forecast-import-sources-2026-12-03.md) · [Archived Jupiter market discovery](research/jupiter-closed-discovery-2026-12-04.md) · [Independent check of 48 windows](research/aftline-replicated-evidence.md)
 
 [Watch the walkthrough](https://settlement-check-tau.vercel.app/walkthrough) to follow a live BTC window from position selection through finalized payouts. The video also shows the December 3, 2026, 16:15–16:30 UTC round where Jupiter settled UP and Polymarket settled DOWN, how Aftline checks Jupiter's Solana transactions and finalized market account, and the rejection of a transaction from another market.
 
@@ -101,7 +101,7 @@ Run the state-changing public devnet scenario from creation through receipt with
 PREDICT_DEVNET_KEYPAIR=/absolute/path/to/devnet-wallet.json pnpm test:devnet produced
 ```
 
-With `SETTLEMENT_E2E_FUNDING_DEADLINE` set to an ISO timestamp, the same command waits until the test wallet has at least 0.035 devnet SOL or the deadline passes. Market creation occurs only after the funds and devnet genesis are verified. After expiry, the runner waits up to two minutes for finalized evidence before running the browser workflow. Devnet SOL is available from test faucets. [Solana devnet funding guide](https://solana.com/developers/cookbook/development/airdrops-and-faucets)
+With `SETTLEMENT_E2E_FUNDING_DEADLINE` set to an ISO timestamp, the same command waits until the test wallet has at least 0.035 devnet SOL or the deadline passes. Market creation occurs only after the funds and devnet genesis are verified. After expiry, the runner waits up to two minutes for finalized evidence before running the browser workflow. Devnet SOL is available from test faucets. [Solana devnet funding guide](https://solana.com/developers/cookbook/development/airdrops-and-faucets) · [Funding options checked during development](research/devnet-funding.md)
 
 If the creation RPC loses its response, the script checks the original signature. A retry sends the same signed bytes for the same market. If confirmation still times out, check the printed transaction before rerunning.
 
