@@ -22,7 +22,8 @@ const reportTopic = "0xdc53ded0d26e27b31f5cf0e3d4c9c4bbf186d45abf6b5f88af0b1534b
 const payoutTopic = "0xe560c1a2847d4cf2e66de11fe592605556989449f38cc3ab96e2e287daa68caa";
 const polygonAsset = "4254435f5553445f545741505f36300000000000000000000000000000000000";
 const polygonRpcs = ["https://polygon.drpc.org", "https://polygon-bor-rpc.publicnode.com"];
-const polygonHistoricalStateRpcs = [polygonRpcs[0], "https://tenderly.rpc.polygon.community"];
+const polygonHistoricalStateReserve = "https://tenderly.rpc.polygon.community";
+const polygonHistoricalStateRpcs = [polygonRpcs[0], polygonHistoricalStateReserve];
 const base58 = getBase58Encoder();
 const anchorTag = (name: string) => createHash("sha256").update(name).digest().subarray(0, 8);
 
@@ -647,46 +648,55 @@ async function findPolygonPayout(condition: string, head: bigint, index: Polygon
   let requests = 0;
   let retryAfter = index.retryAfter;
   let bracketReserveStarted = false;
+  let preferHistoricalReserve = false;
   function reader(activeSignal: AbortSignal, prestart?: "ordered" | "positive-state" | "bracket-state"): typeof polygonRpc {
     return async <T>(method: string, params: unknown[], isPending?: (result: T) => boolean) => {
+      type ProviderResult = { url: string; value: NonNullable<T> };
       const block = params[1];
-      const providers = method === "eth_call" && typeof block === "string" && /^0x[0-9a-f]+$/.test(block)
-        ? polygonHistoricalStateRpcs : polygonRpcs;
+      const historicalState = method === "eth_call" && typeof block === "string" && /^0x[0-9a-f]+$/.test(block);
+      const useHistoricalReserve = historicalState && preferHistoricalReserve;
+      const providers = historicalState
+        ? useHistoricalReserve ? [polygonHistoricalStateReserve, polygonRpcs[0]] : polygonHistoricalStateRpcs
+        : polygonRpcs;
       const [primaryUrl, reserveUrl] = providers;
-      async function request(url: string, readSignal = activeSignal) {
+      async function request(url: string, readSignal = activeSignal): Promise<ProviderResult> {
         if (readSignal.aborted || requests >= 24) {
           throw new ReviewError(503, "The Polymarket payout search is temporarily unavailable.");
         }
         requests++;
-        return polygonRequest<T>(url, method, params, readSignal);
+        return { url, value: await polygonRequest<T>(url, method, params, readSignal) };
       }
-      const failover = (read: (url: string) => Promise<NonNullable<T>>) => fromRpc(providers, async url => {
-        try {
-          return await read(url);
-        } catch (error) {
-          if (error instanceof ReviewError && error.status === 503 && error.retryAfter !== undefined) {
-            retryAfter = Math.max(retryAfter ?? 0, error.retryAfter);
+      const failover = async (read: (url: string) => Promise<ProviderResult>) => {
+        const { url, value } = await fromRpc(providers, async url => {
+          try {
+            return await read(url);
+          } catch (error) {
+            if (error instanceof ReviewError && error.status === 503 && error.retryAfter !== undefined) {
+              retryAfter = Math.max(retryAfter ?? 0, error.retryAfter);
+            }
+            throw error;
           }
-          throw error;
-        }
-      }, "Polygon", isPending);
+        }, "Polygon", isPending && (result => isPending(result.value)));
+        if (historicalState && isPolygonResultState(value)) preferHistoricalReserve = url === polygonHistoricalStateReserve;
+        return value;
+      };
       const bracketProbe = prestart === "bracket-state";
-      if (!prestart || activeSignal.aborted || (bracketProbe && bracketReserveStarted)) return failover(request);
+      if (!prestart || useHistoricalReserve || activeSignal.aborted || (bracketProbe && bracketReserveStarted)) return failover(request);
 
       const cancel = new AbortController();
       const requestSignal = AbortSignal.any([activeSignal, cancel.signal]);
-      const earlyState = prestart === "ordered" ? undefined : Promise.withResolvers<NonNullable<T>>();
+      const earlyState = prestart === "ordered" ? undefined : Promise.withResolvers<ProviderResult>();
       const deadline = Promise.withResolvers<never>();
       const onDeadline = () => deadline.reject(activeSignal.reason);
       activeSignal.addEventListener("abort", onDeadline, { once: true });
-      let reserve: Promise<NonNullable<T>> | undefined;
+      let reserve: Promise<ProviderResult> | undefined;
       let reserveReady = false;
       const timer = setTimeout(() => {
         if (activeSignal.aborted || requests >= 24) return;
         if (bracketProbe) bracketReserveStarted = true;
         reserve = request(reserveUrl, requestSignal).then(result => {
           // Numbered state guides the range search; the payout still needs its finalized proof.
-          if (earlyState && !activeSignal.aborted && isPolygonResultState(result) && (bracketProbe || BigInt(result) === 1n)) {
+          if (earlyState && !activeSignal.aborted && isPolygonResultState(result.value) && (bracketProbe || BigInt(result.value) === 1n)) {
             earlyState.resolve(result);
           }
           return result;
