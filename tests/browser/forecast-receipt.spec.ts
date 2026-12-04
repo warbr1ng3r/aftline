@@ -139,6 +139,10 @@ test("opens the saved BTC receipt, compares positions, and rejects another marke
   await expect(jupiter.getByText("$54,329.1258367423825", { exact: true })).toBeVisible();
   await expect(polymarket.getByText("$54,325.502759525960122368", { exact: true })).toBeVisible();
   await expect(polymarket.getByText("$54,311.925493825970110464", { exact: true })).toBeVisible();
+  await expect(page.getByText("Price change", { exact: true })).toHaveCount(2);
+  await expect(jupiter.getByText("+$15.4945529903125", { exact: true })).toBeVisible();
+  await expect(polymarket.getByText("−$13.577265699990011904", { exact: true })).toBeVisible();
+  expect(await page.locator(".proof-prices dd").evaluateAll(cells => cells.every(cell => cell.scrollWidth <= cell.clientWidth))).toBe(true);
   await expect(page.getByTestId("combined-payout")).toContainText("$0 + $0");
   await expect(page.getByText("Saved mainnet receipt", { exact: false })).toBeVisible();
   await expect(page.getByRole("link", { name: "Recheck on-chain evidence" })).toHaveAttribute("href", "/compare?recheck=1");

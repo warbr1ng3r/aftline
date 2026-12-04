@@ -96,8 +96,12 @@ test("shows the independently verified position and keeps its selection through 
   const market = `https://jup.ag/prediction/BISON-${entry.jupiter.market}`;
   await page.goto(`${base}/compare?${new URLSearchParams({ market, recheck: "1", side: "DOWN" })}`);
 
-  await expect(page.getByRole("region", { name: "Jupiter Forecast" }).getByText("Matches finalized payout")).toBeVisible();
-  await expect(page.getByRole("region", { name: "Polymarket" }).getByRole("alert")).toContainText("Proof temporarily unavailable");
+  const jupiter = page.getByRole("region", { name: "Jupiter Forecast" });
+  const polymarket = page.getByRole("region", { name: "Polymarket" });
+  await expect(jupiter.getByText("Matches finalized payout")).toBeVisible();
+  await expect(jupiter.getByText("+$15.4945529903125", { exact: true })).toBeVisible();
+  await expect(polymarket.getByRole("alert")).toContainText("Proof temporarily unavailable");
+  await expect(polymarket.getByText("Price change", { exact: true })).toHaveCount(0);
   const payouts = page.getByLabel("Hypothetical position payouts");
   await expect(payouts.locator("dd")).toHaveText(["Would pay $0", "Payout proof unavailable"]);
   await expect(page.getByText(/of 2 positions pay out/)).toHaveCount(0);
@@ -117,6 +121,7 @@ test("shows the independently verified position and keeps its selection through 
   await rm(`${outage}.polygon`);
   await page.getByRole("link", { name: "Refresh finalized proofs" }).click();
   await expect(payouts.locator("dd")).toHaveText(["Would pay out", "Would pay out"]);
+  await expect(polymarket.getByText("−$13.577265699990011904", { exact: true })).toBeVisible();
   await expect(page.getByText("2 of 2 positions pay out")).toBeVisible();
   await expect(page.getByTestId("combined-payout")).toBeVisible();
   await expect(up).toHaveAttribute("aria-pressed", "true");
@@ -125,8 +130,9 @@ test("shows the independently verified position and keeps its selection through 
 
   await page.getByLabel("Polymarket payout hash").fill(windows[0].polymarket.settlementTransaction);
   await page.getByLabel("Polymarket payout hash").press("Enter");
-  await expect(page.getByRole("region", { name: "Polymarket" }).getByRole("alert"))
+  await expect(polymarket.getByRole("alert"))
     .toContainText("This transaction belongs to a different Polymarket condition.");
+  await expect(polymarket.getByText("Price change", { exact: true })).toHaveCount(0);
   await expect(payouts.locator("dd")).toHaveText(["Would pay out", "Payout proof rejected"]);
   await expect(page.getByText(/of 2 positions pay out/)).toHaveCount(0);
   await expect(page.getByTestId("combined-payout")).toHaveCount(0);
@@ -136,6 +142,7 @@ test("shows the independently verified position and keeps its selection through 
   const nextMarket = `https://jup.ag/prediction/BISON-${next.jupiter.market}`;
   await page.goto(`${base}/compare?${new URLSearchParams({ market: nextMarket, recheck: "1", side: "UP" })}`);
   await expect(page.getByRole("region", { name: "Matched UTC window" })).toContainText("Live window");
+  await expect(page.getByText("Price change", { exact: true })).toHaveCount(0);
   await expect(page.getByRole("link", { name: "Open receipt JSON" })).toHaveCount(0);
   await expect(payouts).toHaveCount(0);
   await expect(page.getByText(/of 2 positions pay out/)).toHaveCount(0);

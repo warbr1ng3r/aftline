@@ -53,6 +53,11 @@ async function check(read: () => Promise<Evidence | null>): Promise<Status> {
   }
 }
 
+function signedUsd(amount: bigint) {
+  if (amount < 0n) return `−${usd(-amount)}`;
+  return `${amount > 0n ? "+" : ""}${usd(amount)}`;
+}
+
 function VenueCard({ id, name, chain, marketUrl, result, closed }: {
   id: string;
   name: string;
@@ -74,6 +79,7 @@ function VenueCard({ id, name, chain, marketUrl, result, closed }: {
       <dl className="facts proof-prices">
         <div><dt>Opening observation</dt><dd>{usd(evidence.open)}</dd></div>
         <div><dt>Closing observation</dt><dd>{usd(evidence.close)}</dd></div>
+        <div><dt>Price change</dt><dd>{signedUsd(evidence.close - evidence.open)}</dd></div>
         <div><dt>Recalculated outcome</dt><dd><strong>{evidence.outcome}</strong></dd></div>
       </dl>
       <p className="proof-confirmed">Matches finalized payout</p>
