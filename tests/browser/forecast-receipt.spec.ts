@@ -125,6 +125,26 @@ test("focuses the manual comparison URL when clipboard access is blocked and res
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
 
+test("keeps exact receipt prices legible at 200% browser text size", async ({ browserName, context, page }) => {
+  test.skip(browserName !== "chromium", "Uses Chromium's native text-size setting.");
+  await page.setViewportSize({ width: 320, height: 800 });
+  const cdp = await context.newCDPSession(page);
+  await cdp.send("Page.setFontSizes", { fontSizes: { standard: 32 } });
+  await page.goto("/compare?side=DOWN");
+
+  expect(await page.evaluate(() => getComputedStyle(document.documentElement).fontSize)).toBe("32px");
+  const [scrollWidth, clientWidth] = await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]);
+  expect(scrollWidth).toBeLessThanOrEqual(clientWidth);
+  await expect(page.getByText("0 of 2 positions pay out")).toBeVisible();
+  await expect(page.getByText("−$13.577265699990011904", { exact: true })).toBeVisible();
+  expect(await page.locator(".proof-prices dt, .proof-prices dd").evaluateAll(cells => cells.every(cell => {
+    const bounds = cell.getBoundingClientRect();
+    const text = document.createRange();
+    text.selectNodeContents(cell);
+    return Array.from(text.getClientRects()).every(line => line.left >= bounds.left - 1 && line.right <= bounds.right + 1);
+  }))).toBe(true);
+});
+
 test("opens the saved BTC receipt, compares positions, and rejects another market’s transactions", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 800 });
   await page.goto("/");

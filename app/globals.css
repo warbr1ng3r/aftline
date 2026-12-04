@@ -259,7 +259,7 @@ legend { font-size: .87rem; font-weight: 650; margin-bottom: .45rem; }
   .verdict strong { font-size: 1.9rem; }
 }
 
-.terminal { max-width: 1220px; }
+.terminal { max-width: 1220px; container: comparison / inline-size; }
 .terminal-intro, .workspace-heading {
   display: flex;
   justify-content: space-between;
@@ -412,4 +412,14 @@ legend { font-size: .87rem; font-weight: 650; margin-bottom: .45rem; }
   .rule-row { grid-template-columns: 1fr 1fr; row-gap: .3rem; }
   .rule-row > strong { grid-column: 1 / -1; }
   .forecast-check-form { grid-template-columns: 1fr; }
+}
+
+/* Reflow the comparison when enlarged browser text leaves too little room for columns. */
+@container comparison (max-width: 13.5em) {
+  .terminal .market-strip,
+  .terminal .rule-row,
+  .terminal .proof-prices > div,
+  .terminal .position-check .facts > div { grid-template-columns: minmax(0, 1fr); }
+  .terminal .proof-heading, .terminal .forecast-venue-heading { flex-wrap: wrap; }
+  .terminal .proof-prices dd, .terminal .position-check .facts dd { text-align: left; }
 }
