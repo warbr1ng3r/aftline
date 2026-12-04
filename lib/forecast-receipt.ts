@@ -606,10 +606,10 @@ function isPolygonResultState(state: unknown): state is string {
   return typeof state === "string" && state.length === 66 && /^0x0{63}[01]$/.test(state);
 }
 
-async function findHistoricalPolygonPayout(condition: string, head: bigint, { state: readState, firstState, binaryState, logs }: {
-  state: typeof polygonRpc; firstState: typeof polygonRpc; binaryState: typeof polygonRpc; logs: typeof polygonRpc;
+async function findHistoricalPolygonPayout(condition: string, head: bigint, { firstState, bracketState, logs }: {
+  firstState: typeof polygonRpc; bracketState: typeof polygonRpc; logs: typeof polygonRpc;
 }) {
-  async function hasResult(height: bigint, read = readState) {
+  async function hasResult(height: bigint, read = bracketState) {
     const state = await read<unknown>("eth_call", polygonResultQuery(condition, hexBlock(height)), value => !isPolygonResultState(value));
     if (!isPolygonResultState(state)) throw new ReviewError(503, "The historical Polymarket state is unavailable.");
     return BigInt(state) === 1n;
@@ -634,7 +634,7 @@ async function findHistoricalPolygonPayout(condition: string, head: bigint, { st
   }
   while (high - low > 64n) {
     const middle = (low + high) / 2n;
-    if (await hasResult(middle, binaryState)) high = middle;
+    if (await hasResult(middle)) high = middle;
     else low = middle;
   }
   return findPolygonEvent(polygonBinary, payoutTopic, condition, low + 1n, high, logs);
@@ -646,8 +646,8 @@ async function findPolygonPayout(condition: string, head: bigint, index: Polygon
   const { block: indexed } = index;
   let requests = 0;
   let retryAfter = index.retryAfter;
-  let binaryReserveStarted = false;
-  function reader(activeSignal: AbortSignal, prestart?: "ordered" | "positive-state" | "binary-state"): typeof polygonRpc {
+  let bracketReserveStarted = false;
+  function reader(activeSignal: AbortSignal, prestart?: "ordered" | "positive-state" | "bracket-state"): typeof polygonRpc {
     return async <T>(method: string, params: unknown[], isPending?: (result: T) => boolean) => {
       const block = params[1];
       const providers = method === "eth_call" && typeof block === "string" && /^0x[0-9a-f]+$/.test(block)
@@ -670,8 +670,8 @@ async function findPolygonPayout(condition: string, head: bigint, index: Polygon
           throw error;
         }
       }, "Polygon", isPending);
-      const binaryProbe = prestart === "binary-state";
-      if (!prestart || activeSignal.aborted || (binaryProbe && binaryReserveStarted)) return failover(request);
+      const bracketProbe = prestart === "bracket-state";
+      if (!prestart || activeSignal.aborted || (bracketProbe && bracketReserveStarted)) return failover(request);
 
       const cancel = new AbortController();
       const requestSignal = AbortSignal.any([activeSignal, cancel.signal]);
@@ -683,10 +683,10 @@ async function findPolygonPayout(condition: string, head: bigint, index: Polygon
       let reserveReady = false;
       const timer = setTimeout(() => {
         if (activeSignal.aborted || requests >= 24) return;
-        if (binaryProbe) binaryReserveStarted = true;
+        if (bracketProbe) bracketReserveStarted = true;
         reserve = request(reserveUrl, requestSignal).then(result => {
           // Numbered state guides the range search; the payout still needs its finalized proof.
-          if (earlyState && !activeSignal.aborted && isPolygonResultState(result) && (binaryProbe || BigInt(result) === 1n)) {
+          if (earlyState && !activeSignal.aborted && isPolygonResultState(result) && (bracketProbe || BigInt(result) === 1n)) {
             earlyState.resolve(result);
           }
           return result;
@@ -742,8 +742,7 @@ async function findPolygonPayout(condition: string, head: bigint, index: Polygon
   }
   try {
     return await findHistoricalPolygonPayout(condition, tip, {
-      state: read, firstState: reader(signal, "positive-state"),
-      binaryState: reader(signal, "binary-state"), logs: reader(signal, "ordered"),
+      firstState: reader(signal, "positive-state"), bracketState: reader(signal, "bracket-state"), logs: reader(signal, "ordered"),
     });
   } catch (error) {
     if (error instanceof ReviewError && error.status === 503 && retryAfter !== undefined &&

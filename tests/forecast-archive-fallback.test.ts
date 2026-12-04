@@ -27,13 +27,16 @@ test("recovers an old exact payout when a necessary historical Polygon read stal
   const nextProbe = "0x5de1b8c";
   assert(head - height > 256n && BigInt(zeroProbe) < height && BigInt(positiveProbe) >= height);
   const hex = (height: bigint) => "0x" + height.toString(16);
+  const exponentialProbe = hex(head - 256n);
   const word = (value: number) => "0x" + value.toString(16).padStart(64, "0");
   const timeout = AbortSignal.timeout;
   let budget = new AbortController();
   let primaryStalled = Promise.withResolvers<void>();
   let resumePrimary = Promise.withResolvers<void>();
   let failure: "none" | "fast-fallback" | "archive-state" | "slow-state" | "archive-log" | "foreign-log" |
-    "binary-positive" | "binary-zero" | "binary-two-stalls" | "binary-malformed" | "binary-throttled" = "none";
+    "binary-positive" | "binary-zero" | "binary-two-stalls" | "binary-malformed" | "binary-throttled" |
+    "exponential-positive" | "exponential-then-binary" | "exponential-malformed" = "none";
+  let stalledProbe: string | undefined;
   let receiptReads = 0;
   const events: Array<{ host: string; phase: string; at?: string }> = [];
 
@@ -81,15 +84,15 @@ test("recovers an old exact payout when a necessary historical Polygon read stal
         }
         await stall(failure === "archive-state");
       }
-      const binaryProbe = failure === "binary-zero" ? zeroProbe : positiveProbe;
-      if (failure.startsWith("binary-") && tag === binaryProbe) {
+      if (tag === stalledProbe) {
         if (hostname !== primary) {
-          if (failure === "binary-malformed") return reply(word(2));
+          if (failure === "binary-malformed" || failure === "exponential-malformed") return reply(word(2));
           if (failure === "binary-throttled") return new Response(null, { status: 429, headers: { "Retry-After": "61" } });
         }
         await stall(true);
       }
-      await stall(failure === "binary-two-stalls" && tag === nextProbe);
+      await stall((failure === "binary-two-stalls" && tag === nextProbe) ||
+        (failure === "exponential-then-binary" && tag === positiveProbe));
       return reply(word(BigInt(tag) >= height ? 1 : 0));
     }
     if (method === "eth_getLogs" && target.address === binary) {
@@ -119,9 +122,14 @@ test("recovers an old exact payout when a necessary historical Polygon read stal
   });
 
   for (const phase of ["none", "fast-fallback", "archive-state", "slow-state", "archive-log", "foreign-log",
-    "binary-positive", "binary-zero", "binary-two-stalls", "binary-malformed", "binary-throttled"] as const) {
+    "binary-positive", "binary-zero", "binary-two-stalls", "binary-malformed", "binary-throttled",
+    "exponential-positive", "exponential-then-binary", "exponential-malformed"] as const) {
     await t.test(phase, async () => {
       failure = phase;
+      stalledProbe = phase.startsWith("exponential-") ? exponentialProbe :
+        phase.startsWith("binary-") ? (phase === "binary-zero" ? zeroProbe : positiveProbe) : undefined;
+      const twice = phase === "binary-two-stalls" || phase === "exponential-then-binary";
+      const unavailable = twice || phase.endsWith("-malformed") || phase === "binary-throttled";
       events.length = 0;
       receiptReads = 0;
       budget = new AbortController();
@@ -132,19 +140,19 @@ test("recovers an old exact payout when a necessary historical Polygon read stal
       const settled = Promise.allSettled([proof]).then(result => { finished = true; return result; });
       if (phase !== "none" && phase !== "fast-fallback") {
         await primaryStalled.promise;
-        t.mock.timers.tick(phase.startsWith("binary-") ? 1_000 : 4_000);
+        t.mock.timers.tick(stalledProbe ? 1_000 : 4_000);
         await setImmediate();
-        if (phase === "binary-two-stalls") {
+        if (twice) {
           t.mock.timers.tick(1_000);
           await setImmediate();
         }
-        if (phase === "binary-malformed" || phase === "binary-throttled") assert.equal(finished, false);
+        if (unavailable) assert.equal(finished, false);
         if (phase === "slow-state" || phase === "foreign-log") {
           assert.equal(finished, false);
           resumePrimary.resolve();
         } else {
           budget.abort(new DOMException("Shared search deadline", "TimeoutError"));
-          if (phase === "archive-state" || phase === "binary-positive" || phase === "binary-zero") {
+          if (phase === "archive-state" || (stalledProbe && !unavailable)) {
             assert(finished, "the search needs time for the rest of the binary probes");
           }
         }
@@ -156,22 +164,20 @@ test("recovers an old exact payout when a necessary historical Polygon read stal
       }
       assert.deepEqual(events.filter(event => event.phase === "recent-empty").map(event => event.host), [primary, reserve]);
       assert(events.length - 1 <= 24);
+      if (phase === "none") assert.equal(events.length - 1, 18);
+      if (phase === "exponential-positive") assert.equal(events.length - 1, 19);
       const fallbackReads = events.filter(event => event.phase.startsWith("archive-") && event.host !== primary);
       for (const event of fallbackReads) assert.equal(event.host, event.phase === "archive-state" ? archiveReserve : reserve);
-      if (phase.startsWith("binary-")) {
-        assert.deepEqual(fallbackReads, [
-          { host: archiveReserve, phase: "archive-state", at: phase === "binary-zero" ? zeroProbe : positiveProbe },
-        ]);
-      }
+      if (stalledProbe) assert.deepEqual(fallbackReads, [{ host: archiveReserve, phase: "archive-state", at: stalledProbe }]);
       if (phase === "fast-fallback") {
         assert.deepEqual(fallbackReads.filter(event => event.phase === "archive-state").map(event => event.at), [hex(head), hex(head - 256n)]);
       }
-      if (phase === "binary-two-stalls" || phase === "binary-malformed" || phase === "binary-throttled") {
+      if (unavailable) {
         assert.equal(result.status, "rejected");
         assert.equal(result.reason.status, 503);
         assert.equal(result.reason.retryAfter, phase === "binary-throttled" ? 61 : undefined);
         assert.equal(receiptReads, 0);
-        const specified = phase === "binary-two-stalls" ? nextProbe : positiveProbe;
+        const specified = phase === "binary-two-stalls" ? nextProbe : phase === "exponential-then-binary" ? positiveProbe : stalledProbe;
         assert.equal(events.at(-1)?.at, specified);
         return;
       }
@@ -187,7 +193,7 @@ test("recovers an old exact payout when a necessary historical Polygon read stal
       assert.equal(result.value?.outcome, polymarket.outcome);
       assert.deepEqual(result.value?.records, polymarket.proofs);
       const expectedReserve = phase === "fast-fallback" ? ["archive-state", "archive-state", "archive-log"] :
-        phase === "none" ? [] : [phase === "slow-state" || phase.startsWith("binary-") ? "archive-state" : phase];
+        phase === "none" ? [] : [phase === "slow-state" || stalledProbe ? "archive-state" : phase];
       assert.deepEqual(fallbackReads.map(event => event.phase), expectedReserve);
     });
   }

@@ -33,9 +33,15 @@ test("recovers an archived payout when the index is missing, unreadable or stale
   let logOverride: { address: string; result: unknown; both?: boolean } | undefined;
   const overriddenLogReads: string[] = [];
   const signals = new Set<AbortSignal | null | undefined>();
+  const searchTimeouts: number[] = [];
+  const timeout = AbortSignal.timeout;
   const stateProbes: bigint[] = [];
   const ranges: Array<{ from: bigint; to: bigint }> = [];
 
+  t.mock.method(AbortSignal, "timeout", (milliseconds: number) => {
+    if (milliseconds === 5_000 || milliseconds === 1_000) searchTimeouts.push(milliseconds);
+    return timeout(milliseconds);
+  });
   t.mock.method(globalThis, "fetch", async (input: unknown, init?: RequestInit) => {
     const { hostname } = new URL(String(input));
     if (hostname === "data-api.polymarket.com") {
@@ -243,10 +249,10 @@ test("recovers an archived payout when the index is missing, unreadable or stale
     attemptedIndex = false;
     lookupRequests = 0;
     signals.clear();
+    searchTimeouts.length = 0;
     await assert.rejects(replayPolymarket(pair), { status: 503 });
     assert.equal(lookupRequests, 24);
-    // The first numbered state can be canceled separately when the reserve confirms it.
-    assert.equal(signals.size, hint === undefined ? 2 : 3);
+    assert.deepEqual(searchTimeouts, hint === undefined ? [5_000] : [5_000, 1_000]);
     assert([...signals].every(signal => signal instanceof AbortSignal));
   }
 
