@@ -443,6 +443,71 @@ test("keeps retrying for a missing market near its window and stops for archived
   }
 });
 
+test("shares only the active Gamma slug read across imports and keeps each caller's catalog failure metadata", async t => {
+  const opensAt = 1796286600;
+  const closesAt = opensAt + 900;
+  const slug = `btc-updown-15m-${opensAt}`;
+  const conditionId = `0x${"a".repeat(64)}`;
+  const polymarket = `https://polymarket.com/event/${slug}`;
+  const jupiter = `https://jup.ag/prediction/BISON-${market}`;
+  const compactMarket = "3E3psjpTPDNMynJ2bsDVbPCNEmDTnBBwk95xUyJXZVtw";
+  const compactJupiter = `https://jup.ag/prediction/BISON-${compactMarket}`;
+  const listing = () => Response.json({ slug, conditionId,
+    eventStartTime: new Date(opensAt * 1_000).toISOString(), endDate: new Date(closesAt * 1_000).toISOString(),
+    resolutionSource: "https://data.chain.link/streams/btc-usd-twap-60s-streams", outcomes: ["Up", "Down"],
+  });
+  let gate = Promise.withResolvers<Response>();
+  let reads = 0;
+  t.mock.method(Date, "now", () => (closesAt + 600) * 1_000);
+  t.mock.method(globalThis, "fetch", async (input: string, init?: RequestInit) => {
+    const url = new URL(input);
+    if (url.hostname === "gamma-api.polymarket.com") {
+      assert.equal(url.pathname, `/markets/slug/${slug}`);
+      assert.equal(init?.cache, "no-store");
+      reads++;
+      return gate.promise;
+    }
+    const { id, method, params } = JSON.parse(String(init?.body));
+    const reply = (result: unknown) => Response.json({ jsonrpc: "2.0", id, result });
+    if (method === "getProgramAccounts") return reply([{ pubkey: market }]);
+    assert.equal(method, "getAccountInfo");
+    assert([market, compactMarket].includes(params[0]));
+    return reply({ context: closedMarket.context, value: params[0] === market ? jupiterAccount(opensAt) : closedMarket.value });
+  });
+
+  async function importTogether(links: string[], response: Response) {
+    gate = Promise.withResolvers<Response>();
+    const priorReads = reads;
+    const results = Promise.allSettled(links.map(importForecastPair));
+    await setImmediate();
+    gate.resolve(response);
+    const completed = await results;
+    assert.equal(reads - priorReads, 1);
+    return completed;
+  }
+
+  const pair = { opensAt, closesAt, jupiter: { market }, polymarket: { condition: conditionId, slug } };
+  assert.deepEqual(await importTogether([polymarket, jupiter], listing()), [
+    { status: "fulfilled", value: pair }, { status: "fulfilled", value: pair },
+  ]);
+
+  const unavailable = new Response(null, { status: 503, headers: { "Retry-After": "47" } });
+  const [uncompacted, compacted] = await importTogether([polymarket, compactJupiter], unavailable);
+  assert(uncompacted.status === "rejected" && uncompacted.reason instanceof PolymarketCatalogUnavailable);
+  assert(compacted.status === "rejected" && compacted.reason instanceof PolymarketCatalogUnavailable);
+  assert.notEqual(uncompacted.reason, compacted.reason);
+  assert.equal(uncompacted.reason.compacted, undefined);
+  assert.equal(compacted.reason.compacted, true);
+  for (const { reason } of [uncompacted, compacted]) {
+    assert.equal(reason.status, 503);
+    assert.equal(reason.opensAt, opensAt);
+    assert.equal(reason.retryAfter, 47);
+  }
+
+  assert.deepEqual(await importTogether([jupiter], listing()), [{ status: "fulfilled", value: pair }]);
+  assert.equal(reads, 3);
+});
+
 test("keeps the strongest backoff across concurrent Polymarket URL discovery", async t => {
   const { window, jupiter, polymarket } = capturedReceipt.receipt;
   const market = jupiter.market;

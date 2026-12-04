@@ -412,16 +412,28 @@ function validatePolymarketListing(listing: PolymarketListing, opensAt: number, 
   return { condition, slug };
 }
 
-async function readPolymarket(opensAt: number, compacted?: true) {
+type PolymarketCatalogRead = { listing: PolymarketListing } | { listingMissing: boolean; retryAfter?: number };
+const pendingPolymarketListings = new Map<number, Promise<PolymarketCatalogRead>>();
+
+async function fetchPolymarketListing(opensAt: number): Promise<PolymarketCatalogRead> {
   const response = await fetch(`${gammaOrigin}/markets/slug/btc-updown-15m-${opensAt}`, {
     cache: "no-store", signal: AbortSignal.timeout(8_000),
   }).catch(() => null);
-  if (response?.status === 404) throw new PolymarketCatalogUnavailable(opensAt, { listingMissing: true, compacted });
   if (!response?.ok) {
-    const retryAfter = serviceRetryAfter(response?.status, response?.headers);
-    throw new PolymarketCatalogUnavailable(opensAt, { retryAfter, compacted });
+    return { listingMissing: response?.status === 404, retryAfter: serviceRetryAfter(response?.status, response?.headers) };
   }
-  return validatePolymarketListing(await readPolymarketListing(response), opensAt, compacted);
+  return { listing: await readPolymarketListing(response) };
+}
+
+async function readPolymarket(opensAt: number, compacted?: true) {
+  let pending = pendingPolymarketListings.get(opensAt);
+  if (!pending) {
+    pending = fetchPolymarketListing(opensAt).finally(() => pendingPolymarketListings.delete(opensAt));
+    pendingPolymarketListings.set(opensAt, pending);
+  }
+  const result = await pending;
+  if ("listing" in result) return validatePolymarketListing(result.listing, opensAt, compacted);
+  throw new PolymarketCatalogUnavailable(opensAt, { ...result, compacted });
 }
 
 export async function resolvePolymarketIdLink(input: string) {
