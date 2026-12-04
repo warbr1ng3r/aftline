@@ -382,13 +382,13 @@ legend { font-size: .87rem; font-weight: 650; margin-bottom: .45rem; }
   padding: clamp(1rem, 4vw, 2.3rem);
   background: radial-gradient(ellipse at 90% 15%, #25173f, transparent 53%), var(--surface);
 }
-.home-terminal .eyebrow { margin: 0; }
-.home-terminal-content > p:not(.eyebrow), .workspace-heading p:not(.eyebrow) { color: var(--muted); font-size: .91rem; }
+.home-terminal-content > p, .workspace-heading p:not(.eyebrow) { color: var(--muted); font-size: .91rem; }
+.home-terminal .home-proof-actions { margin-bottom: 0; }
+.home-proof-actions .action-link { font-size: .9rem; }
 .home-terminal .input-row { margin-top: .85rem; }
 .home-reference { background: var(--field); border: 1px solid var(--border); border-radius: 7px; padding: .85rem; }
 .home-reference .market-identity { margin-bottom: .65rem; }
 .home-reference-row { display: flex; justify-content: space-between; align-items: center; gap: .5rem; border-top: 1px solid var(--border); padding: .5rem 0; font-size: .86rem; }
-.home-reference > a { display: inline-block; font-size: .82rem; margin-top: .45rem; }
 .workspace-heading .home-actions, .workspace-heading p:last-child { margin-bottom: 0; }
 .workspace-heading h2 { font-size: 1.42rem; }
 .workspace-heading { scroll-margin-top: 1rem; }

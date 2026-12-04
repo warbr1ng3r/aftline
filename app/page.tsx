@@ -16,9 +16,14 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ m
     <main className="shell">
       <section className="panel home-terminal" aria-labelledby="market-tools">
         <div className="home-terminal-content">
-          <p className="eyebrow">MARKET COMPARISON</p>
           <h1 id="market-tools">Compare BTC settlement rules</h1>
           <p>Match Jupiter Forecast and Polymarket by their UTC window. Verify each payout after close.</p>
+          <div className="home-actions home-proof-actions">
+            <a className="primary action-link" href="/compare?live=1">Open live BTC window</a>
+            <Link className="secondary action-link" href="/compare" prefetch={false}>Compare BTC settlements · $0 + $0</Link>
+            <Link className="secondary action-link" href="/evidence?view=opposite" prefetch={false}>Review opposing outcomes</Link>
+            <Link className="secondary action-link" href="/walkthrough" prefetch={false}>Watch proof walkthrough</Link>
+          </div>
           <form action="/compare" className="input-row">
             <label htmlFor="homepage-market-link" className="sr-only">Market link</label>
             <input id="homepage-market-link" name="market" type="url" required maxLength={360}
@@ -32,7 +37,6 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ m
           </div></div>
           <div className="home-reference-row"><span>Jupiter Forecast</span><strong className="outcome outcome-up">UP</strong></div>
           <div className="home-reference-row"><span>Polymarket</span><strong className="outcome outcome-down">DOWN</strong></div>
-          <Link href="/compare" prefetch={false}>Compare BTC settlements ↗</Link>
         </aside>
       </section>
       <div className="workspace-heading" id="predict-workspace">

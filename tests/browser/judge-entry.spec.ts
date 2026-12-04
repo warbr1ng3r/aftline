@@ -1,0 +1,65 @@
+import { expect, test, type Locator, type Page } from "@playwright/test";
+
+test.use({ viewport: { width: 320, height: 568 } });
+
+async function openByKeyboard(page: Page, link: Locator) {
+  await link.focus();
+  await expect(link).toBeFocused();
+  await page.keyboard.press("Enter");
+}
+
+test("opens live and verified BTC evidence directly from the landing with a keyboard", async ({ page, request }) => {
+  await page.goto("/");
+  const hero = page.getByRole("region", { name: "Compare BTC settlement rules" });
+  const live = hero.getByRole("link", { name: "Open live BTC window" });
+  const journal = hero.getByRole("link", { name: "Review opposing outcomes" });
+  const walkthrough = hero.getByRole("link", { name: "Watch proof walkthrough" });
+  const sample = hero.getByRole("link", { name: /Compare BTC settlements.*\$0 \+ \$0/ });
+  const marketLink = hero.getByRole("textbox", { name: "Market link" });
+  await expect(live).toHaveAttribute("href", "/compare?live=1", { timeout: 3_000 });
+  await expect(hero.getByRole("button", { name: "Find matching market" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Try a real market" })).toHaveAttribute("href", "/try");
+  await expect(page.getByRole("link", { name: "Create a market" })).toHaveAttribute("href", "/create");
+  await expect(page.getByRole("link", { name: "Audit a settled market" })).toHaveAttribute("href", "/audit");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  for (const link of [live, sample, journal, walkthrough]) {
+    await expect(link).toBeInViewport({ ratio: 1 });
+  }
+
+  await live.focus();
+  for (const next of [sample, journal, walkthrough, marketLink]) {
+    await page.keyboard.press("Tab");
+    await expect(next).toBeFocused();
+  }
+  await openByKeyboard(page, live);
+  await expect(page).toHaveURL(/\/compare\?market=/);
+  expect(new URL(page.url()).searchParams.get("market")).toMatch(/^https:\/\/polymarket\.com\/event\/btc-updown-15m-\d+$/);
+
+  await page.goto("/");
+  await openByKeyboard(page, sample);
+  await expect(page.getByTestId("combined-payout")).toContainText("$0 + $0");
+  await expect(page.getByText("Matches finalized payout")).toHaveCount(2);
+
+  await page.goto("/");
+  await openByKeyboard(page, journal);
+  await expect(page).toHaveURL(/\/evidence\?view=opposite$/);
+  const table = page.getByRole("table", { name: "Verified BTC settlement windows" });
+  await expect(table.getByRole("rowheader")).toHaveCount(6);
+  await expect(table.getByRole("link", { name: /\btx\b/ })).toHaveCount(24);
+
+  await page.goto("/");
+  await openByKeyboard(page, walkthrough);
+  await expect(page).toHaveURL(/\/walkthrough$/);
+  const video = page.getByLabel("Aftline product walkthrough");
+  await expect(video).toBeVisible();
+  await expect(video.locator("source")).toHaveAttribute("src", "/walkthrough.mp4");
+  await expect(video.locator("track")).toHaveAttribute("src", "/walkthrough.en.vtt");
+  const clip = await request.fetch("/walkthrough.mp4", { method: "HEAD" });
+  expect(clip.ok()).toBe(true);
+  expect(clip.headers()["content-type"]).toContain("video/mp4");
+  await openByKeyboard(page, page.getByRole("link", { name: "Open the recorded live window" }));
+  await expect(page.getByText("Matches finalized payout")).toHaveCount(2);
+  await expect(page.getByRole("region", { name: "Matched UTC window" })).toContainText("20:30–20:45");
+  await expect(page.getByText("1 of 2 positions pay out")).toBeVisible();
+  await expect(page.getByRole("button", { name: /connect wallet/i })).toHaveCount(0);
+});
