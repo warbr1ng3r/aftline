@@ -261,12 +261,14 @@ async function findJupiterMarket(opensAt: number): Promise<ForecastPair["jupiter
   sources.push(() => search(alternateIndex));
   let completed = 0;
   let retryAfter: number | undefined;
+  const confirmedCompacted = new Set<Address>();
+  const ambiguous = "Several Jupiter markets match this window. Import the intended Jupiter market link.";
   for (const findCandidates of sources) {
     try {
       const addresses = [...new Set(await findCandidates())];
       let incomplete = false;
       const candidates = await Promise.all(addresses.map(market => readJupiterMarket(market)
-        .then(account => account.opensAt === opensAt && !("compactedSlot" in account) ? market : null)
+        .then(account => account.opensAt === opensAt ? account : null)
         .catch(error => {
           if (error instanceof ReviewError && error.status === 422) return null;
           if (error instanceof ReviewError && error.status < 500) throw error;
@@ -274,10 +276,20 @@ async function findJupiterMarket(opensAt: number): Promise<ForecastPair["jupiter
           retryAfter = strongestRpcRetryAfter(retryAfter, error);
           return null;
         })));
-      const matches = candidates.filter(market => market !== null);
-      requireProof(matches.length <= 1, "Several Jupiter markets match this window. Import the intended Jupiter market link.");
+      const matches = candidates.flatMap(account => account && !("compactedSlot" in account) ? [account.market] : []);
+      requireProof(matches.length <= 1, ambiguous);
       if (incomplete) continue;
-      if (matches.length === 1) return { market: matches[0] };
+      // The finalized account can already be compacted when a full-layout index still lists its address.
+      if (now >= opensAt + 900) {
+        for (const account of candidates) {
+          if (account && "compactedSlot" in account) confirmedCompacted.add(account.market);
+        }
+      }
+      const [market] = matches;
+      if (market !== undefined) {
+        requireProof([...confirmedCompacted].every(candidate => candidate === market), ambiguous);
+        if (!confirmedCompacted.has(market)) return { market };
+      }
       completed++;
     } catch (error) {
       if (error instanceof ReviewError && error.status < 500) throw error;
@@ -287,22 +299,24 @@ async function findJupiterMarket(opensAt: number): Promise<ForecastPair["jupiter
   let unavailable = completed < sources.length;
   if (now >= opensAt + 900) {
     const results = await Promise.allSettled([search(mainnetRpc, true), search(alternateIndex, true)]);
-    const candidates = new Set<Address>();
+    const compactedCandidates = new Set(confirmedCompacted);
     for (const result of results) {
       if (result.status === "fulfilled") {
-        result.value.forEach(market => candidates.add(market));
+        result.value.forEach(market => compactedCandidates.add(market));
       } else {
         unavailable = true;
         retryAfter = strongestRpcRetryAfter(retryAfter, result.reason);
       }
     }
-    requireProof(candidates.size <= 1, "Several Jupiter markets match this window. Import the intended Jupiter market link.");
-    const [market] = candidates;
+    requireProof(compactedCandidates.size <= 1, ambiguous);
+    const [market] = compactedCandidates;
     if (market !== undefined) {
       try {
-        const account = await readJupiterMarket(market);
-        requireProof("compactedSlot" in account && account.opensAt === opensAt,
-          "The closed Jupiter Forecast candidate does not match this window. Import the intended Jupiter market link.");
+        if (!confirmedCompacted.has(market)) {
+          const account = await readJupiterMarket(market);
+          requireProof("compactedSlot" in account && account.opensAt === opensAt,
+            "The closed Jupiter Forecast candidate does not match this window. Import the intended Jupiter market link.");
+        }
         return { market, compacted: true, ...(retryAfter === undefined ? {} : { indexRetryAt: Date.now() + retryAfter * 1_000 }) };
       } catch (error) {
         if (error instanceof ReviewError && error.status < 500) throw error;

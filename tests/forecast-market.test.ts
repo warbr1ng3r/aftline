@@ -676,6 +676,10 @@ test("finds a compacted candidate only for an exact closed Polymarket window", a
   let now = closedMarket.settlement.blockTime * 1_000 + 86_400_000;
   let compactedIndexes: [string[] | number, string[] | number] = [[market], [market]];
   let fullFailure: number | undefined = 73;
+  let olderIndexMarkets: string[] = [];
+  let alternateFullMarkets: string[] = [];
+  let otherFullAccount: ReturnType<typeof jupiterAccount> | undefined;
+  let unavailableMarket: string | undefined;
   let value = closedMarket.value;
   let catalogRateLimited = false;
   const lookups: number[] = [];
@@ -701,7 +705,10 @@ test("finds a compacted candidate only for an exact closed Polymarket window", a
       const size = query.filters[0].dataSize;
       lookups.push(size);
       const index = hostname === "api.mainnet-beta.solana.com" ? 0 : 1;
-      if (size === 676) return index === 0 && fullFailure !== undefined ? limited(fullFailure) : reply([]);
+      if (size === 676) {
+        if (index !== 0) return reply(alternateFullMarkets.map(pubkey => ({ pubkey })));
+        return fullFailure === undefined ? reply(olderIndexMarkets.map(pubkey => ({ pubkey }))) : limited(fullFailure);
+      }
       assert.deepEqual(query.filters, [
         { dataSize: 35 },
         { memcmp: { offset: 0, bytes: "HaNzHQ9BgrE", encoding: "base58" } },
@@ -711,8 +718,12 @@ test("finds a compacted candidate only for an exact closed Polymarket window", a
       return typeof candidates === "number" ? limited(candidates) : reply(candidates.map(pubkey => ({ pubkey })));
     }
     assert.equal(method, "getAccountInfo");
-    assert.equal(params[0], market);
     accountReads++;
+    if (params[0] === unavailableMarket) return limited(97);
+    if (params[0] === otherMarket && otherFullAccount) {
+      return reply({ context: closedMarket.context, value: otherFullAccount });
+    }
+    assert.equal(params[0], market);
     return reply({ context: closedMarket.context, value });
   });
 
@@ -757,6 +768,41 @@ test("finds a compacted candidate only for an exact closed Polymarket window", a
   fullFailure = undefined;
   await assert.rejects(importForecastPair(link), { status: 503 });
   assert.deepEqual(lookups, [676, 676]);
+
+  now = closedMarket.settlement.blockTime * 1_000 + 86_400_000;
+  value = closedMarket.value;
+  olderIndexMarkets = [market, market];
+  compactedIndexes = [23, 61];
+  lookups.length = 0;
+  assert.deepEqual((await importForecastPair(link)).jupiter, { market, compacted: true, indexRetryAt: now + 61_000 });
+  assert.deepEqual(lookups, [676, 676, 35, 35]);
+
+  compactedIndexes = [[market], [market]];
+  assert.deepEqual((await importForecastPair(link)).jupiter, { market, compacted: true });
+
+  compactedIndexes = [23, [otherMarket]];
+  accountReads = 0;
+  await assert.rejects(importForecastPair(link), { status: 422, message: /Import the intended Jupiter market link/ });
+  assert.equal(accountReads, 1);
+
+  olderIndexMarkets = [market, otherMarket];
+  unavailableMarket = otherMarket;
+  compactedIndexes = [23, 61];
+  await assert.rejects(importForecastPair(link), { status: 503, retryAfter: 97 });
+
+  olderIndexMarkets = [market];
+  value = { ...closedMarket.value, data: [corrupt.toString("base64"), "base64"] };
+  await assert.rejects(importForecastPair(link), { status: 503, retryAfter: 61 });
+
+  value = closedMarket.value;
+  unavailableMarket = undefined;
+  otherFullAccount = jupiterAccount(opensAt);
+  olderIndexMarkets = [market, otherMarket];
+  await assert.rejects(importForecastPair(link), { status: 422, message: /Import the intended Jupiter market link/ });
+
+  olderIndexMarkets = [market];
+  alternateFullMarkets = [otherMarket];
+  await assert.rejects(importForecastPair(link), { status: 422, message: /Import the intended Jupiter market link/ });
 });
 
 test("uses the live or upcoming Jupiter catalog for hints when the primary index is empty", async t => {
