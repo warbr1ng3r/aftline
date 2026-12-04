@@ -1,6 +1,10 @@
-import { address, createSolanaRpc, getBase58Decoder, isAddress, type Address, type Base58EncodedBytes } from "@solana/kit";
+import {
+  address, createSolanaRpc, getBase58Decoder, isAddress, isSolanaError,
+  SOLANA_ERROR__RPC__TRANSPORT_HTTP_ERROR, type Address, type Base58EncodedBytes,
+} from "@solana/kit";
 import { rpcRequest } from "./devnet";
 import { ReviewError } from "./review-error";
+import { retryAfterSeconds } from "./retry-after";
 
 export const forecastIssuer = address("2sVcg2dBSUzXkmdZ8M5cp1LbnzDrWJmr6hktkHwB8nY3");
 export const forecastConfig = "8LczfBkVZJhGnTYH8nQke2YC3b83GFZ8qZtfuMRe6AN6";
@@ -59,6 +63,7 @@ function missingMarketStatus(opensAt: number) {
 export async function fromRpc<Rpc, Result>(rpcs: Rpc[], read: (rpc: Rpc) => Promise<Result>, network: string,
   isPending?: (result: Result) => boolean): Promise<Result> {
   let pending: { result: Result } | undefined;
+  let retryAfter: number | undefined;
   for (const rpc of rpcs) {
     try {
       const result = await read(rpc);
@@ -66,10 +71,15 @@ export async function fromRpc<Rpc, Result>(rpcs: Rpc[], read: (rpc: Rpc) => Prom
       pending ??= { result };
     } catch (error) {
       if (error instanceof ReviewError && error.status < 500) throw error;
+      if (isSolanaError(error, SOLANA_ERROR__RPC__TRANSPORT_HTTP_ERROR) && error.context.statusCode === 429) {
+        const hint = retryAfterSeconds(error.context.headers.get("Retry-After"));
+        if (hint !== undefined) retryAfter = Math.max(retryAfter ?? 0, hint);
+      }
     }
   }
   if (pending) return pending.result;
-  throw new ReviewError(503, `${network} evidence is temporarily unavailable from the public RPC endpoints.`);
+  const hint = retryAfter ? ` Try again in ${retryAfter} ${retryAfter === 1 ? "second" : "seconds"}.` : "";
+  throw new ReviewError(503, `${network} evidence is temporarily unavailable from the public RPC endpoints.${hint}`, retryAfter);
 }
 
 export function parseForecastLink(input: string): { market: Address } | { opensAt: number } {

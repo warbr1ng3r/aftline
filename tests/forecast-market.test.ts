@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { address } from "@solana/kit";
 import { forecastIssuer, importForecastPair, parseForecastLink, PolymarketCatalogUnavailable, readJupiterMarket, spotFeed } from "../lib/forecast-market";
+import { responseError } from "../lib/http";
 import { ReviewError } from "../lib/review-error";
 
 const market = "4cSdaNzQtg8Dmf1BHypZr75TN33QhyEgPUzTJMqcQQ2w";
@@ -38,6 +39,76 @@ test("rejects foreign hosts, other series, and off-boundary windows", () => {
   assert.throws(() => parseForecastLink(`https://jup.ag.attacker.invalid/prediction/BISON-${market}`), /supported|international/);
   assert.throws(() => parseForecastLink(`https://polymarket.com/event/${slug.replace("btc", "eth")}`), /outside/);
   assert.throws(() => parseForecastLink("https://polymarket.com/event/btc-updown-15m-1796325301"), /quarter hour/);
+});
+
+test("keeps valid Solana Retry-After only when finalized provider fallbacks are exhausted", async t => {
+  const primary = "solana-rpc.publicnode.com";
+  const alternate = "api.mainnet-beta.solana.com";
+  const now = Date.parse("2026-12-04T06:45:40.348Z");
+  t.mock.method(Date, "now", () => now);
+  const reads: string[] = [];
+  type RpcReply = (id: string) => Response;
+  const rateLimited = (hint?: string) => () => new Response(null, {
+    status: 429, headers: hint === undefined ? undefined : { "Retry-After": hint },
+  });
+  const unavailable = () => new Response(null, { status: 503, headers: { "Retry-After": "60" } });
+  const finalized = (value: ReturnType<typeof jupiterAccount>): RpcReply => id =>
+    Response.json({ jsonrpc: "2.0", id, result: { context: { slot: 110 }, value } });
+  let first: RpcReply = unavailable;
+  let second: RpcReply = unavailable;
+  t.mock.method(globalThis, "fetch", async (input: unknown, init?: RequestInit) => {
+    const host = new URL(String(input)).hostname;
+    assert([primary, alternate].includes(host));
+    reads.push(host);
+    const { id, method, params } = JSON.parse(String(init?.body));
+    assert.equal(method, "getAccountInfo");
+    assert.equal(params[0], market);
+    return (host === primary ? first : second)(id);
+  });
+
+  const load = () => readJupiterMarket(address(market), { preferSettled: true });
+  for (const [hint, expected] of [
+    ["10", "10"],
+    [new Date("2026-12-04T06:45:47Z").toUTCString(), "7"],
+    ["0", "0"],
+    [undefined, null],
+    ["-1", null],
+    ["2026-12-04T06:45:47Z", null],
+    ["9007199254740992", null],
+  ] as const) {
+    second = rateLimited(hint);
+    reads.length = 0;
+    const response = await load().catch(responseError);
+    assert(response instanceof Response);
+    assert.equal(response.status, 503);
+    assert.equal(response.headers.get("Retry-After"), expected);
+    assert.deepEqual(reads, [primary, alternate]);
+  }
+
+  first = rateLimited("20");
+  second = rateLimited("10");
+  const both = await load().catch(responseError);
+  assert(both instanceof Response);
+  assert.equal(both.headers.get("Retry-After"), "20");
+
+  const settled = jupiterAccount(opensAt);
+  const bytes = Buffer.from(settled.data[0], "base64");
+  bytes.writeBigUInt64LE(108n, 594);
+  settled.data[0] = bytes.toString("base64");
+  second = finalized(settled);
+  reads.length = 0;
+  assert.equal((await load()).settledSlot, 108n);
+  assert.deepEqual(reads, [primary, alternate]);
+
+  first = finalized(jupiterAccount(opensAt));
+  second = rateLimited("20");
+  reads.length = 0;
+  assert.equal((await load()).settledSlot, 0n);
+  assert.deepEqual(reads, [primary, alternate]);
+
+  first = rateLimited("20");
+  second = finalized(jupiterAccount(opensAt, "11111111111111111111111111111111"));
+  await assert.rejects(load(), { status: 422 });
 });
 
 test("retries unreadable finalized Jupiter accounts and rejects supported-layout conflicts", async t => {

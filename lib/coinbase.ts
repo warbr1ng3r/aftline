@@ -1,4 +1,5 @@
 import { ReviewError } from "./review-error";
+import { retryAfterSeconds } from "./retry-after";
 
 export type CoinbasePair = "BTC-USD" | "ETH-USD" | "SOL-USD";
 
@@ -8,8 +9,6 @@ export type PriceEvidence = {
 };
 
 const pricePattern = /^(0|[1-9]\d{0,6})(?:\.(\d{0,7}[1-9]))?$/;
-const zonedHttpDate = /^(?:[A-Z][a-z]{2}, \d{2} [A-Z][a-z]{2} \d{4}|[A-Z][a-z]{5,8}, \d{2}-[A-Z][a-z]{2}-\d{2}) \d{2}:\d{2}:\d{2} GMT$/;
-const asctimeHttpDate = /^[A-Z][a-z]{2} [A-Z][a-z]{2} (?: \d|\d{2}) \d{2}:\d{2}:\d{2} \d{4}$/;
 const unavailable = "Coinbase candle data is temporarily unavailable.";
 
 export function priceUnits(value: string) {
@@ -29,17 +28,6 @@ export function candleUrl(pair: CoinbasePair, start: number) {
   url.searchParams.set("start", new Date(start * 1_000).toISOString());
   url.searchParams.set("end", new Date((start + 60) * 1_000).toISOString());
   return url.toString();
-}
-
-function retryAfterSeconds(header: string | null) {
-  const value = header?.trim() ?? "";
-  if (/^\d+$/.test(value)) {
-    const seconds = Number(value);
-    return Number.isSafeInteger(seconds) ? seconds : undefined;
-  }
-  if (!zonedHttpDate.test(value) && !asctimeHttpDate.test(value)) return;
-  const timestamp = Date.parse(value.endsWith(" GMT") ? value : `${value} GMT`);
-  return Number.isFinite(timestamp) ? Math.max(0, Math.ceil((timestamp - Date.now()) / 1_000)) : undefined;
 }
 
 export async function fetchCandle(pair: CoinbasePair, start: number): Promise<PriceEvidence> {
