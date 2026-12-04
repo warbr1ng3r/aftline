@@ -44,6 +44,18 @@ test("rejects foreign hosts, other series, and off-boundary windows", () => {
   assert.throws(() => parseForecastLink("https://polymarket.com/event/btc-updown-15m-1796325301"), /quarter hour/);
 });
 
+test("rejects Polymarket links naming two distinct windows across UTC midnight", () => {
+  const midnight = Date.parse("2026-12-04T00:00:00Z") / 1_000;
+  const before = `btc-updown-15m-${midnight - 900}`;
+  const after = `btc-updown-15m-${midnight}`;
+  for (const [first, second] of [[before, after], [after, before]]) {
+    assert.throws(() => parseForecastLink(`https://polymarket.com/event/${first}/market/${second}`),
+      { status: 422, message: /more than one BTC 15-minute window/ });
+  }
+  assert.deepEqual(parseForecastLink(`https://polymarket.com/event/${after}/market/${after}`), { opensAt: midnight });
+  assert.deepEqual(parseForecastLink(`https://gamma-api.polymarket.com/markets/slug/${before}`), { opensAt: midnight - 900 });
+});
+
 test("keeps valid Solana Retry-After only when finalized provider fallbacks are exhausted", async t => {
   const primary = "solana-rpc.publicnode.com";
   const alternate = "api.mainnet-beta.solana.com";

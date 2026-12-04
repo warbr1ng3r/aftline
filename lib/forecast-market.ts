@@ -100,7 +100,10 @@ export function parseForecastLink(input: string): { market: Address } | { opensA
   if (link.protocol !== "https:" || link.username || link.password || link.port) throw new ReviewError(400, invalid);
   const path = link.pathname.split("/").filter(Boolean);
   if (["polymarket.com", "www.polymarket.com", "gamma-api.polymarket.com"].includes(link.hostname)) {
-    const slug = path.find((segment, index) => slugPattern.test(segment) && ["event", "market", "slug"].includes(path[index - 1]));
+    const slugs = new Set(path.filter((segment, index) =>
+      slugPattern.test(segment) && ["event", "market", "slug"].includes(path[index - 1])));
+    requireProof(slugs.size <= 1, "This Polymarket link identifies more than one BTC 15-minute window.");
+    const [slug] = slugs;
     const match = slug?.match(slugPattern);
     if (!match) throw new ReviewError(422, "This Polymarket link is outside the BTC 15-minute series.");
     const opensAt = Number(match[1]);
