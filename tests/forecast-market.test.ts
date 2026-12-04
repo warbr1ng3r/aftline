@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { forecastIssuer, importForecastPair, parseForecastLink, spotFeed } from "../lib/forecast-market";
+import { forecastIssuer, importForecastPair, parseForecastLink, PolymarketCatalogUnavailable, spotFeed } from "../lib/forecast-market";
 import { ReviewError } from "../lib/review-error";
 
 const market = "4cSdaNzQtg8Dmf1BHypZr75TN33QhyEgPUzTJMqcQQ2w";
@@ -63,6 +63,38 @@ test("keeps retrying for a missing market near its window and stops for archived
     await assert.rejects(importForecastPair(link), error =>
       error instanceof ReviewError && error.status === 404 && error.message.startsWith(venue));
   }
+});
+
+test("treats an unreadable Gamma success as unavailable and rejects readable market conflicts", async t => {
+  const known = await catalogResponse().json();
+  const canonical = `https://jup.ag/prediction/BISON-${market}`;
+  let catalog: Response;
+  t.mock.method(globalThis, "fetch", async (input: string, init?: RequestInit) => {
+    if (new URL(input).hostname === "gamma-api.polymarket.com") return catalog;
+    const { id, method } = JSON.parse(String(init?.body));
+    assert.equal(method, "getAccountInfo");
+    return Response.json({ jsonrpc: "2.0", id, result: { context: { slot: 1 }, value: jupiterAccount(opensAt) } });
+  });
+
+  for (const body of [new Response('{"slug":'), Response.json(null), Response.json([]), Response.json({})]) {
+    catalog = body;
+    await assert.rejects(importForecastPair(canonical), error =>
+      error instanceof PolymarketCatalogUnavailable && error.status === 503 && error.opensAt === opensAt);
+  }
+
+  catalog = Response.json({ ...known, outcomes: {} });
+  await assert.rejects(importForecastPair(canonical), error =>
+    error instanceof PolymarketCatalogUnavailable && error.condition === known.conditionId);
+
+  for (const body of [
+    { ...known, eventStartTime: "2026-12-01T00:00:00Z", outcomes: {} },
+    { ...known, outcomes: ["Down", "Up"] },
+  ]) {
+    catalog = Response.json(body);
+    await assert.rejects(importForecastPair(canonical), { status: 422 });
+  }
+  catalog = catalogResponse();
+  assert.equal((await importForecastPair(canonical)).polymarket.condition, known.conditionId);
 });
 
 test("falls back from empty and stale Jupiter indexes, and rejects ambiguous or foreign matches", async t => {

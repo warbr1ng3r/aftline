@@ -81,6 +81,27 @@ test("verifies a pinned settlement from real chain records with the catalog offl
   await expect(window).toHaveCount(0);
 });
 
+test("verifies the same pinned settlement when a successful catalog response is unreadable", async ({ page, pinnedServer }) => {
+  const { base, mode } = pinnedServer;
+  const link = (query: Record<string, string>) => `${base}/compare?${new URLSearchParams(query)}`;
+  const window = page.getByRole("region", { name: "Matched UTC window" });
+  for (const fault of ["truncated", "corrupt"]) {
+    await writeFile(mode, fault);
+    await page.goto(link({ market, receipt }));
+    await expect(window).toContainText("04:30–04:45");
+    await expect(window).toContainText("Payouts verified");
+    await expect(page.getByRole("link", { name: /Payout transaction/ })).toHaveAttribute("href", `https://polygonscan.com/tx/${payout}`);
+  }
+  await page.goto(link({ market }));
+  await expect(page.getByText("The Polymarket catalog is temporarily unavailable.")).toBeVisible();
+  await expect(window).toHaveCount(0);
+
+  await writeFile(mode, "healthy");
+  await page.goto(link({ market, receipt }));
+  await expect(window).toContainText("Payouts verified");
+  await expect(page.getByRole("link", { name: /Payout transaction/ })).toHaveAttribute("href", `https://polygonscan.com/tx/${payout}`);
+});
+
 test("rejects foreign or ambiguous payout evidence and contradictory catalog data", async ({ page, pinnedServer }) => {
   const { base, mode } = pinnedServer;
   const link = (token: string) => `${base}/compare?${new URLSearchParams({ market, receipt: token })}`;
@@ -94,8 +115,15 @@ test("rejects foreign or ambiguous payout evidence and contradictory catalog dat
   await page.goto(link(receipt));
   await expect(page.getByText("The Polymarket event could not be identified unambiguously.")).toBeVisible();
 
-  await writeFile(mode, "conflict");
+  for (const fault of ["conflict", "mixed-conflict"]) {
+    await writeFile(mode, fault);
+    await page.goto(link(receipt));
+    await expect(page.getByText(/The Polymarket contract could not be matched by exact window/)).toBeVisible();
+    await expect(page.getByText("Matches finalized payout", { exact: true })).toHaveCount(0);
+  }
+
+  await writeFile(mode, "foreign-condition");
   await page.goto(link(receipt));
-  await expect(page.getByText(/The Polymarket contract could not be matched by exact window/)).toBeVisible();
+  await expect(page.getByText("This transaction belongs to a different Polymarket condition.")).toBeVisible();
   await expect(page.getByText("Matches finalized payout", { exact: true })).toHaveCount(0);
 });

@@ -24,7 +24,7 @@ export type ForecastPair = {
 };
 
 export class PolymarketCatalogUnavailable extends ReviewError {
-  constructor(public readonly opensAt: number) {
+  constructor(public readonly opensAt: number, public readonly condition?: string) {
     super(503, "The Polymarket catalog is temporarily unavailable.");
   }
 }
@@ -207,17 +207,29 @@ async function readPolymarket(opensAt: number) {
   }).catch(() => null);
   if (response?.status === 404) throw missingMarket(opensAt, "Polymarket has no BTC 15-minute market for this exact window yet.");
   if (!response?.ok) throw new PolymarketCatalogUnavailable(opensAt);
-  const market = await response.json() as {
-    slug?: string; conditionId?: string; eventStartTime?: string; endDate?: string;
-    resolutionSource?: string; outcomes?: string;
-  };
-  requireProof(market.slug === slug && market.conditionId && /^0x[0-9a-f]{64}$/.test(market.conditionId) &&
-    Date.parse(market.eventStartTime ?? "") === opensAt * 1_000 &&
-    Date.parse(market.endDate ?? "") === (opensAt + 900) * 1_000 &&
-    market.resolutionSource === "https://data.chain.link/streams/btc-usd-twap-60s-streams" &&
-    market.outcomes?.replace(/\s/g, "") === '["Up","Down"]',
+  const { slug: catalogSlug, conditionId, eventStartTime, endDate, resolutionSource, outcomes } =
+    (await response.json().catch(() => null) as {
+      slug?: unknown; conditionId?: unknown; eventStartTime?: unknown; endDate?: unknown;
+      resolutionSource?: unknown; outcomes?: unknown;
+    } | null) ?? {};
+  const condition = typeof conditionId === "string" ? conditionId : undefined;
+  const outcomeOrder = Array.isArray(outcomes) ? JSON.stringify(outcomes) :
+    typeof outcomes === "string" ? outcomes.replace(/\s/g, "") : undefined;
+  const checks = [
+    [catalogSlug, catalogSlug === slug],
+    [condition, condition !== undefined && /^0x[0-9a-f]{64}$/.test(condition)],
+    [eventStartTime, typeof eventStartTime === "string" && Date.parse(eventStartTime) === opensAt * 1_000],
+    [endDate, typeof endDate === "string" && Date.parse(endDate) === (opensAt + 900) * 1_000],
+    [resolutionSource, resolutionSource === "https://data.chain.link/streams/btc-usd-twap-60s-streams"],
+    [outcomeOrder, outcomeOrder === '["Up","Down"]'],
+  ] as const;
+  // A partial response can still contradict the requested market.
+  requireProof(checks.every(([value, matches]) => typeof value !== "string" || matches),
   "The Polymarket contract could not be matched by exact window, outcome order, and published BTC TWAP rule.");
-  return { condition: market.conditionId, slug };
+  if (condition === undefined || typeof outcomes !== "string" || checks.some(([value]) => typeof value !== "string")) {
+    throw new PolymarketCatalogUnavailable(opensAt, condition);
+  }
+  return { condition, slug };
 }
 
 export async function importForecastPair(link: string): Promise<ForecastPair> {

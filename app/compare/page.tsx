@@ -3,7 +3,7 @@ import type { Metadata } from "next";
 import { unstable_cache } from "next/cache";
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { importForecastPair, parseForecastLink, PolymarketCatalogUnavailable, type ForecastPair } from "@/lib/forecast-market";
+import { importForecastPair, parseForecastLink, PolymarketCatalogUnavailable, requireProof, type ForecastPair } from "@/lib/forecast-market";
 import { foreignExamples, replayJupiter, replayPinnedPolymarket, replayPolymarket, verifyPolymarketWindow } from "@/lib/forecast-receipt";
 import { forecastReference, reverseForecastReference } from "@/lib/forecast-reference";
 import { ReviewError } from "@/lib/review-error";
@@ -187,6 +187,8 @@ export default async function ComparePage({ searchParams }: {
       const closesAt = opensAt + 900;
       if (now < closesAt) throw failure;
       const { polymarket, evidence } = await replayPinnedPolymarket({ opensAt, closesAt }, sharedReceipt.payout, sharedReceipt.report);
+      requireProof(failure.condition === undefined || failure.condition === polymarket.condition,
+        "This transaction belongs to a different Polymarket condition.");
       if (query.polymarket === undefined) recoveredPolymarket = { evidence: evidence ?? undefined };
       return { opensAt, closesAt, jupiter: { market: input.market }, polymarket };
     });
