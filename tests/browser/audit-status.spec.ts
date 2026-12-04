@@ -38,6 +38,7 @@ test("keeps audit results independent and lets readers recheck only when evidenc
     const transaction = page.getByRole("region", { name: "Evidence in the transaction" });
     const retry = page.getByRole("link", { name: "Recheck this market" });
     const resolve = transaction.getByRole("link", { name: "View the resolve transaction" });
+    const directReceipt = transaction.getByRole("link", { name: "Open a receipt by signature or devnet Explorer link" });
 
     await writeFile(outage, "account");
     await page.goto(`${base}/audit`);
@@ -62,6 +63,7 @@ test("keeps audit results independent and lets readers recheck only when evidenc
     await expect(source.getByText("Outcome matches the source")).toBeVisible();
     await expect(transaction.getByText("The recorded snapshot matches the source.")).toBeVisible();
     await expect(resolve).toHaveAttribute("href", `https://explorer.solana.com/tx/${signature}?cluster=devnet`);
+    await expect(directReceipt).toHaveCount(0);
     await expect(retry).toHaveCount(0);
 
     await writeFile(outage, "source");
@@ -79,6 +81,7 @@ test("keeps audit results independent and lets readers recheck only when evidenc
     await expect(source.getByText("Outcome matches the source")).toBeVisible();
     await expect(transaction.getByText("Resolve transaction data is temporarily unavailable.")).toBeVisible();
     await expect(resolve).toHaveCount(0);
+    await expect(directReceipt).toHaveCount(0);
     await expect(retry).toHaveAttribute("href", path);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 
@@ -111,7 +114,13 @@ test("keeps audit results independent and lets readers recheck only when evidenc
     await page.keyboard.press("Enter");
     await expect(transaction.getByText("No matching resolve transaction was found in the recent market history.")).toBeVisible();
     await expect(retry).toHaveCount(0);
+    await expect(directReceipt).toHaveAttribute("href", "/#open-receipt", { timeout: 3_000 });
+    await directReceipt.focus();
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(`${base}/#open-receipt`);
+    await expect(page.getByRole("heading", { name: "Open a public receipt" })).toBeVisible();
 
+    await page.goto(url);
     await page.getByRole("link", { name: "AutoCall example" }).click();
     await expect(source.getByText("This market’s rule cannot be recalculated here.")).toBeVisible();
     await expect(transaction.getByText("No matching resolve transaction was found in the recent market history.")).toBeVisible();

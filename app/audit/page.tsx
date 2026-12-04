@@ -111,10 +111,13 @@ export default async function MarketAuditPage({ searchParams }: {
                   recordedSide={market?.winningSide ?? null} />
                 <a href={audit.transaction.transaction.url} target="_blank" rel="noreferrer">View the resolve transaction ↗</a>
               </>
+            ) : audit.transaction.status === "unavailable" ? (
+              <p className="notice subtle">{retryMessage("Resolve transaction data is temporarily unavailable.", audit.transaction.retryAfter)}</p>
             ) : (
-              <p className="notice subtle">{audit.transaction.status === "unavailable"
-                ? retryMessage("Resolve transaction data is temporarily unavailable.", audit.transaction.retryAfter)
-                : "No matching resolve transaction was found in the recent market history."}</p>
+              <>
+                <p className="notice subtle">No matching resolve transaction was found in the recent market history.</p>
+                <a href="/#open-receipt">Open a receipt by signature or devnet Explorer link ↗</a>
+              </>
             )}
           </section>
         </div>
