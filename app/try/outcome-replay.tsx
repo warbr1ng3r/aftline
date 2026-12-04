@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Outcome } from "@/lib/evidence";
 
 export type ReplayMarket = {
@@ -18,8 +18,15 @@ export function OutcomeReplay({ markets }: { markets: ReplayMarket[] }) {
   const [selected, setSelected] = useState(0);
   const [proposal, setProposal] = useState<Outcome | null>(null);
   const [ready, setReady] = useState(false);
+  const decisionHeading = useRef<HTMLHeadingElement>(null);
 
   useEffect(() => setReady(true), []);
+  useEffect(() => {
+    const heading = decisionHeading.current;
+    if (!heading) return;
+    const { top, bottom } = heading.getBoundingClientRect();
+    if (top < 0 || bottom > window.innerHeight) heading.scrollIntoView({ block: "nearest", behavior: "instant" });
+  }, [proposal]);
   if (!ready) return null;
 
   const market = markets[selected];
@@ -68,7 +75,7 @@ export function OutcomeReplay({ markets }: { markets: ReplayMarket[] }) {
           <div aria-live="polite">
             {proposal && (
               <div className={blocked ? "decision blocked" : "decision approved"}>
-                <h3>{blocked ? "Blocked before signing" : "Matches the rule"}</h3>
+                <h3 ref={decisionHeading}>{blocked ? "Blocked before signing" : "Matches the rule"}</h3>
                 <p>The recorded evidence yields <strong>{market.outcome}</strong>.</p>
                 {blocked && <p>In the original run, Solana simulation passed for {proposal}. The evidence check blocked signing.</p>}
               </div>
