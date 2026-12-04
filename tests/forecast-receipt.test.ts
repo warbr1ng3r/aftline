@@ -138,9 +138,11 @@ test("verifies the known Polygon report without querying indexed logs", async t 
   let logReads = 0;
   let state = "direct";
   const alternateReads: string[] = [];
+  const payoutSearchBounds: string[] = [];
   t.mock.method(globalThis, "fetch", async (input: unknown, init?: RequestInit) => {
     const host = new URL(String(input)).hostname;
     if (host === "data-api.polymarket.com") {
+      if (state === "stale-range") return new Response(null, { status: 503 });
       return Response.json({ data: [{ condition_id: condition, resolved_block: 254, status: "resolved" }] });
     }
     const preferred = host === "polygon.drpc.org";
@@ -151,8 +153,11 @@ test("verifies the known Polygon report without querying indexed logs", async t 
     if (method === "eth_getLogs") {
       logReads++;
       if (state === "direct") return new Response(null, { status: 503 });
-      const { address, topics } = params[0];
-      result = preferred ? [] : [{ address, topics, transactionHash: address === reporter ? reportTransaction : settlementTransaction }];
+      const { address, topics, toBlock } = params[0];
+      if (state === "stale-range" && address !== reporter) payoutSearchBounds.push(toBlock);
+      result = preferred || BigInt(toBlock) < 254n ? [] : [{
+        address, topics, transactionHash: address === reporter ? reportTransaction : settlementTransaction,
+      }];
     } else if (method === "eth_getTransactionReceipt") {
       const report = params[0] === reportTransaction;
       result = { transactionHash: params[0], status: "0x1", blockNumber: report ? reportBlock : "0xfe", logs: [{
@@ -163,7 +168,7 @@ test("verifies the known Polygon report without querying indexed logs", async t 
       }] };
     } else if (method === "eth_getBlockByNumber") {
       assert.equal(params[0], "finalized");
-      result = { number: (state === "stale" && preferred) || state === "pending" ? "0xfc" : "0xff" };
+      result = { number: ((state === "stale" || state === "stale-range") && preferred) || state === "pending" ? "0xfc" : "0xff" };
     } else {
       assert.equal(method, "eth_call");
       assert.equal(params[1], "finalized");
@@ -192,6 +197,9 @@ test("verifies the known Polygon report without querying indexed logs", async t 
   assert(alternateReads.includes("eth_call"));
   assert(alternateReads.includes("eth_getBlockByNumber"));
   assert.equal(alternateReads.filter(method => method === "eth_getLogs").length, 2);
+  state = "stale-range";
+  assert.deepEqual(await replayPolymarket(pair), result);
+  assert.deepEqual(payoutSearchBounds, ["0xfc", "0xfc", "0xff", "0xff"]);
   state = "pending";
   assert.equal(await replayPolymarket(pair), null);
   await assert.rejects(replayPolymarket(pair, settlementTransaction, reportTransaction), { status: 503 });

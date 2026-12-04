@@ -230,7 +230,12 @@ async function polygonPayout(condition: string, head: bigint) {
     if (indexed > head) await finalizedPolygonHead(indexed);
     return polygonReceipt(await findPolygonEvent(polygonBinary, payoutTopic, condition, indexed, indexed));
   }
-  return polygonReceipt(await findPolygonEvent(polygonBinary, payoutTopic, condition, head - 256n, head));
+  const recentPayout = (tip: bigint) => findPolygonEvent(polygonBinary, payoutTopic, condition, tip - 256n, tip);
+  const payoutId = await recentPayout(head).catch(async (error: unknown) => {
+    if (!(error instanceof ReviewError) || error.status !== 503) throw error;
+    return recentPayout(await finalizedPolygonHead(head + 1n));
+  });
+  return polygonReceipt(payoutId);
 }
 
 export async function verifyPolymarketWindow(pair: ForecastPair) {
