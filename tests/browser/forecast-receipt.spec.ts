@@ -89,14 +89,39 @@ test("shares the chosen sides in the same window with a different browser", asyn
   }
 });
 
-test("shows a manual comparison URL when clipboard access is blocked", async ({ page }) => {
+test("focuses the manual comparison URL when clipboard access is blocked and respects later focus", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 800 });
   await page.addInitScript(() => Object.defineProperty(navigator, "clipboard", {
-    value: { writeText: async () => { throw new Error("Clipboard blocked"); } },
+    value: { writeText: async (target: string) => {
+      if (new URL(target).searchParams.get("side") === "UP") {
+        await new Promise<void>((_, reject) => {
+          window.addEventListener("reject-comparison-copy", () => reject(new Error("Clipboard blocked")), { once: true });
+        });
+      }
+      throw new Error("Clipboard blocked");
+    } },
   }));
   await page.goto("/compare?example=reverse&side=DOWN");
-  await page.getByRole("button", { name: "Copy comparison link" }).click();
-  await expect(page.getByRole("textbox", { name: "Copy this comparison URL" })).toHaveValue(page.url());
+  const copy = page.getByRole("button", { name: "Copy comparison link" });
+  const fallback = page.getByRole("textbox", { name: "Copy this comparison URL" });
+  await copy.focus();
+  await page.keyboard.press("Enter");
+  await expect(fallback).toHaveValue(page.url());
+  await expect(fallback).toBeFocused();
+  expect(await fallback.evaluate((input: HTMLInputElement) => [input.selectionStart, input.selectionEnd]))
+    .toEqual([0, page.url().length]);
+
+  const up = page.getByRole("button", { name: "Jupiter UP", exact: true });
+  await up.focus();
+  await page.keyboard.press("Enter");
+  await expect(fallback).toHaveCount(0);
+  await expect(up).toBeFocused();
+  await copy.focus();
+  await page.keyboard.press("Enter");
+  await up.focus();
+  await page.evaluate(() => window.dispatchEvent(new Event("reject-comparison-copy")));
+  await expect(fallback).toHaveValue(page.url());
+  await expect(up).toBeFocused();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
 

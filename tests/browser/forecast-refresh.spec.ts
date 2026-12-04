@@ -214,7 +214,7 @@ test("keeps a position changed after opening a shared link through a manual proo
   expect(page.url()).toBe(`${base}/compare?recheck=1&side=UP`);
 });
 
-test("keeps copy-button focus and clears obsolete feedback when the receipt is verified", async ({ page, settlementServer }) => {
+test("returns focus from the obsolete copy fallback and clears stale feedback when the receipt is verified", async ({ page, settlementServer }) => {
   const { base, outage } = settlementServer;
   await page.setViewportSize({ width: 320, height: 800 });
   await page.clock.install({ time: new Date("2026-12-03T16:30:01Z") });
@@ -243,10 +243,10 @@ test("keeps copy-button focus and clears obsolete feedback when the receipt is v
   const copy = matchedWindow.getByRole("button", { name: "Copy market link" });
   await copy.focus();
   await page.keyboard.press("Enter");
-  await expect(copy).toBeFocused();
   const originalButton = await copy.elementHandle();
   const marketFallback = matchedWindow.getByRole("textbox", { name: "Copy this market URL" });
   await expect(marketFallback).toBeVisible();
+  await marketFallback.focus();
   expect(new URL(await marketFallback.inputValue()).searchParams.has("receipt")).toBe(false);
 
   await rm(outage);
@@ -261,6 +261,7 @@ test("keeps copy-button focus and clears obsolete feedback when the receipt is v
   await page.keyboard.press("Enter");
   const receiptFallback = matchedWindow.getByRole("textbox", { name: "Copy this receipt URL" });
   await expect(receiptFallback).toBeVisible();
+  await expect(receiptFallback).toBeFocused();
   const pinned = new URL(await receiptFallback.inputValue());
   expect(pinned.searchParams.get("receipt")?.split(",")).toHaveLength(4);
   expect(pinned.searchParams.get("market")).toBe(market);
