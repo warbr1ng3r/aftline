@@ -42,6 +42,11 @@ async function capturedProofReply(mode, url, options) {
   const { id, method, params } = JSON.parse(String(options?.body));
   const reply = result => Response.json({ jsonrpc: "2.0", id, result });
   const limited = seconds => new Response(null, { status: 429, headers: { "Retry-After": String(seconds) } });
+  if (mode === "captured-proof-manual-live" &&
+      !(method === "getAccountInfo" && !params[1]?.minContextSlot) &&
+      !(method === "eth_call" && params[0].data.startsWith("0x310e8bae"))) {
+    appendFileSync(`${modeFile}.before-close-payout-reads`, `${url.hostname} ${method}\n`);
+  }
   if (mode.startsWith("captured-proof-jupiter-") && method === "getAccountInfo" && params[1]?.minContextSlot) {
     appendFileSync(`${modeFile}.${mode}`, `${url.hostname} bounded account\n`);
     if (mode === "captured-proof-jupiter-account-conflict") {
@@ -94,6 +99,7 @@ async function capturedProofReply(mode, url, options) {
 let crossedClose = false;
 Date.now = () => {
   const mode = readMode();
+  if (mode === "captured-proof-manual-live") return (captured.receipt.window.closesAt - 1) * 1_000;
   if (mode === "closing-during-import" || mode.startsWith("reporter-")) {
     return (closesAt + (crossedClose ? 1 : -1)) * 1_000;
   }

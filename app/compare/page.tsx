@@ -222,8 +222,8 @@ export default async function ComparePage({ searchParams }: {
   const reverse = query.market === undefined && query.example === "reverse";
   const reference = reverse ? reverseForecastReference : forecastReference;
   const side = query.side === "UP" || query.side === "DOWN" ? query.side : undefined;
-  const jupiter = typeof query.jupiter === "string" ? query.jupiter.trim().slice(0, 100) : undefined;
-  const polymarket = typeof query.polymarket === "string" ? query.polymarket.trim().slice(0, 80) : undefined;
+  const jupiter = Array.isArray(query.jupiter) ? "" : query.jupiter?.trim().slice(0, 100);
+  const polymarket = Array.isArray(query.polymarket) ? "" : query.polymarket?.trim().slice(0, 80);
   const recheck = query.recheck === "1";
   let importUrl: string | undefined;
   let pair: ForecastPair | undefined;
@@ -283,7 +283,7 @@ export default async function ComparePage({ searchParams }: {
   const scope = pair;
   const testing = query.jupiter !== undefined || query.polymarket !== undefined;
   const knownPayout = sharedReceipt?.payout ?? (link === undefined ? reference.polygonPayout : journalEntry?.polymarket.settlementTransaction);
-  const polygonProof = Array.isArray(query.polymarket) ? "" : polymarket ?? knownPayout;
+  const polygonProof = polymarket ?? knownPayout;
   const isReference = link === undefined && !testing;
   const liveRuleCheck = scope && Date.now() < scope.closesAt * 1_000
     ? verifyPolymarketWindow(scope)
@@ -294,11 +294,9 @@ export default async function ComparePage({ searchParams }: {
           retryAfter: (error instanceof ReviewError ? error.retryAfter : undefined) ?? liveRuleRetrySeconds })
     : undefined;
   const readJupiter = scope && (() => recoveredJupiter && query.jupiter === undefined ? { evidence: recoveredJupiter } :
-    check(() => replayJupiter(scope, Array.isArray(query.jupiter) ? "" : jupiter, sharedReceipt?.jupiter ?? journalEntry?.jupiter)));
+    check(() => replayJupiter(scope, jupiter, sharedReceipt?.jupiter ?? journalEntry?.jupiter)));
   const readPolymarket = scope && (() => recoveredPolymarket ??
     check(() => replayPolymarket(scope, polygonProof, sharedReceipt?.report ?? journalEntry?.polymarket.reportTransaction)));
-  const jupiterOverride = query.jupiter !== undefined ? readJupiter?.() : undefined;
-  const polymarketOverride = query.polymarket !== undefined ? readPolymarket?.() : undefined;
   const liveRule: { source: string; conflict?: boolean; retryAfter?: number } | undefined = await liveRuleCheck;
   const now = Math.floor(Date.now() / 1_000);
   const closed = scope !== undefined && now >= scope.closesAt;
@@ -308,8 +306,8 @@ export default async function ComparePage({ searchParams }: {
   const [sol, poly]: [Status, Status] = showingReference ? [
     { evidence: reference.jupiter }, { evidence: reference.polymarket },
   ] : await Promise.all([
-    jupiterOverride ?? (shouldVerifyPayouts ? readJupiter?.() : undefined) ?? {},
-    polymarketOverride ?? (shouldVerifyPayouts ? readPolymarket?.() : undefined) ?? {},
+    (shouldVerifyPayouts ? readJupiter?.() : undefined) ?? {},
+    (shouldVerifyPayouts ? readPolymarket?.() : undefined) ?? {},
   ]);
   const rule = shouldVerifyPayouts
     ? { source: showingReference ? "Saved receipt from finalized mainnet records." : "Settlement evidence for each venue is shown below." }
@@ -324,7 +322,9 @@ export default async function ComparePage({ searchParams }: {
   const recheckLink = shareUrl(link, { reverse, recheck: true });
   const retryReceipt = testing || !(sol.rejected || poly.rejected) ? sharedReceipt?.token : undefined;
   const retryLink = shareUrl(link, { reverse, recheck, receipt: retryReceipt });
-  const waiting = !outcomes && !testing && !rule.conflict && !sol.rejected && !poly.rejected;
+  const retryImportLink = shareUrl(link, { reverse, recheck, jupiter, polymarket, receipt: sharedReceipt?.token });
+  const windowRefreshLink = closed ? retryLink : retryImportLink;
+  const waiting = !outcomes && (!closed || !testing) && !rule.conflict && !sol.rejected && !poly.rejected;
   const verifiedReceipt = closed && !testing && sol.evidence && poly.evidence
     ? pinVerifiedReceipt(sol.evidence, poly.evidence) : undefined;
   const canonicalMarket = scope ? `https://jup.ag/prediction/BISON-${scope.jupiter.market}` : undefined;
@@ -356,8 +356,7 @@ export default async function ComparePage({ searchParams }: {
       </form>
       {error && <div className="notice error" role="alert">
         {retryMessage(error, importRetryAfter)}{" "}{canRetry && <>
-          <RetryImport href={shareUrl(link, { reverse, recheck, jupiter, polymarket, receipt: sharedReceipt?.token })}
-            retryAfter={importRetryAfter} />{" · "}
+          <RetryImport href={retryImportLink} retryAfter={importRetryAfter} />{" · "}
         </>}{receiptRecoveryMarket && <>
           <PositionProofLink href={shareUrl(receiptRecoveryMarket)}>Open this market ↗</PositionProofLink>{" · "}
         </>}<Link href="/compare">Open verified example ↗</Link>
@@ -374,7 +373,7 @@ export default async function ComparePage({ searchParams }: {
         <div className="strip-tools">
           <WindowClock opensAt={scope.opensAt} closesAt={scope.closesAt} serverTime={now}
             waiting={waiting} retryAfter={Math.max(sol.retryAfter ?? 0, poly.retryAfter ?? 0)}
-            ruleRetryAfter={ruleRetryAfter} manualRetryHref={waiting ? retryLink : undefined} />
+            ruleRetryAfter={ruleRetryAfter} manualRetryHref={waiting ? windowRefreshLink : undefined} />
           <CopyLink path={copyPath} subject={copySubject} nativeFallback />
           {receiptJsonHref && <a className="text-button" href={receiptJsonHref}>Open receipt JSON ↗</a>}
         </div>

@@ -533,6 +533,37 @@ test.describe("market closing during Polygon rule verification", () => {
     expect(new URL(json!, base).searchParams.get("receipt")).toBe(receipt);
   });
 
+  test("defers manual settlement transaction checks until the window closes", async ({ page, pinnedServer }) => {
+    const { base, mode } = pinnedServer;
+    const url = new URL(capture.path, base);
+    url.pathname = "/compare";
+    url.searchParams.set("jupiter", capture.receipt.jupiter.proofs[1].url.split("/").at(-1)!);
+    url.searchParams.set("polymarket", capture.receipt.polymarket.proofs[1].url.split("/").at(-1)!);
+    url.searchParams.set("side", "UP");
+
+    const payoutReads = `${mode}.before-close-payout-reads`;
+    await writeFile(payoutReads, "");
+    await writeFile(mode, "captured-proof-manual-live");
+    expect((await page.goto(url.href))?.status()).toBe(200);
+    const window = page.getByRole("region", { name: "Matched UTC window" });
+    await expect(window).toContainText("Live window");
+    expect(await readFile(payoutReads, "utf8")).toBe("");
+    const verified = page.getByText("Matches finalized payout", { exact: true });
+    await expect(verified).toHaveCount(0);
+    await expect(window.getByRole("link", { name: /Open receipt JSON/ })).toHaveCount(0);
+    const refresh = window.getByRole("link", { name: "Refresh window status" });
+    const retry = new URL((await refresh.getAttribute("href"))!, base);
+    expect(Object.fromEntries(retry.searchParams)).toEqual(Object.fromEntries(url.searchParams));
+
+    await writeFile(mode, "captured-proof-healthy");
+    await refresh.focus();
+    await page.keyboard.press("Enter");
+    await expect(window).toContainText("Payouts verified");
+    await expect(verified).toHaveCount(2);
+    await expect(page.getByRole("button", { name: "Jupiter UP" })).toHaveAttribute("aria-pressed", "true");
+    await expect(window.getByRole("link", { name: /Open receipt JSON/ })).toHaveCount(0);
+  });
+
   test("starts payout verification if the reserve RPC returns after close", async ({ page, pinnedServer }) => {
     const { base, mode } = pinnedServer;
     const url = `${base}/compare?${new URLSearchParams({ market, receipt, side: "UP" })}`;
