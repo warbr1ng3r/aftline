@@ -64,6 +64,9 @@ export default function ReviewDesk({ example, initialMarket, initialAddress }: {
   const [error, setError] = useState("");
   const [receiptError, setReceiptError] = useState("");
   const [lookup, setLookup] = useState("");
+  const restoreReceiptInput = useCallback((field: HTMLInputElement | null) => {
+    if (field && field.value !== field.defaultValue) setLookup(field.value);
+  }, []);
   const [latestSignature, setLatestSignature] = useState<string | null>(null);
   const [pendingSettlements, setPendingSettlements] = useState<PendingSettlement[]>([]);
   const [submissionStatus, setSubmissionStatus] = useState<{ signature: string; text: string } | null>(null);
@@ -492,7 +495,7 @@ export default function ReviewDesk({ example, initialMarket, initialAddress }: {
         </div>
         <form className="input-row" onSubmit={openReceipt}>
           <label htmlFor="receipt-input" className="sr-only">Settlement transaction signature or devnet Explorer link</label>
-          <input id="receipt-input" value={lookup} onChange={event => setLookup(event.target.value)} placeholder="Signature or devnet Explorer link" maxLength={240} required />
+          <input id="receipt-input" ref={restoreReceiptInput} value={lookup} onChange={event => setLookup(event.target.value)} placeholder="Signature or devnet Explorer link" maxLength={240} required />
           <button className="secondary" type="submit" disabled={!lookup.trim()}>Open receipt</button>
         </form>
         {latestSignature && <p className="example-link"><a href={`/receipts/${latestSignature}`}>Open my latest receipt ↗</a></p>}

@@ -1035,6 +1035,43 @@ test("opens one public receipt from a signature or its devnet Explorer link", as
   expect(new Set(opened)).toEqual(new Set([receiptPath]));
 });
 
+test("opens a public receipt pasted before hydration without editing it again", async ({ page }) => {
+  const signature = "3SVv91fUVVN2Se5MMpuMq5oLYunKaDm1LNqxktmpCuRcr89wPNDZDdSWVE2fbwwanof6GSF4sBLugf9y4ZefXAYE";
+  const explorer = `https://explorer.solana.com/tx/${signature}?cluster=devnet`;
+  const receiptPath = `/receipts/${signature}`;
+  const releaseScripts = Promise.withResolvers<void>();
+  let waitingScripts = 0;
+  await page.route(url => url.pathname.startsWith("/_next/static/") && url.pathname.endsWith(".js"), async route => {
+    waitingScripts++;
+    await releaseScripts.promise;
+    return route.continue();
+  });
+  await page.route(url => url.pathname === receiptPath, route => {
+    return route.fulfill({ contentType: "text/html", body: "<h1>Local test finalized receipt</h1>" });
+  });
+
+  try {
+    await page.goto("/#open-receipt", { waitUntil: "commit" });
+    await expect.poll(() => waitingScripts).toBeGreaterThan(0);
+    const lookup = page.getByLabel("Settlement transaction signature or devnet Explorer link", { exact: true });
+    const opener = page.getByRole("button", { name: "Open receipt", exact: true });
+    await lookup.focus();
+    await page.keyboard.insertText(explorer);
+    await expect(lookup).toHaveValue(explorer);
+    await expect(opener).toBeDisabled();
+
+    releaseScripts.resolve();
+    await expect(opener).toBeEnabled({ timeout: 5_000 });
+    await expect(lookup).toHaveValue(explorer);
+    await expect(lookup).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(url => url.pathname === receiptPath);
+    await expect(page.getByRole("heading", { name: "Local test finalized receipt" })).toBeVisible();
+  } finally {
+    releaseScripts.resolve();
+  }
+});
+
 test("finds and shares a public Pyth receipt on a narrow screen", async ({ page }) => {
   test.skip(process.env.SETTLEMENT_E2E_RPC_KIND === "fork", "Run this check against the public devnet endpoint.");
   await page.setViewportSize({ width: 320, height: 640 });
