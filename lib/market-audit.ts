@@ -63,13 +63,19 @@ async function findResolution(market: MarketSnapshot, recordedSide: Outcome): Pr
   const candidates = history.filter(entry => entry.err === null).slice(0, 8);
   const memoCandidate = history.find(entry => entry.err === null && entry.memo && isEvidenceMemo(entry.memo));
   if (memoCandidate && !candidates.includes(memoCandidate)) candidates.push(memoCandidate);
+  let incompleteHistory = false;
   for (let offset = 0; offset < candidates.length; offset += 3) {
     const batch = candidates.slice(offset, offset + 3);
-    const results = await Promise.all(batch.map(entry => read(rpc.getTransaction(entry.signature, {
+    const results = await Promise.allSettled(batch.map(entry => read(rpc.getTransaction(entry.signature, {
       commitment: "finalized", encoding: "jsonParsed", maxSupportedTransactionVersion: 1,
     }))));
-    for (const [index, result] of results.entries()) {
-      if (!result?.meta || result.meta.err !== null) continue;
+    for (const [index, candidate] of results.entries()) {
+      if (candidate.status === "rejected" || !candidate.value?.meta) {
+        incompleteHistory = true;
+        continue;
+      }
+      const result = candidate.value;
+      if (result.meta.err !== null) continue;
       const { message } = result.transaction;
       const authority = message.accountKeys.find(key => key.pubkey === market.authority);
       if (!authority?.signer) continue;
@@ -98,7 +104,7 @@ async function findResolution(market: MarketSnapshot, recordedSide: Outcome): Pr
       };
     }
   }
-  return { status: "not-found" };
+  return { status: incompleteHistory ? "unavailable" : "not-found" };
 }
 
 function isEvidenceMemo(text: string) {

@@ -4,17 +4,21 @@ import { setImmediate } from "node:timers/promises";
 import {
   blockhash,
   generateKeyPairSigner,
+  getBase58Decoder,
   getSignatureFromTransaction,
   partiallySignTransactionWithSigners,
   unixTimestamp,
 } from "@solana/kit";
 import { getSysvarClockEncoder, SYSVAR_CLOCK_ADDRESS } from "@solana/sysvars";
-import { COLLATERAL_MINT, DEVNET_GENESIS, DEVNET_RPC_URL, PREDICT_PROGRAM, SYSTEM_PROGRAM } from "../lib/devnet";
+import { COLLATERAL_MINT, DEVNET_GENESIS, DEVNET_RPC_URL, MEMO_PROGRAM, PREDICT_PROGRAM, SYSTEM_PROGRAM } from "../lib/devnet";
+import { auditMarket } from "../lib/market-audit";
 import { getMarketEncoder } from "../lib/predict-generated/accounts/market";
+import { getResolveMarketInstructionDataEncoder } from "../lib/predict-generated/instructions/resolveMarket";
 import { findMarketPda } from "../lib/predict-generated/pdas/market";
+import { Side } from "../lib/predict-generated/types/side";
 import { findMarketReceipt, getReceipt, reviewSettlement, submitSettlement } from "../lib/settlement";
 import { buildSettlementTransaction, wireTransaction } from "../lib/transaction";
-import type { BlockEvidence } from "../lib/evidence";
+import { evidenceDigest, evidenceMemo, type BlockEvidence } from "../lib/evidence";
 
 const marketId = 987_654_321n;
 const endTime = 1_791_000_060;
@@ -143,6 +147,24 @@ async function setup(t: TestContext) {
         result = state.transactionId;
         break;
       case "getTransaction":
+        if (params[1].encoding === "jsonParsed") {
+          if (params[0] === unrelatedSignature) return new Response(null, { status: 503 });
+          result = state.finalized ? {
+            slot: state.settlementSlot,
+            version: "legacy",
+            meta: { err: null },
+            transaction: { message: {
+              accountKeys: [{ pubkey: payer.address, signer: true }],
+              instructions: [
+                { programId: PREDICT_PROGRAM, accounts: [payer.address, market], data: getBase58Decoder().decode(
+                  getResolveMarketInstructionDataEncoder().encode({ winningSide: Side.No }),
+                ) },
+                { programId: MEMO_PROGRAM, program: "spl-memo", parsed: evidenceMemo(snapshot) },
+              ],
+            } },
+          } : null;
+          break;
+        }
         state.receiptReads.push(params[0]);
         if (state.beforeReceiptRead) await state.beforeReceiptRead(params[0]);
         if (state.receiptRetryAfter !== undefined) {
@@ -269,6 +291,25 @@ test("refuses a failed transaction in the receipt route", async t => {
   await signed("NO");
   state.failed = true;
   await assert.rejects(getReceipt(state.transactionId), /transaction failed/i);
+});
+
+test("audits a finalized resolver even when another market transaction is unavailable", async t => {
+  const { market, signed, state } = await setup(t);
+  await signed("NO");
+  state.resolved = true;
+  state.winningSide = 2;
+  state.finalized = true;
+
+  const { audit } = await auditMarket(market);
+  assert.equal(audit?.source.status, "matches");
+  assert.equal(audit?.transaction.status, "found");
+  assert.equal(audit.transaction.transaction.signature, state.transactionId);
+  assert.deepEqual(audit.transaction.transaction.evidence, {
+    status: "attached", outcome: "NO", digest: evidenceDigest(snapshot),
+  });
+
+  state.finalized = false;
+  assert.deepEqual((await auditMarket(market)).audit?.transaction, { status: "unavailable" });
 });
 
 test("serves a verified receipt to another reader during a temporary RPC outage", async t => {
