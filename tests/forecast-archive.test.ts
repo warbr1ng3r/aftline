@@ -94,6 +94,7 @@ test("recovers an archived payout when the index is missing, unreadable or stale
       result = { transactionHash: params[0], status: "0x1", blockNumber: hex(height), blockHash: blockHash(height), logs: [{
         address: isReport ? polygonReporter : polygonBinary,
         topics: [isReport ? reportTopic : payoutTopic, condition, question],
+        transactionHash: params[0],
         data: isReport ? words(53_100n, 53_200n, 1_000_000n) : words(32n, 2n, 1_000_000n, 0n),
       }] };
     } else {

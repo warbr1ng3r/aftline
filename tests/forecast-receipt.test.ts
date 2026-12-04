@@ -236,8 +236,10 @@ test("verifies the known Polygon report without querying indexed logs", async t 
   let logReads = 0;
   let state = "direct";
   let receiptFault = "";
+  let receiptOverride: { transaction: string; fields: Record<string, unknown>; replace?: boolean; both?: boolean } | undefined;
   let reporterFault: { selector: string; value: unknown; both?: boolean } | undefined;
   const reporterReads: { selector: string; preferred: boolean }[] = [];
+  const overriddenReceiptReads: boolean[] = [];
   const reportBlockHash = `0x${"a".repeat(64)}`;
   const payoutBlockHash = `0x${"b".repeat(64)}`;
   const blockReads: string[] = [];
@@ -265,13 +267,21 @@ test("verifies the known Polygon report without querying indexed logs", async t 
     } else if (method === "eth_getTransactionReceipt") {
       const report = params[0] === reportTransaction;
       const blockHash = report && reportBlock !== "0xfe" ? reportBlockHash : payoutBlockHash;
-      result = { transactionHash: params[0], status: "0x1", blockNumber: report ? reportBlock : "0xfe",
+      const receipt = { transactionHash: params[0], status: "0x1", blockNumber: report ? reportBlock : "0xfe",
         blockHash: receiptFault === (report ? "report" : "payout") ? `0x${"c".repeat(64)}` : blockHash, logs: [{
         address: report ? reporter : "0x1000008dd9001b968442c1000017eae6e0da00ba",
         topics: [report ? "0xdc53ded0d26e27b31f5cf0e3d4c9c4bbf186d45abf6b5f88af0b1534bfbe677f" :
           "0xe560c1a2847d4cf2e66de11fe592605556989449f38cc3ab96e2e287daa68caa", condition, question],
+        transactionHash: params[0],
         data: report ? encodeWords(open, close, 1_000_000n) : encodeWords(32n, 2n, 1_000_000n, 0n),
       }] };
+      result = receipt;
+      if (receiptOverride && params[0] === receiptOverride.transaction) {
+        overriddenReceiptReads.push(preferred);
+        if (preferred || receiptOverride.both) {
+          result = receiptOverride.replace ? receiptOverride.fields : { ...receipt, ...receiptOverride.fields };
+        }
+      }
     } else if (method === "eth_getBlockByNumber") {
       if (params[0] === "finalized") {
         const lowHead = ((state === "stale" || state === "stale-range") && preferred) || state === "pending" ||
@@ -305,6 +315,33 @@ test("verifies the known Polygon report without querying indexed logs", async t 
   const result = await replayPolymarket(pair, settlementTransaction, reportTransaction);
   assert.equal(result?.outcome, "UP");
   assert.equal(result?.records[0].url, `https://polygonscan.com/tx/${reportTransaction}`);
+  for (const transaction of [settlementTransaction, reportTransaction]) {
+    for (const fault of [
+      { fields: {}, replace: true }, { fields: { blockHash: null } }, { fields: { blockNumber: "0x" } },
+      { fields: { logs: {} } }, { fields: { logs: [null] } },
+    ]) {
+      receiptOverride = { transaction, ...fault };
+      overriddenReceiptReads.length = 0;
+      assert.deepEqual(await replayPolymarket(pair, settlementTransaction, reportTransaction), result);
+      assert.deepEqual(overriddenReceiptReads, [true, false]);
+    }
+  }
+  for (const fields of [
+    { transactionHash: reportTransaction, blockHash: null },
+    { status: "0x0", blockHash: null },
+    { logs: [] },
+  ]) {
+    receiptOverride = { transaction: settlementTransaction, fields };
+    overriddenReceiptReads.length = 0;
+    await assert.rejects(replayPolymarket(pair, settlementTransaction, reportTransaction), { status: 422 });
+    assert.deepEqual(overriddenReceiptReads, [true]);
+  }
+  receiptOverride = { transaction: settlementTransaction, fields: { logs: [null] }, both: true };
+  overriddenReceiptReads.length = 0;
+  await assert.rejects(replayPolymarket(pair, settlementTransaction, reportTransaction), { status: 503 });
+  assert.deepEqual(overriddenReceiptReads, [true, false]);
+  receiptOverride = undefined;
+
   const preferredReporterReads = (selector: string) => reporterReads
     .filter(read => read.selector === selector).map(read => read.preferred);
   for (const selector of ["0x310e8bae", "0xefbcb9d5"]) {

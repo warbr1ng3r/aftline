@@ -194,12 +194,26 @@ function polygonRpc<T>(method: string, params: unknown[], isPending?: (result: T
   return fromRpc(polygonRpcs, url => polygonRequest<T>(url, method, params), "Polygon", isPending);
 }
 
-async function polygonReceipt(id: string) {
-  const receipt = await polygonRpc<PolygonReceipt>("eth_getTransactionReceipt", [id]);
-  requireProof(receipt.transactionHash === id && receipt.status === "0x1",
-    "The Polygon transaction did not succeed.");
-  requireProof(/^0x[0-9a-f]{64}$/i.test(receipt.blockHash), "The Polygon transaction is missing a valid block hash.");
-  return receipt;
+function readablePolygonReceiptLog(log: PolygonLog) {
+  return typeof log?.address === "string" && /^0x[0-9a-f]{40}$/i.test(log.address) &&
+    Array.isArray(log.topics) && log.topics.every(topic => hasAbiWords(topic, 1)) &&
+    typeof log.data === "string" && log.data.length % 2 === 0 && /^0x[0-9a-f]*$/i.test(log.data) &&
+    hasAbiWords(log.transactionHash, 1) && (log.removed === undefined || typeof log.removed === "boolean");
+}
+
+function polygonReceipt(id: string) {
+  return fromRpc(polygonRpcs, async url => {
+    const receipt = await polygonRequest<PolygonReceipt>(url, "eth_getTransactionReceipt", [id]);
+    const hasHash = hasAbiWords(receipt.transactionHash, 1);
+    requireProof((!hasHash || receipt.transactionHash === id) && receipt.status !== "0x0",
+      "The Polygon transaction did not succeed.");
+    if (!hasHash || receipt.status !== "0x1" || !hasAbiWords(receipt.blockHash, 1) ||
+        typeof receipt.blockNumber !== "string" || !/^0x[0-9a-f]+$/i.test(receipt.blockNumber) ||
+        !Array.isArray(receipt.logs) || !receipt.logs.every(readablePolygonReceiptLog)) {
+      throw new ReviewError(503, "The Polygon transaction receipt is temporarily unavailable.");
+    }
+    return receipt;
+  }, "Polygon");
 }
 
 function polygonEvents(receipt: PolygonReceipt, contract: string, event: string) {
