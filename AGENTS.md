@@ -7,6 +7,8 @@ Use pnpm. Run successive cycles toward the user's current objective.
 3. **Implement.** Reuse the existing workflow where it fits. Make the smallest complete change.
 4. **Verify.** Run affected tests and exercise the real entry point. For settlements, check both healthy and unavailable providers. Require finalized evidence for each reported outcome.
 5. **Release.** When deployment is in scope, promote the tested build and verify it through the public URL. Verify any requested submission edits on the saved page.
-6. **Repeat.** Use the results to pick the next in-scope issue. Carry out routine edits, tests, and recoverable retries autonomously. Continue until the agreed outcome is verified or a decision only the user can make blocks progress.
+6. **Repeat.** Use verification results to choose the next in-scope issue. For ongoing development, start the next cycle autonomously and use time spent monitoring external results to begin independent work. Continue until the user asks to stop or a decision only the user can make blocks progress.
+
+For authorized parallel cycles, give each of up to three agents a separate worktree, file ownership, and an observable result. The lead integrates the commits, resolves changes to shared files, runs the combined tests, and verifies the release.
 
 For evidence journals, fix sample boundaries before reviewing outcomes, account for every scheduled window, and link each result to its original chain records.
