@@ -78,7 +78,7 @@ export default function ReviewDesk({ example, initialMarket, initialAddress }: {
   }, [marketAddress]);
 
   useEffect(() => {
-    for (const storage of ["localStorage", "sessionStorage"] as const) {
+    for (const storage of ["sessionStorage", "localStorage"] as const) {
       try {
         const saved = window[storage].getItem(storageKey);
         if (saved) {
@@ -188,6 +188,13 @@ export default function ReviewDesk({ example, initialMarket, initialAddress }: {
     for (const storage of ["localStorage", "sessionStorage"] as const) {
       try {
         window[storage].setItem(storageKey, signed.signature);
+        if (storage === "localStorage") {
+          try {
+            window.sessionStorage.removeItem(storageKey);
+          } catch {
+            // A disabled fallback must not undo the local write.
+          }
+        }
         break;
       } catch {
         // The in-memory link remains available when browser storage is disabled.

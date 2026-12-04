@@ -207,14 +207,14 @@ test("withdraws stale PREDICT approval while rechecking an unavailable source be
   expect(staleApproval, "Approval must be withdrawn while the app rechecks the source").toBe(false);
 });
 
-async function mockPendingSubmission(page: Page) {
+async function mockPendingSubmission(page: Page, lostResponse = false) {
   const { market, name, approval } = await mockReviewableMarket(page);
   const submissions: string[] = [];
   await page.route("**/api/review", route => route.fulfill({ json: approval }));
   await page.route("**/api/submit", route => {
     const signature = getSignatureFromTransaction(readWireTransaction(route.request().postDataJSON().transaction));
     submissions.push(signature);
-    return route.fulfill({ json: { signature } });
+    return lostResponse ? route.abort("connectionreset") : route.fulfill({ json: { signature } });
   });
   return {
     submissions,
@@ -232,6 +232,66 @@ async function mockPendingSubmission(page: Page) {
 }
 
 const isReceiptRead = (url: string) => new URL(url).pathname.startsWith("/api/receipts/");
+
+for (const primaryStorageWrites of [true, false]) {
+  test(`recovers the exact pending receipt after a lost response and reload (${primaryStorageWrites ? "saved in local storage" : "session fallback"})`, async ({ page }) => {
+    test.skip(Boolean(process.env.SETTLEMENT_E2E_URL), "Only run the mocked signer on a local application");
+    const { start, submissions } = await mockPendingSubmission(page, true);
+    await page.addInitScript(({ primaryStorageWrites, previous }) => {
+      const key = "settlement-check:latest-signature";
+      if (!sessionStorage.getItem("seeded-receipt")) {
+        const withPreviousReceipt = primaryStorageWrites ? sessionStorage : localStorage;
+        withPreviousReceipt.setItem(key, previous);
+        sessionStorage.setItem("seeded-receipt", "true");
+      }
+      if (primaryStorageWrites) return;
+      const write = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (entry, value) {
+        if (this === localStorage && entry === key) throw new DOMException("Storage quota is exhausted", "QuotaExceededError");
+        write.call(this, entry, value);
+      };
+    }, { primaryStorageWrites,
+      previous: "33txPZLbz2oF33WB8Nn4LW7rsaRTpPM1VZvF2buYTM8QTJpE9VkGZxt2L8RWyc3Gxyiz4JYZbM9qtaCttThGyAze",
+    });
+    const reads: string[] = [];
+    await page.route("**/api/receipts/*", route => {
+      reads.push(new URL(route.request().url()).pathname);
+      return route.fulfill({ status: 202, json: { status: "pending" } });
+    });
+    const receiptNavigations: string[] = [];
+    await page.route(url => url.pathname.startsWith("/receipts/"), route => {
+      if (route.request().isNavigationRequest()) receiptNavigations.push(new URL(route.request().url()).pathname);
+      return route.fulfill({ contentType: "text/html", body: "<!doctype html><h1>Local test receipt still pending</h1>" });
+    });
+
+    const failed = page.waitForEvent("requestfailed", request => new URL(request.url()).pathname === "/api/submit");
+    await start();
+    expect((await failed).method()).toBe("POST");
+    await expect.poll(() => submissions).toHaveLength(1);
+    const path = `/receipts/${submissions[0]}`;
+    await expect.poll(() => reads).toContain(`/api${path}`);
+    await expect(page.getByRole("link", { name: "View transaction" })).toHaveAttribute("href", explorerUrl("tx", submissions[0]));
+    const recovery = page.getByRole("link", { name: "Open my latest receipt" });
+    await expect(recovery).toHaveAttribute("href", path);
+    await expect(page.getByRole("button", { name: "Retry submission" })).toBeEnabled();
+    expect(await page.evaluate(primary => {
+      const storage = primary ? localStorage : sessionStorage;
+      return storage.getItem("settlement-check:latest-signature");
+    }, primaryStorageWrites)).toBe(submissions[0]);
+    expect(await page.evaluate(() => window.settlementTestSigns)).toBe(1);
+
+    await page.reload();
+    await expect(recovery).toHaveAttribute("href", path, { timeout: 3_000 });
+    await recovery.focus();
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(url => url.pathname === path);
+    await expect(page.getByRole("heading", { name: "Local test receipt still pending" })).toBeVisible();
+    expect(receiptNavigations).toEqual([path]);
+    expect(reads.every(read => read === `/api${path}`)).toBe(true);
+    expect(await page.evaluate(() => window.settlementTestSigns)).toBe(0);
+    expect(submissions).toHaveLength(1);
+  });
+}
 
 test("honors receipt Retry-After after a local submission and opens the same receipt on recovery", async ({ page }) => {
   test.skip(Boolean(process.env.SETTLEMENT_E2E_URL), "Only run the mocked signer on a local application");
