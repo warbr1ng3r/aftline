@@ -129,18 +129,19 @@ test("keeps audit results independent and lets readers recheck only when evidenc
     });
     const receiptPath = `/receipts/${signature}`;
     const field = page.getByLabel("Settlement transaction signature or devnet link from Solana Explorer or Solscan", { exact: true });
+    const openReceipt = page.getByRole("button", { name: "Open receipt", exact: true });
     const nativeLookup = async (value: string) => {
       await field.fill(value);
       const submitted = page.waitForResponse(response => {
         const requested = new URL(response.url());
         return requested.pathname === "/receipts" && requested.searchParams.get("transaction") === value;
-      });
-      await field.press("Enter");
+      }, { timeout: 8_000 });
+      await openReceipt.press("Enter");
       const response = await submitted;
       expect(response.request().method()).toBe("GET");
       return response;
     };
-    await expect(page.getByRole("button", { name: "Open receipt", exact: true })).toBeEnabled({ timeout: 2_000 });
+    await expect(openReceipt).toBeEnabled({ timeout: 2_000 });
     for (const invalid of [
       solscan.replace("devnet", "mainnet-beta"),
       `${solscan}&cluster=devnet`,
@@ -160,7 +161,6 @@ test("keeps audit results independent and lets readers recheck only when evidenc
 
     const receipts = [];
     for (const value of [signature, explorer, solscan]) {
-      await page.goto(`${base}/#open-receipt`);
       const redirect = await nativeLookup(value);
       expect(redirect.status()).toBe(307);
       expect(redirect.headers().location).toBe(receiptPath);
@@ -171,6 +171,7 @@ test("keeps audit results independent and lets readers recheck only when evidenc
       const receipt = await json.json();
       expect(receipt).toMatchObject({ signature, slot: "528724364", observation: { outcome: "NO" }, sourceCheck: "matches" });
       receipts.push(receipt);
+      await page.goto(`${base}/#open-receipt`);
     }
     expect(receipts.slice(1)).toEqual([receipts[0], receipts[0]]);
     await page.goto(`${base}/receipts`);
