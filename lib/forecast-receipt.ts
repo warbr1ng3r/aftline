@@ -391,16 +391,19 @@ async function findPolygonEvent(contract: string, event: string, condition: stri
   return logs[0].transactionHash;
 }
 
-async function indexedPayoutBlock(condition: string) {
+type PolygonPayoutIndex = { block?: bigint; retryAfter?: number };
+
+async function readPolygonPayoutIndex(condition: string): Promise<PolygonPayoutIndex> {
   const result = await fetch(`https://data-api.polymarket.com/v2/resolutions?condition=${condition}`, {
     cache: "no-store", signal: AbortSignal.timeout(4_000),
   }).catch(() => null);
-  if (!result?.ok) return undefined;
+  if (result?.status === 429) return { retryAfter: retryAfterSeconds(result.headers.get("Retry-After")) };
+  if (!result?.ok) return {};
   const { data } = (await result.json().catch(() => null)) ?? {};
-  if (!Array.isArray(data)) return undefined;
+  if (!Array.isArray(data)) return {};
   const entry = data.find(item => item?.condition_id === condition && item.status === "resolved");
   return entry && Number.isSafeInteger(entry.resolved_block) && entry.resolved_block > 0
-    ? BigInt(entry.resolved_block) : undefined;
+    ? { block: BigInt(entry.resolved_block) } : {};
 }
 
 function polygonResultQuery(condition: string, block: string) {
@@ -443,11 +446,12 @@ async function findHistoricalPolygonPayout(condition: string, head: bigint, read
   return findPolygonEvent(polygonBinary, payoutTopic, condition, low + 1n, high, read);
 }
 
-async function findPolygonPayout(condition: string, head: bigint, indexed?: bigint) {
+async function findPolygonPayout(condition: string, head: bigint, index: PolygonPayoutIndex) {
   // The index hint, range scans and archive reads share a budget across providers.
   const signal = AbortSignal.timeout(5_000);
+  const { block: indexed } = index;
   let requests = 0;
-  let retryAfter: number | undefined;
+  let retryAfter = index.retryAfter;
   function reader(activeSignal: AbortSignal): typeof polygonRpc {
     return <T>(method: string, params: unknown[], isPending?: (result: T) => boolean) =>
       fromRpc(polygonRpcs, async url => {
@@ -508,8 +512,8 @@ async function polygonPayout(condition: string, head: bigint) {
     return BigInt(state) === 0n;
   });
   if (BigInt(final) === 0n) return null;
-  const indexed = await indexedPayoutBlock(condition);
-  return polygonReceipt(await findPolygonPayout(condition, head, indexed));
+  const index = await readPolygonPayoutIndex(condition);
+  return polygonReceipt(await findPolygonPayout(condition, head, index));
 }
 
 async function polygonReporterCall(data: string, length: number) {

@@ -288,10 +288,17 @@ test("keeps archive lookup hints only when the exact payout remains unavailable"
   let rangeLimits: [string | null, string | null] = [null, null];
   let resultMode: "unavailable" | "recovered" | "foreign" = "unavailable";
   let requests = 0;
+  let indexRequests = 0;
+  const indexed = () => Response.json({ data: [{ condition_id: scope.polymarket.condition, resolved_block: Number(height), status: "resolved" }] });
+  const replyWithHint = (status: number, hint: string) => () => new Response(null, { status, headers: { "Retry-After": hint } });
+  let resolutionResponse = indexed;
+  const now = scope.closesAt * 1_000 + 120_000;
+  t.mock.method(Date, "now", () => now);
   t.mock.method(globalThis, "fetch", async (input: unknown, init?: RequestInit) => {
     const { hostname } = new URL(String(input));
     if (hostname === "data-api.polymarket.com") {
-      return Response.json({ data: [{ condition_id: scope.polymarket.condition, resolved_block: Number(height), status: "resolved" }] });
+      indexRequests++;
+      return resolutionResponse();
     }
     requests++;
     const { id, method, params } = JSON.parse(String(init?.body));
@@ -331,16 +338,43 @@ test("keeps archive lookup hints only when the exact payout remains unavailable"
     assert.equal(requests, 10);
   }
 
-  indexLimits = ["23", "61"];
-  resultMode = "recovered";
-  requests = 0;
-  const verified = await replayPolymarket(scope);
-  assert.equal(verified?.outcome, scope.polymarket.outcome);
-  assert.deepEqual(verified?.records, scope.polymarket.proofs);
-  assert.equal(requests, 12);
+  const delayedIndex = replyWithHint(429, "91");
+  const datedIndex = replyWithHint(429, new Date(now + 61_000).toUTCString());
+  for (const [response, ranged, retryAfter] of [
+    [delayedIndex, ["73", null], 91],
+    [datedIndex, ["73", null], 73],
+    [datedIndex, [null, null], 61],
+    [replyWithHint(429, "0"), [null, null], 0],
+    [replyWithHint(429, "invalid"), [null, null], undefined],
+    [replyWithHint(503, "91"), [null, null], undefined],
+    [() => Response.json({ data: [] }), [null, null], undefined],
+  ] as const) {
+    resolutionResponse = response;
+    rangeLimits = [...ranged];
+    requests = 0;
+    indexRequests = 0;
+    await assert.rejects(replayPolymarket(scope), { status: 503, retryAfter });
+    assert.equal(requests, 8);
+    assert.equal(indexRequests, 1);
+  }
 
-  resultMode = "foreign";
-  requests = 0;
-  await assert.rejects(replayPolymarket(scope), { status: 422, retryAfter: undefined });
-  assert.equal(requests, 5);
+  indexLimits = ["23", "61"];
+  for (const [response, recoveredCalls, foreignCalls] of [[indexed, 12, 5], [delayedIndex, 10, 3]] as const) {
+    resolutionResponse = response;
+    resultMode = "recovered";
+    requests = 0;
+    indexRequests = 0;
+    const verified = await replayPolymarket(scope);
+    assert.equal(verified?.outcome, scope.polymarket.outcome);
+    assert.deepEqual(verified?.records, scope.polymarket.proofs);
+    assert.equal(requests, recoveredCalls);
+    assert.equal(indexRequests, 1);
+
+    resultMode = "foreign";
+    requests = 0;
+    indexRequests = 0;
+    await assert.rejects(replayPolymarket(scope), { status: 422, retryAfter: undefined });
+    assert.equal(requests, foreignCalls);
+    assert.equal(indexRequests, 1);
+  }
 });
