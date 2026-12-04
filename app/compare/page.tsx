@@ -158,7 +158,7 @@ function Rules({ ruleSource }: { ruleSource: string }) {
       <div className="rule-row">
         <strong><a href="https://docs.polymarket.com/market-data/realtime-data#twap-prices" target="_blank" rel="noreferrer">Polymarket TWAP docs ↗</a></strong>
         <span>Chainlink BTC/USD TWAP</span>
-        <span><i className="rule-symbol band" aria-hidden="true" />60-second average</span>
+        <span><i className="rule-symbol band" aria-hidden="true" />Trailing 60-second average</span>
       </div>
     </div>
     <p className="rule-note">Both contracts pay <b>UP</b> when close ≥ open. The two feeds can move in opposite directions over the same window.</p>

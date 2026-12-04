@@ -8,7 +8,7 @@ test("opens both official pricing references by keyboard from a saved comparison
   const jupiter = rules.getByRole("link", { name: "Jupiter Forecast rules" });
   const polymarket = rules.getByRole("link", { name: "Polymarket TWAP docs" });
   await expect(rules.getByText("Chainlink BTC/USD spot")).toBeVisible();
-  await expect(rules.getByText("60-second average")).toBeVisible();
+  await expect(rules.getByText("Trailing 60-second average", { exact: true })).toBeVisible();
   await expect(jupiter).toHaveAttribute("href", "https://developers.jup.ag/docs/prediction/forecast#markets");
   await expect(polymarket).toHaveAttribute("href", "https://docs.polymarket.com/market-data/realtime-data#twap-prices");
 
