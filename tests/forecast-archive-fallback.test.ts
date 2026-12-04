@@ -9,6 +9,7 @@ test("recovers an old exact payout when a necessary historical Polygon read stal
   const scope = { ...window, polymarket };
   const primary = "polygon.drpc.org";
   const reserve = "polygon-bor-rpc.publicnode.com";
+  const archiveReserve = "tenderly.rpc.polygon.community";
   const binary = "0x1000008dd9001b968442c1000017eae6e0da00ba";
   const [,, report, payout] = new URL(capture.path, "http://localhost").searchParams.get("receipt")!.split(",");
   const key = (method: string, value: unknown) => JSON.stringify([method, value]);
@@ -42,10 +43,15 @@ test("recovers an old exact payout when a necessary historical Polygon read stal
     const { hostname } = new URL(String(input));
     if (hostname === "data-api.polymarket.com") return failure === "binary-throttled"
       ? new Response(null, { status: 429, headers: { "Retry-After": "23" } }) : Response.json({ data: [] });
-    assert(hostname === primary || hostname === reserve);
+    assert(hostname === primary || hostname === reserve || hostname === archiveReserve);
     const { id, method, params } = JSON.parse(String(init?.body));
     const reply = (result: unknown) => Response.json({ jsonrpc: "2.0", id, result });
     const [target, tag] = params;
+    if (hostname === archiveReserve) {
+      assert.equal(method, "eth_call");
+      assert.equal(target.to, binary);
+      assert.match(tag, /^0x[0-9a-f]+$/);
+    }
 
     async function stall(shouldStall: boolean) {
       if (!shouldStall || hostname !== primary) return;
@@ -64,10 +70,12 @@ test("recovers an old exact payout when a necessary historical Polygon read stal
       assert.equal(target.data, "0x8b005065" + polymarket.condition.slice(2));
       if (tag === "finalized") return reply(word(1));
       events.push({ host: hostname, phase: "archive-state", at: tag });
+      if (failure === "fast-fallback" && hostname === primary && (tag === hex(head) || tag === hex(head - 256n))) {
+        return new Response(null, { status: 503 });
+      }
       if (tag === hex(head)) {
-        if (failure === "fast-fallback" && hostname === primary) return new Response(null, { status: 503 });
         if (failure === "slow-state") {
-          if (hostname === reserve) return reply(word(0));
+          if (hostname !== primary) return reply(word(0));
           primaryStalled.resolve();
           await resumePrimary.promise;
         }
@@ -75,7 +83,7 @@ test("recovers an old exact payout when a necessary historical Polygon read stal
       }
       const binaryProbe = failure === "binary-zero" ? zeroProbe : positiveProbe;
       if (failure.startsWith("binary-") && tag === binaryProbe) {
-        if (hostname === reserve) {
+        if (hostname !== primary) {
           if (failure === "binary-malformed") return reply(word(2));
           if (failure === "binary-throttled") return new Response(null, { status: 429, headers: { "Retry-After": "61" } });
         }
@@ -148,10 +156,15 @@ test("recovers an old exact payout when a necessary historical Polygon read stal
       }
       assert.deepEqual(events.filter(event => event.phase === "recent-empty").map(event => event.host), [primary, reserve]);
       assert(events.length - 1 <= 24);
+      const fallbackReads = events.filter(event => event.phase.startsWith("archive-") && event.host !== primary);
+      for (const event of fallbackReads) assert.equal(event.host, event.phase === "archive-state" ? archiveReserve : reserve);
       if (phase.startsWith("binary-")) {
-        assert.deepEqual(events.filter(event => event.phase === "archive-state" && event.host === reserve), [
-          { host: reserve, phase: "archive-state", at: phase === "binary-zero" ? zeroProbe : positiveProbe },
+        assert.deepEqual(fallbackReads, [
+          { host: archiveReserve, phase: "archive-state", at: phase === "binary-zero" ? zeroProbe : positiveProbe },
         ]);
+      }
+      if (phase === "fast-fallback") {
+        assert.deepEqual(fallbackReads.filter(event => event.phase === "archive-state").map(event => event.at), [hex(head), hex(head - 256n)]);
       }
       if (phase === "binary-two-stalls" || phase === "binary-malformed" || phase === "binary-throttled") {
         assert.equal(result.status, "rejected");
@@ -173,10 +186,9 @@ test("recovers an old exact payout when a necessary historical Polygon read stal
       }
       assert.equal(result.value?.outcome, polymarket.outcome);
       assert.deepEqual(result.value?.records, polymarket.proofs);
-      const expectedReserve = phase === "fast-fallback" ? ["archive-state", "archive-log"] :
+      const expectedReserve = phase === "fast-fallback" ? ["archive-state", "archive-state", "archive-log"] :
         phase === "none" ? [] : [phase === "slow-state" || phase.startsWith("binary-") ? "archive-state" : phase];
-      assert.deepEqual(events.filter(event => event.phase.startsWith("archive-") && event.host === reserve)
-        .map(event => event.phase), expectedReserve);
+      assert.deepEqual(fallbackReads.map(event => event.phase), expectedReserve);
     });
   }
 });

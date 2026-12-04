@@ -22,6 +22,7 @@ const reportTopic = "0xdc53ded0d26e27b31f5cf0e3d4c9c4bbf186d45abf6b5f88af0b1534b
 const payoutTopic = "0xe560c1a2847d4cf2e66de11fe592605556989449f38cc3ab96e2e287daa68caa";
 const polygonAsset = "4254435f5553445f545741505f36300000000000000000000000000000000000";
 const polygonRpcs = ["https://polygon.drpc.org", "https://polygon-bor-rpc.publicnode.com"];
+const polygonHistoricalStateRpcs = [polygonRpcs[0], "https://tenderly.rpc.polygon.community"];
 const base58 = getBase58Encoder();
 const anchorTag = (name: string) => createHash("sha256").update(name).digest().subarray(0, 8);
 
@@ -648,6 +649,10 @@ async function findPolygonPayout(condition: string, head: bigint, index: Polygon
   let binaryReserveStarted = false;
   function reader(activeSignal: AbortSignal, prestart?: "ordered" | "positive-state" | "binary-state"): typeof polygonRpc {
     return async <T>(method: string, params: unknown[], isPending?: (result: T) => boolean) => {
+      const block = params[1];
+      const providers = method === "eth_call" && typeof block === "string" && /^0x[0-9a-f]+$/.test(block)
+        ? polygonHistoricalStateRpcs : polygonRpcs;
+      const [primaryUrl, reserveUrl] = providers;
       async function request(url: string, readSignal = activeSignal) {
         if (readSignal.aborted || requests >= 24) {
           throw new ReviewError(503, "The Polymarket payout search is temporarily unavailable.");
@@ -655,7 +660,7 @@ async function findPolygonPayout(condition: string, head: bigint, index: Polygon
         requests++;
         return polygonRequest<T>(url, method, params, readSignal);
       }
-      const failover = (read: (url: string) => Promise<NonNullable<T>>) => fromRpc(polygonRpcs, async url => {
+      const failover = (read: (url: string) => Promise<NonNullable<T>>) => fromRpc(providers, async url => {
         try {
           return await read(url);
         } catch (error) {
@@ -679,7 +684,7 @@ async function findPolygonPayout(condition: string, head: bigint, index: Polygon
       const timer = setTimeout(() => {
         if (activeSignal.aborted || requests >= 24) return;
         if (binaryProbe) binaryReserveStarted = true;
-        reserve = request(polygonRpcs[1], requestSignal).then(result => {
+        reserve = request(reserveUrl, requestSignal).then(result => {
           // Numbered state guides the range search; the payout still needs its finalized proof.
           if (earlyState && !activeSignal.aborted && isPolygonResultState(result) && (binaryProbe || BigInt(result) === 1n)) {
             earlyState.resolve(result);
@@ -691,7 +696,7 @@ async function findPolygonPayout(condition: string, head: bigint, index: Polygon
 
       try {
         return await failover(async url => {
-          if (url === polygonRpcs[0]) {
+          if (url === primaryUrl) {
             const primary = request(url, earlyState ? requestSignal : activeSignal);
             return Promise.race(earlyState ? [primary, deadline.promise, earlyState.promise] : [primary, deadline.promise]);
           }
