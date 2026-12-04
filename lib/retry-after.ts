@@ -11,3 +11,7 @@ export function retryAfterSeconds(header: string | null) {
   const timestamp = Date.parse(value.endsWith(" GMT") ? value : `${value} GMT`);
   return Number.isFinite(timestamp) ? Math.max(0, Math.ceil((timestamp - Date.now()) / 1_000)) : undefined;
 }
+
+export function serviceRetryAfter(status: number | undefined, headers: Headers | undefined) {
+  if (status === 429 || status === 503) return retryAfterSeconds(headers?.get("Retry-After") ?? null);
+}

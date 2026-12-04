@@ -347,7 +347,8 @@ test("keeps archive lookup hints only when the exact payout remains unavailable"
     [datedIndex, [null, null], 61],
     [replyWithHint(429, "0"), [null, null], 0],
     [replyWithHint(429, "invalid"), [null, null], undefined],
-    [replyWithHint(503, "91"), [null, null], undefined],
+    [replyWithHint(503, "91"), [null, null], 91],
+    [replyWithHint(502, "91"), [null, null], undefined],
     [() => Response.json({ data: [] }), [null, null], undefined],
   ] as const) {
     resolutionResponse = response;

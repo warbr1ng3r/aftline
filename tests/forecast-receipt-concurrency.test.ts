@@ -162,19 +162,24 @@ test("preserves Polygon retry hints on an unavailable receipt and report-only re
   const primary = "polygon.drpc.org", alternate = "polygon-bor-rpc.publicnode.com";
   const limits = new Map<string, string>([[primary, "23"], [alternate, "61"]]);
   let payoutOnly = false;
+  let upstreamStatus = 429;
   t.mock.method(globalThis, "fetch", async (input: string | URL | Request, options?: RequestInit) => {
     const { hostname } = new URL(input instanceof Request ? input.url : input);
     const { id, method, params } = JSON.parse(String(options?.body));
     const hint = limits.get(hostname);
     if (hint !== undefined && (!payoutOnly || method === "eth_getTransactionReceipt" && params[0] === payout)) {
-      return new Response(null, { status: 429, headers: { "Retry-After": hint } });
+      return new Response(null, { status: upstreamStatus, headers: { "Retry-After": hint } });
     }
     const result = records.get(captureKey(method, params[0]));
     assert.notEqual(result, undefined, `Unexpected ${method} read`);
     return Response.json({ jsonrpc: "2.0", id, result });
   });
 
-  for (const [first, second, expected] of [["23", "61", "61"], ["-1", "0", "0"], ["-1", "invalid", null]] as const) {
+  for (const [status, first, second, expected] of [
+    [429, "23", "61", "61"], [429, "-1", "0", "0"], [429, "-1", "invalid", null],
+    [502, "23", "61", null], [503, "23", "61", "61"],
+  ] as const) {
+    upstreamStatus = status;
     limits.set(primary, first);
     limits.set(alternate, second);
     const response = await GET(new Request(url));

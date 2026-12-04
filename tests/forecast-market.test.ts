@@ -53,7 +53,7 @@ test("keeps valid Solana Retry-After only when finalized provider fallbacks are 
   const rateLimited = (hint?: string) => () => new Response(null, {
     status: 429, headers: hint === undefined ? undefined : { "Retry-After": hint },
   });
-  const unavailable = () => new Response(null, { status: 503, headers: { "Retry-After": "60" } });
+  const unavailable = () => new Response(null, { status: 503 });
   const finalized = (value: ReturnType<typeof jupiterAccount>): RpcReply => id =>
     Response.json({ jsonrpc: "2.0", id, result: { context: { slot: 110 }, value } });
   let first: RpcReply = unavailable;
@@ -92,6 +92,12 @@ test("keeps valid Solana Retry-After only when finalized provider fallbacks are 
   const both = await load().catch(responseError);
   assert(both instanceof Response);
   assert.equal(both.headers.get("Retry-After"), "20");
+
+  first = () => new Response(null, { status: 503, headers: { "Retry-After": "60" } });
+  const maintenance = await load().catch(responseError);
+  assert(maintenance instanceof Response);
+  assert.equal(maintenance.status, 503);
+  assert.equal(maintenance.headers.get("Retry-After"), "60");
 
   const settled = jupiterAccount(opensAt);
   const bytes = Buffer.from(settled.data[0], "base64");
@@ -404,7 +410,7 @@ test("treats an unreadable Gamma success as unavailable and rejects readable mar
   for (const [status, hint, expected] of [
     [429, "37", 37], [429, new Date("2026-12-04T07:16:17Z").toUTCString(), 37],
     [429, "0", 0], [429, null, undefined], [429, "-1", undefined],
-    [503, "37", undefined], [404, "37", undefined],
+    [503, "37", 37], [502, "37", undefined], [404, "37", undefined],
   ] as const) {
     catalog = new Response(null, { status, headers: hint === null ? undefined : { "Retry-After": hint } });
     catalogReads = 0;
@@ -462,7 +468,7 @@ test("falls back from empty and stale Jupiter indexes, and rejects ambiguous or 
   let secondFailure: (() => Response) | undefined;
   let accountFailure: (() => Response) | undefined;
   let now = opensAt + 1_200;
-  const unavailableIndex = () => new Response(null, { status: 503, headers: { "Retry-After": "60" } });
+  const unavailableIndex = () => new Response(null, { status: 503 });
   const limited = (hint: string) => () => new Response(null, { status: 429, headers: { "Retry-After": hint } });
   const fullReads: string[] = [];
   t.mock.method(Date, "now", () => now * 1_000);
@@ -696,6 +702,8 @@ test("uses the live or upcoming Jupiter catalog for hints when the primary index
   catalogFailure = { status: 429, hint: "-1" };
   await assert.rejects(importForecastPair(link), { status: 503, retryAfter: 37 });
   catalogFailure = { status: 503, hint: "61" };
+  await assert.rejects(importForecastPair(link), { status: 503, retryAfter: 61 });
+  catalogFailure = { status: 502, hint: "61" };
   await assert.rejects(importForecastPair(link), { status: 503, retryAfter: 37 });
 
   catalogFailure = { status: 429, hint: "61" };

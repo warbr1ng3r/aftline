@@ -4,7 +4,7 @@ import {
 } from "@solana/kit";
 import { rpcRequest } from "./devnet";
 import { ReviewError } from "./review-error";
-import { retryAfterSeconds } from "./retry-after";
+import { serviceRetryAfter } from "./retry-after";
 
 export const forecastIssuer = address("2sVcg2dBSUzXkmdZ8M5cp1LbnzDrWJmr6hktkHwB8nY3");
 export const forecastConfig = "8LczfBkVZJhGnTYH8nQke2YC3b83GFZ8qZtfuMRe6AN6";
@@ -65,8 +65,8 @@ function missingMarketStatus(opensAt: number) {
 
 function strongestRpcRetryAfter(current: number | undefined, error: unknown) {
   const hint = error instanceof ReviewError && error.status === 503 ? error.retryAfter :
-    isSolanaError(error, SOLANA_ERROR__RPC__TRANSPORT_HTTP_ERROR) && error.context.statusCode === 429
-      ? retryAfterSeconds(error.context.headers.get("Retry-After")) : undefined;
+    isSolanaError(error, SOLANA_ERROR__RPC__TRANSPORT_HTTP_ERROR)
+      ? serviceRetryAfter(error.context.statusCode, error.context.headers) : undefined;
   return hint === undefined ? current : Math.max(current ?? 0, hint);
 }
 
@@ -221,7 +221,7 @@ async function catalogCandidates(opensAt: number, upcoming: boolean): Promise<Ad
     cache: "no-store", signal: AbortSignal.timeout(4_000),
   });
   if (!response.ok) {
-    const retryAfter = response.status === 429 ? retryAfterSeconds(response.headers.get("Retry-After")) : undefined;
+    const retryAfter = serviceRetryAfter(response.status, response.headers);
     throw new ReviewError(503, "The Jupiter Forecast catalog is temporarily unavailable.", retryAfter);
   }
   const body = await response.json() as { data?: { markets?: { provider?: string; marketPda?: string; openTime?: number; closeTime?: number }[] }[] } | null;
@@ -315,7 +315,7 @@ async function readPolymarket(opensAt: number, compacted?: true) {
   }).catch(() => null);
   if (response?.status === 404) throw new PolymarketCatalogUnavailable(opensAt, { listingMissing: true, compacted });
   if (!response?.ok) {
-    const retryAfter = response?.status === 429 ? retryAfterSeconds(response.headers.get("Retry-After")) : undefined;
+    const retryAfter = serviceRetryAfter(response?.status, response?.headers);
     throw new PolymarketCatalogUnavailable(opensAt, { retryAfter, compacted });
   }
   const { slug: catalogSlug, conditionId, eventStartTime, endDate, resolutionSource, outcomes } =

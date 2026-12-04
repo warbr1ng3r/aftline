@@ -8,7 +8,7 @@ import {
   requireProof, solanaRpcs, spotFeed, type ForecastPair,
 } from "./forecast-market";
 import { ReviewError } from "./review-error";
-import { retryAfterSeconds } from "./retry-after";
+import { serviceRetryAfter } from "./retry-after";
 
 export const foreignExamples = {
   jupiter: "qnB7o5479UkwTkX9zT44J5QJtPoVpKHeT5vcyuWH9WfXxo12S2LU7YSBFRW3gSMgQmLiWYVwcygYxpRfKnLydZo",
@@ -365,7 +365,7 @@ async function polygonRequest<T>(url: string, method: string, params: unknown[],
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
   });
   if (!response.ok) {
-    const retryAfter = response.status === 429 ? retryAfterSeconds(response.headers.get("Retry-After")) : undefined;
+    const retryAfter = serviceRetryAfter(response.status, response.headers);
     if (retryAfter !== undefined) throw new ReviewError(503, "Polygon RPC refused the request.", retryAfter);
     throw new Error("Polygon RPC refused the request.");
   }
@@ -533,8 +533,7 @@ async function readPolygonPayoutIndex(condition: string): Promise<PolygonPayoutI
   const result = await fetch(`https://data-api.polymarket.com/v2/resolutions?condition=${condition}`, {
     cache: "no-store", signal: AbortSignal.timeout(4_000),
   }).catch(() => null);
-  if (result?.status === 429) return { retryAfter: retryAfterSeconds(result.headers.get("Retry-After")) };
-  if (!result?.ok) return {};
+  if (!result?.ok) return { retryAfter: serviceRetryAfter(result?.status, result?.headers) };
   const { data } = (await result.json().catch(() => null)) ?? {};
   if (!Array.isArray(data)) return {};
   const entry = data.find(item => item?.condition_id === condition && item.status === "resolved");
