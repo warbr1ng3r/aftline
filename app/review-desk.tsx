@@ -11,6 +11,8 @@ import MarketQueue from "./market-queue";
 import { signExactTransaction, walletClient as client } from "./wallet-client";
 
 const storageKey = "settlement-check:latest-signature";
+const receiptPollInterval = 3_000;
+const maxTimerDelay = 2 ** 31 - 1;
 const draftKey = (market: string) => `settlement-check:draft:${market}`;
 const marketExplorer = (address: string) => `https://explorer.solana.com/address/${address}?cluster=devnet`;
 const txExplorer = (signature: string) => `https://explorer.solana.com/tx/${signature}?cluster=devnet`;
@@ -96,8 +98,10 @@ export default function ReviewDesk({ example, initialMarket, initialAddress }: {
     let timer: ReturnType<typeof setTimeout>;
     let attempts = 0;
     async function check() {
+      let delay = receiptPollInterval;
       try {
         const response = await fetch(`/api/receipts/${id}`, { signal: controller.signal, cache: "no-store" });
+        if (controller.signal.aborted) return;
         if (response.status === 200) {
           router.push(`/receipts/${id}`);
           return;
@@ -106,11 +110,16 @@ export default function ReviewDesk({ example, initialMarket, initialAddress }: {
           setSubmissionStatus((await response.json()).error);
           return;
         }
+        if (response.status === 503) {
+          const retryAfter = response.headers.get("Retry-After");
+          if (retryAfter && /^\d+$/.test(retryAfter)) delay = Math.max(delay, Number(retryAfter) * 1_000);
+        }
       } catch {
-        if (controller.signal.aborted) return;
+        // A temporary connection failure uses the normal polling interval.
       }
+      if (controller.signal.aborted) return;
       attempts += 1;
-      if (attempts < 18) timer = setTimeout(check, 3_000);
+      if (attempts < 18 && delay <= maxTimerDelay) timer = setTimeout(check, delay);
       else setSubmissionStatus("Finalization is taking longer than expected. You can reopen this receipt by signature.");
     }
     void check();

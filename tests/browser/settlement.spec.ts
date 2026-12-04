@@ -118,8 +118,7 @@ async function installTestWallet(context: BrowserContext, keypair: string | numb
   return signer.address;
 }
 
-test("withdraws stale PREDICT approval while rechecking an unavailable source before signing", async ({ page }) => {
-  test.skip(Boolean(process.env.SETTLEMENT_E2E_URL), "Only run the mocked signer on a local application");
+async function mockReviewableMarket(page: Page) {
   const key = generateKeyPairSync("ed25519").privateKey.export({ format: "jwk" });
   const authority = await installTestWallet(page.context(), [...Buffer.from(key.d!, "base64url"), ...Buffer.from(key.x!, "base64url")]);
   const [market] = await findMarketPda({ marketId: 1234n });
@@ -140,12 +139,18 @@ test("withdraws stale PREDICT approval while rechecking an unavailable source be
       blockhash: blockhash("11111111111111111111111111111111"), lastValidBlockHeight: 200n,
     })),
   };
+  await page.route(`**/api/markets/${market}`, route => route.fulfill({ json: snapshot }));
+  return { market, name, authority, approval, evidence };
+}
+
+test("withdraws stale PREDICT approval while rechecking an unavailable source before signing", async ({ page }) => {
+  test.skip(Boolean(process.env.SETTLEMENT_E2E_URL), "Only run the mocked signer on a local application");
+  const { market, name, authority, approval, evidence } = await mockReviewableMarket(page);
   const unavailable = "The finalized block witness is temporarily unavailable.";
   const respondWithFailure = Promise.withResolvers<void>();
   let reviews = 0;
   const submissions: unknown[] = [];
 
-  await page.route(`**/api/markets/${market}`, route => route.fulfill({ json: snapshot }));
   await page.route("**/api/review", async route => {
     expect(route.request().postDataJSON()).toEqual({ market, candidate: "NO", wallet: authority });
     if (++reviews === 2) {
@@ -196,10 +201,132 @@ test("withdraws stale PREDICT approval while rechecking an unavailable source be
   await expect(approved).toBeVisible();
   await sign.click();
   await expect.poll(() => submissions).toEqual([{ market, authority, outcome: "NO", memo: evidenceMemo(evidence) }]);
+  await expect(page.getByText("Local test submission only.")).toBeVisible();
   expect(await page.evaluate(() => window.settlementTestSigns)).toBe(1);
   expect(reviews).toBe(4);
   expect(staleApproval, "Approval must be withdrawn while the app rechecks the source").toBe(false);
 });
+
+async function mockPendingSubmission(page: Page) {
+  const { market, name, approval } = await mockReviewableMarket(page);
+  const submissions: string[] = [];
+  await page.route("**/api/review", route => route.fulfill({ json: approval }));
+  await page.route("**/api/submit", route => {
+    const signature = getSignatureFromTransaction(readWireTransaction(route.request().postDataJSON().transaction));
+    submissions.push(signature);
+    return route.fulfill({ json: { signature } });
+  });
+  return {
+    submissions,
+    async start() {
+      await page.goto("/");
+      await page.getByLabel("PREDICT market address or link").fill(market);
+      await page.getByRole("button", { name: "Import market" }).click();
+      await expect(page.getByRole("heading", { name })).toBeVisible();
+      await page.getByRole("button", { name: "Connect Settlement Test Wallet" }).click();
+      await page.getByRole("button", { name: "NO", exact: true }).click();
+      await page.getByRole("button", { name: "Check proposed outcome" }).click();
+      await page.getByRole("button", { name: "Sign and submit to devnet" }).click();
+    },
+  };
+}
+
+const isReceiptRead = (url: string) => new URL(url).pathname.startsWith("/api/receipts/");
+
+test("honors receipt Retry-After after a local submission and opens the same receipt on recovery", async ({ page }) => {
+  test.skip(Boolean(process.env.SETTLEMENT_E2E_URL), "Only run the mocked signer on a local application");
+  const { start, submissions } = await mockPendingSubmission(page);
+  const releaseFirstRead = Promise.withResolvers<void>();
+  const receiptReads: string[] = [];
+  await page.route(url => url.pathname.startsWith("/receipts/"), route => route.fulfill({
+    contentType: "text/html",
+    body: "<!doctype html><h1>Local test receipt</h1>",
+  }));
+  await page.route("**/api/receipts/*", async route => {
+    receiptReads.push(new URL(route.request().url()).pathname);
+    if (receiptReads.length === 1) {
+      await releaseFirstRead.promise;
+      return route.fulfill({ status: 503, headers: { "Retry-After": "10" }, json: { error: "RPC rate-limited" } });
+    }
+    if (receiptReads.length === 2) {
+      return route.fulfill({ status: 503, headers: { "Retry-After": "invalid" }, json: { error: "Still unavailable" } });
+    }
+    return route.fulfill({ json: {} });
+  });
+
+  try {
+    await start();
+    await expect.poll(() => receiptReads.length).toBe(1);
+    const initialTime = Date.parse("2026-12-03T22:00:00Z");
+    await page.clock.install({ time: new Date(initialTime) });
+    await page.clock.pauseAt(new Date(initialTime + 200));
+    const initialResponse = page.waitForResponse(response => isReceiptRead(response.url()));
+    releaseFirstRead.resolve();
+    await (await initialResponse).finished();
+    await expect.poll(() => submissions.length).toBe(1);
+    const path = `/receipts/${submissions[0]}`;
+    await expect(page.getByRole("link", { name: "Open my latest receipt" })).toHaveAttribute("href", path);
+
+    const earlyRead = page.waitForRequest(request => isReceiptRead(request.url()), { timeout: 500 }).catch(() => undefined);
+    await page.clock.runFor(9_000);
+    expect(await earlyRead, "Do not poll while the RPC rate limit remains active").toBeUndefined();
+    expect(receiptReads).toHaveLength(1);
+
+    const secondResponse = page.waitForResponse(response => isReceiptRead(response.url()));
+    await page.clock.runFor(1_100);
+    await (await secondResponse).finished();
+    await page.clock.runFor(3_100);
+    await expect(page).toHaveURL(url => url.pathname === path);
+    await expect(page.getByRole("heading", { name: "Local test receipt" })).toBeVisible();
+    expect(receiptReads).toEqual(Array(3).fill(`/api${path}`));
+    expect(submissions).toHaveLength(1);
+  } finally {
+    releaseFirstRead.resolve();
+  }
+});
+
+for (const { name, hint, leavePage } of [
+  { name: "keeps the receipt link when Retry-After exceeds the browser timer", hint: "2147484", leavePage: false },
+  { name: "cancels the scheduled receipt read on navigation", hint: "10", leavePage: true },
+]) {
+  test(name, async ({ page }) => {
+    test.skip(Boolean(process.env.SETTLEMENT_E2E_URL), "Only run the mocked signer on a local application");
+    const { start, submissions } = await mockPendingSubmission(page);
+    const releaseRead = Promise.withResolvers<void>();
+    let reads = 0;
+    await page.route("**/api/receipts/*", async route => {
+      reads++;
+      await releaseRead.promise;
+      return route.fulfill({ status: 503, headers: { "Retry-After": hint }, json: { error: "RPC rate-limited" } });
+    });
+
+    try {
+      await start();
+      await expect.poll(() => reads).toBe(1);
+      const initialTime = Date.parse("2026-12-03T22:00:00Z");
+      await page.clock.install({ time: new Date(initialTime) });
+      await page.clock.pauseAt(new Date(initialTime + 200));
+      const response = page.waitForResponse(response => isReceiptRead(response.url()));
+      releaseRead.resolve();
+      await (await response).finished();
+      await expect.poll(() => submissions.length).toBe(1);
+
+      if (leavePage) {
+        await page.getByRole("link", { name: "Compare", exact: true }).focus();
+        await page.keyboard.press("Enter");
+        await expect(page).toHaveURL(url => url.pathname === "/compare");
+      } else {
+        await expect(page.getByText("Finalization is taking longer than expected.", { exact: false })).toBeVisible();
+        await expect(page.getByRole("link", { name: "Open my latest receipt" })).toHaveAttribute("href", `/receipts/${submissions[0]}`);
+      }
+      await page.clock.runFor(15_000);
+      expect(reads).toBe(1);
+      expect(submissions).toHaveLength(1);
+    } finally {
+      releaseRead.resolve();
+    }
+  });
+}
 
 async function saveReport(path: string, report: Record<string, string>) {
   const temporaryPath = `${path}.${process.pid}.tmp`;
