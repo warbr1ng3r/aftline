@@ -114,15 +114,17 @@ function signedUsd(amount: bigint) {
   return `${amount > 0n ? "+" : ""}${usd(amount)}`;
 }
 
-function VenueCard({ id, name, chain, marketUrl, result, closed }: {
+function VenueCard({ id, name, chain, marketUrl, result, closed, catalogRetryAfter }: {
   id: string;
   name: string;
   chain: string;
   marketUrl: string;
   result: Status;
   closed: boolean;
+  catalogRetryAfter: number;
 }) {
   const { evidence } = result;
+  const retryAfter = result.rejected ? result.retryAfter : Math.max(result.retryAfter ?? 0, catalogRetryAfter);
   return <section id={id} className="panel forecast-venue" tabIndex={-1} aria-label={name}>
     <div className="forecast-venue-heading">
       <div>
@@ -146,7 +148,7 @@ function VenueCard({ id, name, chain, marketUrl, result, closed }: {
       </ul>
     </> : result.message ? <div className={`notice ${result.rejected ? "error" : "subtle"}`} role="alert">
       <strong>{result.rejected ? "Transaction rejected" : "Proof temporarily unavailable"}</strong>
-      <div>{retryMessage(result.message, result.retryAfter)}</div>
+      <div>{retryMessage(result.message, retryAfter)}</div>
     </div> : <p className="forecast-note">{closed ? "Waiting for a finalized payout." : "Payout verification begins after the window closes."}</p>}
     <a className="venue-link" href={marketUrl} target="_blank" rel="noreferrer" aria-label={`Open market on ${name}`}>
       Open market ↗
@@ -239,6 +241,7 @@ export default async function ComparePage({ searchParams }: {
   let error: string | undefined;
   let canRetry = false;
   let importRetryAfter: number | undefined;
+  let catalogRetryAfter = 0;
   let receiptRecoveryMarket: string | undefined;
   try {
     if (Array.isArray(query.market)) throw new ReviewError(400, "Import one market link at a time.");
@@ -260,6 +263,8 @@ export default async function ComparePage({ searchParams }: {
       const { opensAt } = failure;
       const closesAt = opensAt + 900;
       if (importStartedAt < closesAt) throw failure;
+      // A retry reads both the catalog and the original Polygon proof again.
+      catalogRetryAfter = failure.retryAfter ?? 0;
       const { polymarket, evidence, retryAfter } = await replayPinnedPolymarketForCompare(
         { opensAt, closesAt }, sharedReceipt.payout, sharedReceipt.report);
       requireProof(failure.condition === undefined || failure.condition === polymarket.condition,
@@ -279,7 +284,8 @@ export default async function ComparePage({ searchParams }: {
   } catch (failure) {
     error = failure instanceof ReviewError ? failure.message : "The market pair could not be loaded. Try again shortly.";
     canRetry = !(failure instanceof ReviewError) || failure.status >= 500;
-    importRetryAfter = failure instanceof ReviewError ? failure.retryAfter : undefined;
+    const retryAfter = failure instanceof ReviewError ? failure.retryAfter : undefined;
+    importRetryAfter = canRetry ? Math.max(catalogRetryAfter, retryAfter ?? 0) : retryAfter;
     if (failure instanceof ReviewError && failure.status === 400 &&
         link && side && query.receipt !== undefined && sharedReceipt === undefined) {
       try {
@@ -382,7 +388,7 @@ export default async function ComparePage({ searchParams }: {
           <strong role="status" className={["Payouts verified", "Live window"].includes(mode) ? "live-status" : "pending-status"}>{mode}</strong></div>
         <div className="strip-tools">
           <WindowClock opensAt={scope.opensAt} closesAt={scope.closesAt} serverTime={now}
-            waiting={waiting} retryAfter={Math.max(sol.retryAfter ?? 0, poly.retryAfter ?? 0)}
+            waiting={waiting} retryAfter={Math.max(sol.retryAfter ?? 0, poly.retryAfter ?? 0, catalogRetryAfter)}
             ruleRetryAfter={ruleRetryAfter} manualRetryHref={waiting ? windowRefreshLink : undefined} />
           <CopyLink path={copyPath} subject={copySubject} nativeFallback />
           {receiptJsonHref && <a className="text-button" href={receiptJsonHref}>Open receipt JSON ↗</a>}
@@ -414,9 +420,9 @@ export default async function ComparePage({ searchParams }: {
         </section>
       </div>}
       <div className="review-grid venue-grid">
-        <VenueCard id="jupiter-proof" name="Jupiter Forecast" chain="SOLANA MAINNET" result={sol} closed={closed}
+        <VenueCard id="jupiter-proof" name="Jupiter Forecast" chain="SOLANA MAINNET" result={sol} closed={closed} catalogRetryAfter={catalogRetryAfter}
           marketUrl={`https://jup.ag/prediction/BISON-${scope.jupiter.market}`} />
-        <VenueCard id="polymarket-proof" name="Polymarket" chain="POLYGON MAINNET" result={poly} closed={closed}
+        <VenueCard id="polymarket-proof" name="Polymarket" chain="POLYGON MAINNET" result={poly} closed={closed} catalogRetryAfter={catalogRetryAfter}
           marketUrl={`https://polymarket.com/event/${scope.polymarket.slug}`} />
       </div>
       {!outcomes && closed && !waiting && !rule.conflict && <PositionProofForm refreshHref={retryLink} method="get">

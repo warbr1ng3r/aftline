@@ -380,6 +380,60 @@ test("serves only verified pinned settlements as JSON through RPC and catalog ou
   }
 });
 
+test("preserves catalog backoff while a shared proof is unavailable", async ({ browser, pinnedServer }) => {
+  const { base, mode } = pinnedServer;
+  const context = await browser.newContext({ javaScriptEnabled: false });
+  try {
+    const page = await context.newPage();
+    const market = `https://jup.ag/prediction/BISON-${capture.receipt.jupiter.market}`;
+    const receipt = [capture.receipt.jupiter, capture.receipt.polymarket].flatMap(({ proofs }) =>
+      proofs.map(({ url }) => new URL(url).pathname.split("/").at(-1))).join(",");
+    const link = new URL(`/compare?${new URLSearchParams({ market, receipt, side: "UP" })}`, base);
+    const strip = page.getByRole("region", { name: "Matched UTC window" });
+    const up = page.getByRole("button", { name: "Jupiter UP", exact: true });
+
+    await writeFile(mode, "captured-proof-catalog-backoff-total");
+    await page.goto(link.href);
+    const retryImport = page.getByRole("link", { name: "Retry market import" });
+    await expect(retryImport).toBeVisible();
+    expect(await retryImport.getAttribute("href")).toBe(link.pathname + link.search);
+    await expect(page.getByRole("alert")).toContainText("Try again in 67 seconds.", { timeout: 2_000 });
+    await expect(strip).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "Open receipt JSON" })).toHaveCount(0);
+
+    await writeFile(mode, "captured-proof-catalog-backoff-partial");
+    await retryImport.press("Enter");
+    await expect(strip).toContainText("Awaiting proof");
+    await expect(up).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByRole("region", { name: "Polymarket" }).getByRole("alert"))
+      .toContainText("Try again in 67 seconds.", { timeout: 2_000 });
+    await expect(page.getByRole("link", { name: "Open receipt JSON" })).toHaveCount(0);
+
+    const refresh = strip.getByRole("button", { name: "Refresh finalized proofs" });
+    await writeFile(mode, "captured-proof-catalog-backoff-jupiter");
+    await refresh.press("Enter");
+    await expect(strip).toContainText("Awaiting proof");
+    await expect(up).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByRole("region", { name: "Polymarket" }).getByText("Matches finalized payout")).toBeVisible();
+    await expect(page.getByRole("region", { name: "Jupiter Forecast" }).getByRole("alert"))
+      .toContainText("Try again in 67 seconds.", { timeout: 2_000 });
+    await expect(page.getByRole("link", { name: "Open receipt JSON" })).toHaveCount(0);
+
+    await writeFile(mode, "captured-proof-healthy");
+    await refresh.press("Enter");
+    await expect(strip).toContainText("Payouts verified");
+    await expect(up).toHaveAttribute("aria-pressed", "true");
+    const exportLink = page.getByRole("link", { name: "Open receipt JSON" });
+    const exported = new URL((await exportLink.getAttribute("href"))!, base);
+    expect(exported.searchParams.get("receipt")).toBe(receipt);
+    const response = await context.request.get(exported.href);
+    expect(response.status()).toBe(200);
+    expect(await response.json()).toEqual(capture.receipt);
+  } finally {
+    await context.close();
+  }
+});
+
 test("preserves shared Polygon backoff across the comparison and receipt endpoints", async ({ request, pinnedServer }) => {
   const { base, mode } = pinnedServer;
   const jsonUrl = new URL(capture.path, base);

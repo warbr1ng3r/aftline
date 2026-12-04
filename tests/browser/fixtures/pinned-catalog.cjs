@@ -33,6 +33,7 @@ const capturedPayoutBlock = capturedRecords.get(JSON.stringify(["eth_getTransact
 async function capturedProofReply(mode, url, options) {
   const { window, polymarket } = captured.receipt;
   if (url.hostname === "gamma-api.polymarket.com" && url.pathname === `/markets/slug/${polymarket.slug}`) {
+    if (mode.startsWith("captured-proof-catalog-backoff-")) return new Response(null, { status: 503, headers: { "Retry-After": "67" } });
     if (mode === "captured-proof-import") return new Response(null, { status: 503, headers: { "Retry-After": "12" } });
     if (mode === "captured-proof-partial") return new Response(null, { status: 503 });
     return Response.json({ slug: polymarket.slug, conditionId: polymarket.condition,
@@ -86,7 +87,12 @@ async function capturedProofReply(mode, url, options) {
       return limited(67);
     }
   }
+  if (mode === "captured-proof-catalog-backoff-total" && polygonHosts.has(url.hostname)) return limited(19);
+  if (mode === "captured-proof-catalog-backoff-jupiter" && method === "getTransaction" && params[0] === capturedOpening) {
+    return limited(19);
+  }
   if (method === "eth_getTransactionReceipt" && params[0] === capturedPayout) {
+    if (mode === "captured-proof-catalog-backoff-partial") return limited(19);
     if (mode === "captured-proof-partial") return limited(1);
     if (mode === "captured-proof-rate-limit") return limited(61);
   }
