@@ -1,6 +1,7 @@
 import { address, createSolanaRpc, isSolanaError, SOLANA_ERROR__RPC__TRANSPORT_HTTP_ERROR } from "@solana/kit";
 import { setTimeout as delay } from "node:timers/promises";
 import { PM_AMM_PROGRAM_ADDRESS } from "./predict-generated/programs";
+import { serviceRetryAfter } from "./retry-after";
 import { ReviewError } from "./review-error";
 
 export const PREDICT_PROGRAM = PM_AMM_PROGRAM_ADDRESS;
@@ -18,13 +19,15 @@ export function rpcRequest() {
 }
 
 export function devnetRateLimit(error: unknown) {
-  if (!isSolanaError(error, SOLANA_ERROR__RPC__TRANSPORT_HTTP_ERROR) || error.context.statusCode !== 429) return undefined;
-  const header = error.context.headers.get("Retry-After")?.trim() ?? "";
-  const seconds = /^\d+$/.test(header) ? Number(header) : Math.ceil((Date.parse(header) - Date.now()) / 1_000);
-  const wait = Number.isSafeInteger(seconds) ? Math.max(0, seconds) : 1;
+  if (!isSolanaError(error, SOLANA_ERROR__RPC__TRANSPORT_HTTP_ERROR)) return undefined;
+  const { statusCode, headers } = error.context;
+  const hint = serviceRetryAfter(statusCode, headers);
+  if (hint === undefined && statusCode !== 429) return undefined;
+  const wait = hint ?? 1;
   const retryAfter = Math.max(1, wait);
   const unit = retryAfter === 1 ? "second" : "seconds";
-  return { wait, error: new ReviewError(503, `Solana devnet is rate-limiting requests. Try again in ${retryAfter} ${unit}.`, retryAfter) };
+  const reason = statusCode === 429 ? "Solana devnet is rate-limiting requests." : "Solana devnet is temporarily unavailable.";
+  return { wait, error: new ReviewError(503, `${reason} Try again in ${retryAfter} ${unit}.`, retryAfter) };
 }
 
 export function devnetReader(budgetMs = 28_000) {

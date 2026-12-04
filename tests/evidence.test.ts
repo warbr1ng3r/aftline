@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { SolanaError, SOLANA_ERROR__RPC__TRANSPORT_HTTP_ERROR } from "@solana/kit";
+import { GET as creationStatus } from "../app/api/markets/create/route";
 import { fetchCandle } from "../lib/coinbase";
 import { devnetReader, DEVNET_GENESIS, getDevnetRpc } from "../lib/devnet";
 import { responseError } from "../lib/http";
@@ -139,23 +140,77 @@ test("rechecks the finalized block before returning cached closing evidence", as
   assert.equal(blockReads, 4);
 });
 
-test("retries briefly rate-limited devnet reads and exposes longer Retry-After to the operator", async () => {
-  const rateLimit = (seconds: string) => new SolanaError(SOLANA_ERROR__RPC__TRANSPORT_HTTP_ERROR, {
-    headers: new Headers({ "Retry-After": seconds }), message: "Too Many Requests", statusCode: 429,
+test("keeps retries within the devnet read budget and exposes maintenance backoff", async t => {
+  t.mock.method(Date, "now", () => endTime * 1_000);
+  const unavailable = (statusCode: number, retryAfter?: string) => new SolanaError(SOLANA_ERROR__RPC__TRANSPORT_HTTP_ERROR, {
+    headers: new Headers(retryAfter === undefined ? undefined : { "Retry-After": retryAfter }),
+    message: "Upstream request failed", statusCode,
   });
-  let attempts = 0;
-  const read = devnetReader();
-  assert.equal(await read({ async send() {
-    attempts += 1;
-    if (attempts === 1) throw rateLimit("0");
-    return "fresh evidence";
-  } }), "fresh evidence");
-  assert.equal(attempts, 2);
+  for (const status of [429, 503]) {
+    let attempts = 0;
+    const read = devnetReader();
+    const retryAfter = status === 429 ? "45" : new Date((endTime + 45) * 1_000).toUTCString();
+    const response = await read({ async send() {
+      attempts += 1;
+      throw unavailable(status, retryAfter);
+    } }).catch(responseError);
+    assert.equal(response.status, 503);
+    assert.equal(response.headers.get("Retry-After"), "45");
+    assert.match((await response.json()).error, /Try again in 45 seconds/);
+    assert.equal(attempts, 1);
 
-  const response = await read({ async send() { throw rateLimit("45"); } }).catch(responseError);
-  assert.equal(response.status, 503);
-  assert.equal(response.headers.get("Retry-After"), "45");
-  assert.match((await response.json()).error, /Try again in 45 seconds/);
+    assert.equal(await read({ async send() {
+      attempts += 1;
+      if (attempts === 2) throw unavailable(status, "0");
+      return "fresh evidence";
+    } }), "fresh evidence");
+    assert.equal(attempts, 3);
+  }
+
+  const nonHttpDate = new Date((endTime + 45) * 1_000).toISOString();
+  let attempts = 0;
+  const throttled = await devnetReader(2_500)({ async send() {
+    attempts += 1;
+    throw unavailable(429, nonHttpDate);
+  } }).catch(responseError);
+  assert.equal(throttled.headers.get("Retry-After"), "1");
+  assert.equal(attempts, 1);
+
+  for (const header of [undefined, nonHttpDate]) {
+    const untreated = unavailable(503, header);
+    attempts = 0;
+    await assert.rejects(devnetReader()({ async send() {
+      attempts += 1;
+      throw untreated;
+    } }), error => error === untreated);
+    assert.equal(attempts, 1);
+  }
+});
+
+test("returns the devnet maintenance delay from creation status and reads the same signature on recovery", async t => {
+  const signature = "4iusnTrRp9DPe3hkWYAQ99iuwgPnwKzYhi8mg6VUqVcoCj1P6SQ2p2BSqtdGxKdQaL892uDfHXX3w2FMjw5LT3oF";
+  let attempts = 0;
+  t.mock.method(globalThis, "fetch", async (_input: unknown, init?: RequestInit) => {
+    const { id, method, params } = JSON.parse(String(init?.body));
+    const reply = (result: unknown) => Response.json({ jsonrpc: "2.0", id, result });
+    if (method === "getGenesisHash") return reply(DEVNET_GENESIS);
+    assert.equal(method, "getSignatureStatuses");
+    assert.deepEqual(params, [[signature], { searchTransactionHistory: true }]);
+    attempts += 1;
+    if (attempts === 1) return new Response(null, { status: 503, headers: { "Retry-After": "45" } });
+    return reply({ context: { slot: 1 }, value: [{ slot: 1, confirmations: null, err: null,
+      confirmationStatus: "finalized", status: { Ok: null } }] });
+  });
+  const read = () => creationStatus(new Request(`http://localhost/api/markets/create?signature=${signature}`));
+  const pending = await read();
+  assert.equal(pending.status, 503);
+  assert.equal(pending.headers.get("Retry-After"), "45");
+  assert.match((await pending.json()).error, /Try again in 45 seconds/);
+  assert.equal(attempts, 1);
+  const recovered = await read();
+  assert.equal(recovered.status, 200);
+  assert.deepEqual(await recovered.json(), { status: "finalized" });
+  assert.equal(attempts, 2);
 });
 
 test("commits an exact Coinbase minute and compares prices at full decimal precision", () => {
