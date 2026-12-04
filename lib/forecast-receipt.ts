@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
-import { getBase58Encoder, isAddress, isSignature, signature } from "@solana/kit";
+import {
+  getBase58Encoder, isAddress, isSignature, signature, type GetTransactionApiResponseJsonParsed, type TransactionVersion,
+} from "@solana/kit";
 import { rpcRequest } from "./devnet";
 import {
   forecastConfig as config, forecastIssuer as issuer, fromRpc, readJupiterMarket,
@@ -38,12 +40,27 @@ function readableSolanaInstructions(instructions: unknown) {
   });
 }
 
+// The comparison page and receipt API can load separate bundles in the same process.
+type SolanaTransactionRead = Promise<GetTransactionApiResponseJsonParsed<void | TransactionVersion> | null>;
+const globalSolanaReads = globalThis as typeof globalThis & {
+  aftlineInFlightSolanaTransactionReads?: Map<string, SolanaTransactionRead>;
+};
+const inFlightSolanaTransactionReads = globalSolanaReads.aftlineInFlightSolanaTransactionReads ??=
+  new Map<string, SolanaTransactionRead>();
+
 async function solanaTransaction(id: string, expectedSlot?: bigint) {
   requireProof(isSignature(id), "Enter a valid Solana transaction signature.");
   return fromRpc(solanaRpcs, async rpc => {
-    const value = await rpc.getTransaction(signature(id), {
-      commitment: "finalized", encoding: "jsonParsed", maxSupportedTransactionVersion: 0,
-    }).send(rpcRequest());
+    const key = `${solanaRpcs.indexOf(rpc)}:${id}`;
+    let read = inFlightSolanaTransactionReads.get(key);
+    if (!read) {
+      read = rpc.getTransaction(signature(id), {
+        commitment: "finalized", encoding: "jsonParsed", maxSupportedTransactionVersion: 0,
+      }).send(rpcRequest()).finally(() => { inFlightSolanaTransactionReads.delete(key); });
+      inFlightSolanaTransactionReads.set(key, read);
+    }
+    // Each caller checks its slot against the shared provider response.
+    const value = await read;
     if (!value || typeof value.slot !== "bigint" || (expectedSlot !== undefined && value.slot !== expectedSlot)) {
       throw new ReviewError(503, "The transaction is not available at the expected finalized slot.");
     }

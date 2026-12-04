@@ -177,6 +177,97 @@ test("retries incomplete finalized Jupiter transactions while keeping readable c
   }
 });
 
+test("shares active Solana transaction reads without sharing caller slot checks", async t => {
+  const { openingTransaction, settlementTransaction, market } = row.jupiter;
+  const otherSignature = foreign.jupiter.settlementTransaction;
+  const primary = "solana-rpc.publicnode.com", alternate = "api.mainnet-beta.solana.com";
+  const opening = jupiterTransaction(openingTransaction, market, true);
+  const closing = jupiterTransaction(settlementTransaction, market);
+  const settlementReaders: string[] = [];
+  const otherReaders: string[] = [];
+  let gate: { started: () => void; wait: Promise<void> } | undefined;
+  let primarySlot = closing.slot;
+  let unavailable = false;
+  t.mock.method(globalThis, "fetch", async (input: unknown, init?: RequestInit) => {
+    const host = new URL(String(input)).hostname;
+    const { id, method, params } = JSON.parse(String(init?.body));
+    assert.equal(params[1].commitment ?? "finalized", "finalized");
+    let result: unknown;
+    if (method === "getAccountInfo") result = { context: { slot: 12 }, value: jupiterAccount() };
+    else if (method === "getSignaturesForAddress") {
+      result = [
+        { signature: settlementTransaction, slot: closing.slot, blockTime: closing.blockTime, err: null },
+        { signature: openingTransaction, slot: opening.slot, blockTime: opening.blockTime, err: null },
+      ];
+    } else {
+      assert.equal(method, "getTransaction");
+      assert.equal(params[1].encoding, "jsonParsed");
+      assert.equal(Number(params[1].maxSupportedTransactionVersion), 0);
+      if (params[0] === settlementTransaction) {
+        settlementReaders.push(host);
+        gate?.started();
+        await gate?.wait;
+        if (unavailable) return new Response(null, { status: 503 });
+        result = { ...closing, slot: host === primary ? primarySlot : closing.slot };
+      } else if (params[0] === openingTransaction) result = opening;
+      else {
+        assert.equal(params[0], otherSignature);
+        otherReaders.push(host);
+        result = jupiterTransaction(otherSignature, foreign.jupiter.market);
+      }
+    }
+    return Response.json({ jsonrpc: "2.0", id, result });
+  });
+
+  const pinned = () => replayJupiter(pair, undefined, row.jupiter);
+  const pause = () => {
+    const started = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    gate = { started: started.resolve, wait: release.promise };
+    settlementReaders.length = 0;
+    return { started: started.promise, release: release.resolve };
+  };
+  const successful = pause();
+  const first = pinned();
+  await successful.started;
+  const concurrent = Promise.all([first, pinned(),
+    assert.rejects(replayJupiter(pair, otherSignature, row.jupiter), { status: 422 })]);
+  await setImmediate();
+  successful.release();
+  const [proof, shared] = await concurrent;
+  assert.equal(proof?.outcome, "UP");
+  assert.deepEqual(shared, proof);
+  assert.deepEqual(settlementReaders, [primary]);
+  assert.deepEqual(otherReaders, [primary]);
+  assert.deepEqual(await pinned(), proof);
+  assert.deepEqual(settlementReaders, [primary, primary]);
+
+  primarySlot = 11;
+  const differentSlot = pause();
+  const wrongPinned = assert.rejects(pinned(), { status: 422 });
+  await differentSlot.started;
+  const discovered = replayJupiter(pair);
+  await setImmediate();
+  differentSlot.release();
+  await wrongPinned;
+  assert.deepEqual(await discovered, proof);
+  assert.deepEqual(settlementReaders, [primary, alternate]);
+
+  primarySlot = closing.slot;
+  unavailable = true;
+  const failing = pause();
+  const failed = assert.rejects(pinned(), { status: 503 });
+  await failing.started;
+  const sharedFailure = assert.rejects(pinned(), { status: 503 });
+  failing.release();
+  await Promise.all([failed, sharedFailure]);
+  assert.deepEqual(settlementReaders, [primary, alternate]);
+
+  unavailable = false;
+  assert.deepEqual(await pinned(), proof);
+  assert.deepEqual(settlementReaders, [primary, alternate, primary]);
+});
+
 test("tries the other Solana node when a finalized account or market history is stale", async t => {
   const { openingTransaction, settlementTransaction, market } = row.jupiter;
   const transactions = new Map([
