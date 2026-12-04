@@ -254,16 +254,21 @@ async function findJupiterMarket(opensAt: number): Promise<ForecastPair["jupiter
   }).send(rpcRequest())).map(({ pubkey }) => pubkey);
 
   const now = Math.floor(Date.now() / 1_000);
+  const closed = now >= opensAt + 900;
   const sources = [() => search(mainnetRpc)];
-  if (now >= opensAt - 300 && now < opensAt + 900) {
+  if (now >= opensAt - 300 && !closed) {
     sources.push(() => catalogCandidates(opensAt, now < opensAt));
   }
   sources.push(() => search(alternateIndex));
   let completed = 0;
   let retryAfter: number | undefined;
-  const confirmedFull = new Set<Address>();
-  const confirmedCompacted = new Set<Address>();
+  let observedMarket: Address | undefined;
+  const eligibleCompacted = new Set<Address>();
   const ambiguous = "Several Jupiter markets match this window. Import the intended Jupiter market link.";
+  function observeMarket(market: Address) {
+    requireProof(observedMarket === undefined || observedMarket === market, ambiguous);
+    observedMarket = market;
+  }
   for (const findCandidates of sources) {
     try {
       const addresses = [...new Set(await findCandidates())];
@@ -277,22 +282,20 @@ async function findJupiterMarket(opensAt: number): Promise<ForecastPair["jupiter
           retryAfter = strongestRpcRetryAfter(retryAfter, error);
           return null;
         })));
-      const matches = candidates.flatMap(account => account && !("compactedSlot" in account) ? [account.market] : []);
+      let market: Address | undefined;
       // A partial source can establish a conflict, while accepting a match requires a complete source.
-      matches.forEach(market => confirmedFull.add(market));
-      requireProof(confirmedFull.size <= 1, ambiguous);
-      if (incomplete) continue;
-      // The finalized account can already be compacted when a full-layout index still lists its address.
-      if (now >= opensAt + 900) {
-        for (const account of candidates) {
-          if (account && "compactedSlot" in account) confirmedCompacted.add(account.market);
+      for (const account of candidates) {
+        if (!account) continue;
+        if ("compactedSlot" in account) {
+          if (!closed) continue;
+          if (!incomplete) eligibleCompacted.add(account.market);
+        } else {
+          market = account.market;
         }
+        observeMarket(account.market);
       }
-      const [market] = matches;
-      if (market !== undefined) {
-        requireProof([...confirmedCompacted].every(candidate => candidate === market), ambiguous);
-        if (!confirmedCompacted.has(market)) return { market };
-      }
+      if (incomplete) continue;
+      if (market !== undefined && !eligibleCompacted.has(market)) return { market };
       completed++;
     } catch (error) {
       if (error instanceof ReviewError && error.status < 500) throw error;
@@ -300,9 +303,9 @@ async function findJupiterMarket(opensAt: number): Promise<ForecastPair["jupiter
     }
   }
   let unavailable = completed < sources.length;
-  if (now >= opensAt + 900) {
+  if (closed) {
     const results = await Promise.allSettled([search(mainnetRpc, true), search(alternateIndex, true)]);
-    const compactedCandidates = new Set(confirmedCompacted);
+    const compactedCandidates = new Set(eligibleCompacted);
     for (const result of results) {
       if (result.status === "fulfilled") {
         result.value.forEach(market => compactedCandidates.add(market));
@@ -315,12 +318,12 @@ async function findJupiterMarket(opensAt: number): Promise<ForecastPair["jupiter
     const [market] = compactedCandidates;
     if (market !== undefined) {
       try {
-        if (!confirmedCompacted.has(market)) {
+        if (!eligibleCompacted.has(market)) {
           const account = await readJupiterMarket(market);
           requireProof("compactedSlot" in account && account.opensAt === opensAt,
             "The closed Jupiter Forecast candidate does not match this window. Import the intended Jupiter market link.");
         }
-        requireProof(confirmedFull.size === 0 || confirmedFull.has(market), ambiguous);
+        observeMarket(market);
         return { market, compacted: true, ...(retryAfter === undefined ? {} : { indexRetryAt: Date.now() + retryAfter * 1_000 }) };
       } catch (error) {
         if (error instanceof ReviewError && error.status < 500) throw error;
@@ -330,7 +333,7 @@ async function findJupiterMarket(opensAt: number): Promise<ForecastPair["jupiter
     }
   }
   if (unavailable) {
-    const guidance = completed === 0 && now >= opensAt + 900
+    const guidance = completed === 0 && closed
       ? " Paste the Jupiter Forecast market link for the same window." : "";
     throw new ReviewError(503, `Jupiter Forecast market lookup is temporarily unavailable.${guidance}`, retryAfter);
   }

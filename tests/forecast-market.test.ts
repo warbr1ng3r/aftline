@@ -869,6 +869,17 @@ test("finds a compacted candidate only for an exact closed Polymarket window", a
   beforeCompaction = jupiterAccount(opensAt);
   value = closedMarket.value;
   assert.deepEqual((await importForecastPair(link)).jupiter, { market, compacted: true, indexRetryAt: now + 97_000 });
+
+  alternateFullMarkets = [otherMarket];
+  lookups.length = 0;
+  accountReads = 0;
+  await assert.rejects(importForecastPair(link), { status: 422, message: /Several Jupiter markets/ });
+  assert.deepEqual(lookups, [676, 676]);
+  assert.equal(accountReads, 4);
+
+  alternateFullMarkets = [];
+  compactedIndexes = [23, 61];
+  await assert.rejects(importForecastPair(link), { status: 503, retryAfter: 97 });
 });
 
 test("uses the live or upcoming Jupiter catalog for hints when the primary index is empty", async t => {
