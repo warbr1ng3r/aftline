@@ -248,13 +248,38 @@ export async function readJupiterMarket(market: Address, {
     ? { ...snapshot, settlementRetryAfter: retryAfter } : snapshot;
 }
 
-async function catalogCandidates(opensAt: number, upcoming: boolean): Promise<Address[]> {
+// Healthy latency seen on 2026-12-04 from one development machine, 24 samples each: public Solana index 113–216 ms (median 125),
+// Jupiter catalog 204–535 ms (median 316). Exceeding a budget cuts the source off and counts it as failed, so the margins
+// (about 2.3x and 3.7x the maximum) are deliberately wider than a hedge would need.
+const indexBudgetMs = 500;
+const catalogBudgetMs = 2_000;
+
+// A caller that gives up on a discovery request aborts it early; the request's own timeout stays the outer bound.
+function withCaller(timeout: AbortSignal, caller?: AbortSignal) {
+  return caller ? AbortSignal.any([caller, timeout]) : timeout;
+}
+
+// A source still unanswered when its budget expires is aborted and settles as failed, exactly as it does
+// today when its own timeout fires: within the budget nothing changes, and every outcome is one today's
+// loop already produces for a source failing at that moment. The timer's expiry is the single boundary.
+async function withinBudget<T>(budgetMs: number | undefined, read: (signal?: AbortSignal) => Promise<T>): Promise<T> {
+  if (budgetMs === undefined) return read();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), budgetMs);
+  try {
+    return await read(controller.signal);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function catalogCandidates(opensAt: number, upcoming: boolean, signal?: AbortSignal): Promise<Address[]> {
   const query = new URLSearchParams({
     provider: "bisonfi", category: "crypto", tag: "15m", includeMarkets: "true", sortBy: "beginAt",
     filter: upcoming ? "upcoming" : "live", sortDirection: upcoming ? "asc" : "desc", start: "0", end: "15",
   });
   const response = await fetch(`https://lite-api.jup.ag/prediction/v1/events?${query}`, {
-    cache: "no-store", signal: AbortSignal.timeout(4_000),
+    cache: "no-store", signal: withCaller(AbortSignal.timeout(4_000), signal),
   });
   if (!response.ok) {
     const retryAfter = serviceRetryAfter(response.status, response.headers);
@@ -273,7 +298,7 @@ async function findJupiterMarket(opensAt: number): Promise<ForecastPair["jupiter
   const filter = (offset: bigint, bytes: Buffer) => ({
     memcmp: { offset, bytes: base58.decode(bytes) as Base58EncodedBytes, encoding: "base58" as const },
   });
-  const search = async (rpc: typeof mainnetRpc, compacted = false) => (await rpc.getProgramAccounts(forecastIssuer, {
+  const search = async (rpc: typeof mainnetRpc, compacted = false, signal?: AbortSignal) => (await rpc.getProgramAccounts(forecastIssuer, {
     commitment: "finalized", encoding: "base64", withContext: false, dataSlice: { offset: 0, length: 0 },
     filters: [
       { dataSize: compacted ? 35n : 676n },
@@ -281,15 +306,18 @@ async function findJupiterMarket(opensAt: number): Promise<ForecastPair["jupiter
       filter(9n, time),
       ...(compacted ? [] : [filter(22n, Buffer.from(spotFeed, "hex"))]),
     ],
-  }).send(rpcRequest())).map(({ pubkey }) => pubkey);
+  }).send({ abortSignal: withCaller(rpcRequest().abortSignal, signal) })).map(({ pubkey }) => pubkey);
 
   const now = Math.floor(Date.now() / 1_000);
   const closed = now >= opensAt + 900;
-  const sources = [() => search(mainnetRpc)];
+  const sources: [findCandidates: (signal?: AbortSignal) => Promise<Address[]>, budgetMs?: number][] = [
+    [signal => search(mainnetRpc, false, signal), indexBudgetMs],
+  ];
   if (now >= opensAt - 300 && !closed) {
-    sources.push(() => catalogCandidates(opensAt, now < opensAt));
+    sources.push([signal => catalogCandidates(opensAt, now < opensAt, signal), catalogBudgetMs]);
   }
-  sources.push(() => search(alternateIndex));
+  // Nothing is left to fall back to, so the last source is never cut off.
+  sources.push([() => search(alternateIndex)]);
   let completed = 0;
   let retryAfter: number | undefined;
   let observedMarket: Address | undefined;
@@ -299,9 +327,9 @@ async function findJupiterMarket(opensAt: number): Promise<ForecastPair["jupiter
     requireProof(observedMarket === undefined || observedMarket === market, ambiguous);
     observedMarket = market;
   }
-  for (const findCandidates of sources) {
+  for (const [findCandidates, budgetMs] of sources) {
     try {
-      const addresses = [...new Set(await findCandidates())];
+      const addresses = [...new Set(await withinBudget(budgetMs, findCandidates))];
       let incomplete = false;
       const candidates = await Promise.all(addresses.map(market => readJupiterMarket(market)
         .then(account => account.opensAt === opensAt ? account : null)
