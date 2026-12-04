@@ -25,6 +25,7 @@ const payoutTopic = "0xe560c1a2847d4cf2e66de11fe592605556989449f38cc3ab96e2e287d
 
 const readMode = () => readFileSync(modeFile, "utf8");
 const capturedRecords = new Map(captured.captured.map(({ method, param, result }) => [JSON.stringify([method, param]), result]));
+const capturedOpening = captured.receipt.jupiter.proofs[0].url.split("/").at(-1);
 const capturedPayout = captured.receipt.polymarket.proofs[1].url.split("/").at(-1);
 const capturedPayoutBlock = capturedRecords.get(JSON.stringify(["eth_getTransactionReceipt", capturedPayout])).blockNumber;
 
@@ -41,6 +42,19 @@ async function capturedProofReply(mode, url, options) {
   const { id, method, params } = JSON.parse(String(options?.body));
   const reply = result => Response.json({ jsonrpc: "2.0", id, result });
   const limited = seconds => new Response(null, { status: 429, headers: { "Retry-After": String(seconds) } });
+  if (mode.startsWith("captured-proof-jupiter-") && method === "getAccountInfo" && params[1]?.minContextSlot) {
+    appendFileSync(`${modeFile}.${mode}`, `${url.hostname} bounded account\n`);
+    if (mode === "captured-proof-jupiter-account-conflict") {
+      const account = capturedRecords.get(JSON.stringify([method, params[0]]));
+      return reply({ ...account, value: { ...account.value, owner: "11111111111111111111111111111111" } });
+    }
+    return new Response(null, { status: 503, headers: { "Retry-After": "19" } });
+  }
+  if (mode === "captured-proof-jupiter-split-backoff" && method === "getTransaction" && params[0] === capturedOpening) {
+    appendFileSync(`${modeFile}.${mode}`, `${url.hostname} opening\n`);
+    await delay(150);
+    return limited(url.hostname === "solana-rpc.publicnode.com" ? 61 : 37);
+  }
   if (mode.startsWith("captured-proof-block-count-") && method === "eth_getBlockByNumber") {
     appendFileSync(`${modeFile}.${mode}`, `${url.hostname} ${params[0]} ${params[1]}\n`);
     await delay(80);

@@ -139,6 +139,55 @@ test("keeps the verified Jupiter result while the pinned Polygon payout RPC is u
   }
 });
 
+test("keeps the longest Jupiter backoff when a pinned opening and bounded account read both fail", async ({ browser, request, pinnedServer }) => {
+  const { base, mode } = pinnedServer;
+  const api = new URL(capture.path, base);
+  const comparison = new URL(`/compare${api.search}`, base);
+  comparison.searchParams.set("side", "DOWN");
+  const receipt = comparison.searchParams.get("receipt");
+  const context = await browser.newContext({ javaScriptEnabled: false });
+  try {
+    const page = await context.newPage();
+    const fault = "captured-proof-jupiter-split-backoff";
+    await writeFile(mode, fault);
+    const [, json] = await Promise.all([page.goto(comparison.href), request.get(api.href)]);
+    expect(json.status()).toBe(503);
+    expect(json.headers()["retry-after"]).toBe("61");
+    const jupiter = page.getByRole("region", { name: "Jupiter Forecast", exact: true });
+    const polygon = page.getByRole("region", { name: "Polymarket", exact: true });
+    await expect(jupiter.getByRole("alert")).toContainText("Try again in 61 seconds.");
+    await expect(jupiter.getByText("Matches finalized payout")).toHaveCount(0);
+    await expect(polygon.getByText("Matches finalized payout")).toBeVisible();
+    await expect(page.getByRole("link", { name: "Open receipt JSON" })).toHaveCount(0);
+    const reads = (await readFile(`${mode}.${fault}`, "utf8")).trim().split("\n");
+    expect(reads.sort()).toEqual(["api.mainnet-beta.solana.com", "solana-rpc.publicnode.com"].flatMap(host =>
+      [`${host} bounded account`, `${host} opening`]));
+    const retry = page.getByRole("link", { name: "Refresh finalized proofs", exact: false });
+    expect(new URL((await retry.getAttribute("href"))!, base).searchParams.get("receipt")).toBe(receipt);
+    await writeFile(mode, "captured-proof-healthy");
+    await retry.focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByText("Matches finalized payout", { exact: true })).toHaveCount(2);
+    await expect(page.getByRole("button", { name: "Jupiter DOWN", exact: true })).toHaveAttribute("aria-pressed", "true");
+    const recovered = await request.get(api.href);
+    expect(recovered.status()).toBe(200);
+    expect(await recovered.json()).toEqual(capture.receipt);
+
+    await writeFile(mode, "captured-proof-jupiter-account-unavailable");
+    await page.goto(comparison.href);
+    await expect(jupiter.getByRole("alert")).toContainText("Try again in 19 seconds.");
+
+    await writeFile(mode, "captured-proof-jupiter-account-conflict");
+    await page.goto(comparison.href);
+    await expect(jupiter.getByRole("alert")).toContainText("Transaction rejected");
+    await expect(jupiter.getByRole("alert")).toContainText("The address is not a Jupiter Forecast market.");
+    await expect(jupiter.getByText("Matches finalized payout")).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "Open receipt JSON" })).toHaveCount(0);
+  } finally {
+    await context.close();
+  }
+});
+
 test("keeps pinned copies when only Polygon payout is unavailable with a healthy catalog", async ({ browser, page, pinnedServer }) => {
   const { base, mode } = pinnedServer;
   await page.setViewportSize({ width: 320, height: 800 });

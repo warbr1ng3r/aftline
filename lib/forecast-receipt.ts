@@ -8,7 +8,7 @@ import {
   requireProof, solanaRpcs, spotFeed, type ForecastPair,
 } from "./forecast-market";
 import { ReviewError } from "./review-error";
-import { serviceRetryAfter } from "./retry-after";
+import { retryMessage, serviceRetryAfter } from "./retry-after";
 
 export const foreignExamples = {
   jupiter: "qnB7o5479UkwTkX9zT44J5QJtPoVpKHeT5vcyuWH9WfXxo12S2LU7YSBFRW3gSMgQmLiWYVwcygYxpRfKnLydZo",
@@ -325,8 +325,19 @@ export async function replayJupiter(pair: JupiterPair, settlement?: string, jour
     ? solanaTransaction(journal.openingTransaction, { preferredRpc: supplied.rpc }) : undefined;
   // The account check still takes precedence if the opening read fails first.
   void pinnedOpening?.catch(() => undefined);
-  const market = await marketRead;
-  if (!checkJupiterSettlement(market)) return null;
+  let market: JupiterSnapshot;
+  try {
+    market = await marketRead;
+    if (!checkJupiterSettlement(market)) return null;
+  } catch (error) {
+    if (!(error instanceof ReviewError) || error.status !== 503 || !pinnedOpening) throw error;
+    const openingRetryAfter = await pinnedOpening.then(() => undefined, (failure: unknown) =>
+      failure instanceof ReviewError && failure.status === 503 ? failure.retryAfter : undefined);
+    if (openingRetryAfter !== undefined && openingRetryAfter > (error.retryAfter ?? -1)) {
+      throw new ReviewError(error.status, retryMessage(error.message, openingRetryAfter), openingRetryAfter);
+    }
+    throw error;
+  }
   if ("compactedSlot" in market && supplied === undefined && journal === undefined) {
     return replayClosedJupiterHistory(pair, market);
   }
