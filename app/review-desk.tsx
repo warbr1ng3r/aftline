@@ -479,12 +479,12 @@ export default function ReviewDesk({ example, initialMarket, initialAddress }: {
       <section className="panel receipt-lookup" id="open-receipt" aria-labelledby="receipt-lookup-heading">
         <div className="section-lead">
           <h2 id="receipt-lookup-heading">Open a public receipt</h2>
-          <p>Paste a finalized settlement signature or its Solana Explorer devnet link.</p>
+          <p>Paste a finalized settlement signature or its devnet link from Solana Explorer or Solscan.</p>
         </div>
         <form className="input-row" action="/receipts" method="get" onSubmit={openReceipt}>
-          <label htmlFor="receipt-input" className="sr-only">Settlement transaction signature or devnet Explorer link</label>
+          <label htmlFor="receipt-input" className="sr-only">Settlement transaction signature or devnet link from Solana Explorer or Solscan</label>
           <input id="receipt-input" name="transaction" ref={restoreReceiptInput} value={lookup} onChange={event => setLookup(event.target.value)}
-            placeholder="Signature or devnet Explorer link" maxLength={maxReceiptInputLength} required />
+            placeholder="Signature or devnet transaction link" maxLength={maxReceiptInputLength} required />
           <button className="secondary" type="submit">Open receipt</button>
         </form>
         {latestSignature && <p className="example-link"><a href={`/receipts/${latestSignature}`}>Open my latest receipt ↗</a></p>}

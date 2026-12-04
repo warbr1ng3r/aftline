@@ -116,7 +116,7 @@ export default async function MarketAuditPage({ searchParams }: {
             ) : (
               <>
                 <p className="notice subtle">No matching resolve transaction was found in the recent market history.</p>
-                <a href="/#open-receipt">Open a receipt by signature or devnet Explorer link ↗</a>
+                <a href="/#open-receipt">Open a receipt with its signature or devnet link ↗</a>
               </>
             )}
           </section>

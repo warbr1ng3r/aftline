@@ -995,10 +995,11 @@ test("opens a different Pyth settlement by signature and verifies its YES outcom
   await expect(page.getByText("YES", { exact: true }).first()).toBeVisible();
 });
 
-test("opens one public receipt from a signature or its devnet Explorer link", async ({ page }) => {
+test("opens one public receipt from a signature or a devnet transaction link", async ({ page }) => {
   const signature = "3SVv91fUVVN2Se5MMpuMq5oLYunKaDm1LNqxktmpCuRcr89wPNDZDdSWVE2fbwwanof6GSF4sBLugf9y4ZefXAYE";
   const receiptPath = `/receipts/${signature}`;
   const explorer = `https://explorer.solana.com/tx/${signature}`;
+  const solscan = `https://solscan.io/tx/${signature}`;
   const opened: string[] = [];
   await page.route(url => url.pathname.startsWith("/receipts/"), route => {
     const path = new URL(route.request().url()).pathname;
@@ -1014,7 +1015,7 @@ test("opens one public receipt from a signature or its devnet Explorer link", as
     explorer,
     `${explorer}?cluster=mainnet-beta`,
     `${explorer}?cluster=devnet&cluster=devnet`,
-    `${explorer.replace("explorer.solana.com", "elsewhere.example")}?cluster=devnet`,
+    `${solscan.replace("solscan.io", "solscan.io.example.com")}?cluster=devnet`,
   ]) {
     await lookup.fill(invalid);
     await open.click();
@@ -1023,7 +1024,7 @@ test("opens one public receipt from a signature or its devnet Explorer link", as
   }
   expect(opened).toEqual([]);
 
-  for (const input of [signature, `${explorer}?cluster=devnet`]) {
+  for (const input of [signature, `${explorer}?cluster=devnet`, `${solscan}?cluster=devnet`]) {
     await page.goto("/#open-receipt");
     await lookup.fill("");
     await page.keyboard.insertText(input);
@@ -1037,7 +1038,7 @@ test("opens one public receipt from a signature or its devnet Explorer link", as
 
 test("opens a public receipt pasted before hydration without editing it again", async ({ page }) => {
   const signature = "3SVv91fUVVN2Se5MMpuMq5oLYunKaDm1LNqxktmpCuRcr89wPNDZDdSWVE2fbwwanof6GSF4sBLugf9y4ZefXAYE";
-  const explorer = `https://explorer.solana.com/tx/${signature}?cluster=devnet`;
+  const solscan = `https://solscan.io/tx/${signature}?cluster=devnet`;
   const receiptPath = `/receipts/${signature}`;
   const releaseScripts = Promise.withResolvers<void>();
   let waitingScripts = 0;
@@ -1059,18 +1060,18 @@ test("opens a public receipt pasted before hydration without editing it again", 
   try {
     await page.goto("/#open-receipt", { waitUntil: "commit" });
     await expect.poll(() => waitingScripts).toBeGreaterThan(0);
-    const lookup = page.getByLabel("Settlement transaction signature or devnet Explorer link", { exact: true });
+    const lookup = page.getByLabel("Settlement transaction signature or devnet link from Solana Explorer or Solscan", { exact: true });
     const opener = page.getByRole("button", { name: "Open receipt", exact: true });
     await lookup.focus();
-    await page.keyboard.insertText(explorer);
-    await expect(lookup).toHaveValue(explorer);
+    await page.keyboard.insertText(solscan);
+    await expect(lookup).toHaveValue(solscan);
     await expect(opener).toBeEnabled();
     const latestReceipt = page.getByRole("link", { name: "Open my latest receipt" });
     await expect(latestReceipt).toHaveCount(0);
 
     releaseScripts.resolve();
     await expect(latestReceipt).toBeVisible({ timeout: 5_000 });
-    await expect(lookup).toHaveValue(explorer);
+    await expect(lookup).toHaveValue(solscan);
     await expect(lookup).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(page).toHaveURL(url => url.pathname === receiptPath);

@@ -12,6 +12,7 @@ import {
   setTransactionMessageLifetimeUsingBlockhash,
 } from "@solana/kit";
 import { evidenceMemo, type BlockEvidence } from "../lib/evidence";
+import idl from "../idl/pm_amm.json";
 import { marketAddress } from "../lib/markets";
 import { findMarketPda } from "../lib/predict-generated/pdas/market";
 import { buildSettlementTransaction, inspectSettlement, readWireTransaction, settlementInstructions, wireTransaction } from "../lib/transaction";
@@ -50,6 +51,18 @@ test("rejects extra instructions and a substituted fee payer", () => {
   assert.equal(compiled.version, "legacy");
   assert.equal(compiled.header.numSignerAccounts, 2);
   assert.throws(() => inspectSettlement(getCompiledTransactionMessageEncoder().encode({ ...compiled, instructions: [] })));
+});
+
+test("rejects a PREDICT claim discriminator even with a settlement-shaped message", () => {
+  const claim = idl.instructions.find(instruction => instruction.name === "claim_winnings");
+  assert.ok(claim);
+  const [resolve, memo] = settlementInstructions(market, authority, "NO", evidence);
+  const transaction = compileTransaction(appendTransactionMessageInstructions(
+    [{ ...resolve, data: Uint8Array.from(claim.discriminator) }, memo],
+    setTransactionMessageLifetimeUsingBlockhash(lifetime, setTransactionMessageFeePayer(authority,
+      createTransactionMessage({ version: "legacy" }))),
+  ));
+  assert.throws(() => inspectSettlement(transaction.messageBytes), { status: 422 });
 });
 
 test("imports an address, a devnet explorer link, or a numeric PREDICT market ID", async () => {

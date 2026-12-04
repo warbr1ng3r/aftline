@@ -38,7 +38,7 @@ test("keeps audit results independent and lets readers recheck only when evidenc
     const transaction = page.getByRole("region", { name: "Evidence in the transaction" });
     const retry = page.getByRole("link", { name: "Recheck this market" });
     const resolve = transaction.getByRole("link", { name: "View the resolve transaction" });
-    const directReceipt = transaction.getByRole("link", { name: "Open a receipt by signature or devnet Explorer link" });
+    const directReceipt = transaction.getByRole("link", { name: "Open a receipt with its signature or devnet link" });
 
     await writeFile(outage, "account");
     await page.goto(`${base}/audit`);
@@ -121,8 +121,14 @@ test("keeps audit results independent and lets readers recheck only when evidenc
     await expect(page.getByRole("heading", { name: "Open a public receipt" })).toBeVisible();
 
     const explorer = `https://explorer.solana.com/tx/${signature}?cluster=devnet`;
+    const solscan = `https://solscan.io/tx/${signature}?cluster=devnet`;
+    const outbound: string[] = [];
+    await page.route(url => url.origin !== base, route => {
+      outbound.push(route.request().url());
+      return route.abort();
+    });
     const receiptPath = `/receipts/${signature}`;
-    const field = page.getByLabel("Settlement transaction signature or devnet Explorer link", { exact: true });
+    const field = page.getByLabel("Settlement transaction signature or devnet link from Solana Explorer or Solscan", { exact: true });
     const nativeLookup = async (value: string) => {
       await field.fill(value);
       const submitted = page.waitForResponse(response => {
@@ -135,25 +141,41 @@ test("keeps audit results independent and lets readers recheck only when evidenc
       return response;
     };
     await expect(page.getByRole("button", { name: "Open receipt", exact: true })).toBeEnabled({ timeout: 2_000 });
-    const invalid = await nativeLookup(explorer.replace("devnet", "mainnet-beta"));
-    expect(invalid.headers().location).toBeUndefined();
-    await expect(page.getByRole("heading", { name: "Invalid receipt lookup" })).toBeVisible();
+    for (const invalid of [
+      solscan.replace("devnet", "mainnet-beta"),
+      `${solscan}&cluster=devnet`,
+      solscan.replace("solscan.io", "solscan.io.example.com"),
+      solscan.replace("/tx/", "/account/"),
+    ]) {
+      const response = await nativeLookup(invalid);
+      expect(response.headers().location).toBeUndefined();
+      await expect(page.getByRole("heading", { name: "Invalid receipt lookup" })).toBeVisible();
+      await page.goto(`${base}/#open-receipt`);
+    }
     const duplicate = new URLSearchParams([["transaction", signature], ["transaction", explorer]]);
     await page.goto(`${base}/receipts?${duplicate}`);
     await expect(page.getByRole("heading", { name: "Invalid receipt lookup" })).toBeVisible();
     await page.getByRole("link", { name: "Back to receipt lookup" }).click();
     await expect(page).toHaveURL(`${base}/#open-receipt`);
 
-    for (const value of [signature, explorer]) {
+    const receipts = [];
+    for (const value of [signature, explorer, solscan]) {
       await page.goto(`${base}/#open-receipt`);
       const redirect = await nativeLookup(value);
       expect(redirect.status()).toBe(307);
       expect(redirect.headers().location).toBe(receiptPath);
       await expect(page).toHaveURL(`${base}${receiptPath}`);
       await expect(page.getByRole("heading", { name: "Settlement confirmed" })).toBeVisible();
+      const json = await request.get(`${base}/api${receiptPath}`);
+      expect(json.status()).toBe(200);
+      const receipt = await json.json();
+      expect(receipt).toMatchObject({ signature, slot: "528724364", observation: { outcome: "NO" }, sourceCheck: "matches" });
+      receipts.push(receipt);
     }
+    expect(receipts.slice(1)).toEqual([receipts[0], receipts[0]]);
     await page.goto(`${base}/receipts`);
     await expect(page).toHaveURL(`${base}/#open-receipt`);
+    expect(outbound).toEqual([]);
 
     await page.goto(url);
     await page.getByRole("link", { name: "AutoCall example" }).click();
