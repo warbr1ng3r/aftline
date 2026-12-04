@@ -378,6 +378,21 @@ function polygonRpc<T>(method: string, params: unknown[], isPending?: (result: T
   return fromRpc(polygonRpcs, url => polygonRequest<T>(url, method, params), "Polygon", isPending);
 }
 
+function observePolygonRead<T>(read: Promise<T>) {
+  return read.catch((error: unknown) => {
+    if (error instanceof ReviewError) {
+      if (error.status !== 503) throw error;
+      return error;
+    }
+    return new ReviewError(503, "The Polygon evidence could not be read.");
+  });
+}
+
+function strongestPolygonFailure(first: ReviewError, ...reads: unknown[]) {
+  return reads.reduce<ReviewError>((strongest, read) =>
+    read instanceof ReviewError && (read.retryAfter ?? -1) > (strongest.retryAfter ?? -1) ? read : strongest, first);
+}
+
 function readablePolygonReceiptLog(log: PolygonLog) {
   return typeof log?.address === "string" && /^0x[0-9a-f]{40}$/i.test(log.address) &&
     Array.isArray(log.topics) && log.topics.every(topic => hasAbiWords(topic, 1)) &&
@@ -465,10 +480,12 @@ async function verifyPolygonReceiptBlocks(receipt: PolygonReceipt, head: Polygon
   const verified = await fromRpc(providers, async url => {
     const finalized = url === head.url ? head : await finalizedPolygonHeadAt(url);
     if (finalized.height < receiptHeight || finalized.height < otherHeight) return false;
-    const receiptLookup = polygonBlockAt(url, receiptHeight);
+    const receiptLookup = observePolygonRead(polygonBlockAt(url, receiptHeight));
     const [receiptBlock, otherBlock] = await Promise.all([
-      receiptLookup, otherHeight === receiptHeight ? receiptLookup : polygonBlockAt(url, otherHeight),
+      receiptLookup, otherHeight === receiptHeight ? receiptLookup : observePolygonRead(polygonBlockAt(url, otherHeight)),
     ]);
+    if (receiptBlock instanceof ReviewError) throw strongestPolygonFailure(receiptBlock, otherBlock);
+    if (otherBlock instanceof ReviewError) throw otherBlock;
     return matchesPolygonBlock(receipt, receiptHeight, receiptBlock) && matchesPolygonBlock(other, otherHeight, otherBlock);
   }, "Polygon", canonical => !canonical);
   if (!verified) throw new ReviewError(503, "The Polygon RPCs have not confirmed the canonical transaction blocks.");
@@ -674,19 +691,14 @@ export function replayPinnedPolymarketForCompare(window: PolygonWindow, transact
 
 async function replayPinnedPolymarketEvidence(window: PolygonWindow, transaction: string, reportTransaction: string,
   allowUnavailablePayout: boolean) {
-  const payoutRead = suppliedPolygonReceipt(transaction);
-  let retryAfter: number | undefined;
   const [payout, report, question] = await Promise.all([
-    allowUnavailablePayout ? payoutRead.catch(error => {
-      if (error instanceof ReviewError && error.status === 503) {
-        retryAfter = error.retryAfter;
-        return null;
-      }
-      throw error;
-    }) : payoutRead,
-    suppliedPolygonReceipt(reportTransaction),
-    polygonQuestion(window),
+    observePolygonRead(suppliedPolygonReceipt(transaction)),
+    observePolygonRead(suppliedPolygonReceipt(reportTransaction)),
+    observePolygonRead(polygonQuestion(window)),
   ]);
+  if (report instanceof ReviewError) throw strongestPolygonFailure(report, payout, question);
+  if (question instanceof ReviewError) throw strongestPolygonFailure(question, payout);
+  if (payout instanceof ReviewError && !allowUnavailablePayout) throw payout;
   // Both transactions can batch unrelated markets. Bind the report to this exact Chainlink question first.
   const reports = polygonEvents(report, polygonReporter, reportTopic).filter(log => log.topics[2] === question);
   requireProof(reports.length > 0, "The Polygon price report is for a different question.");
@@ -696,13 +708,15 @@ async function replayPinnedPolymarketEvidence(window: PolygonWindow, transaction
   requireProof(/^0x01[0-9a-f]{32}0{30}$/.test(condition) && source.transactionHash === report.transactionHash,
     "The transaction does not contain a valid Polymarket condition.");
   const polymarket = { condition, slug: `btc-updown-15m-${window.opensAt}` };
-  if (!payout) {
+  if (payout instanceof ReviewError) {
     readPolymarketPriceReport(source);
-    await Promise.all([
-      verifyPolymarketWindow({ ...window, polymarket }),
-      finalizedPolygonHead().then(head => verifyPolygonReceiptBlocks(report, head)),
+    const [timing, finality] = await Promise.all([
+      observePolygonRead(verifyPolymarketWindow({ ...window, polymarket })),
+      observePolygonRead(finalizedPolygonHead().then(head => verifyPolygonReceiptBlocks(report, head))),
     ]);
-    return { polymarket, evidence: null, retryAfter };
+    if (timing instanceof ReviewError) throw strongestPolygonFailure(timing, finality, payout);
+    if (finality instanceof ReviewError) throw strongestPolygonFailure(finality, payout);
+    return { polymarket, evidence: null, retryAfter: payout.retryAfter };
   }
   const payoutLog = polygonEvent(payout, polygonBinary, payoutTopic, condition);
   requireProof(payoutLog.transactionHash === payout.transactionHash, "The transaction does not contain a valid Polymarket condition.");

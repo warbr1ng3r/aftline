@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { setTimeout as delay } from "node:timers/promises";
+import { setImmediate, setTimeout as delay } from "node:timers/promises";
 import windows from "../app/evidence/btc-windows.json";
 import { forecastExample as pair } from "../lib/forecast-market";
-import { replayPolymarket } from "../lib/forecast-receipt";
+import { replayPinnedPolymarket, replayPinnedPolymarketForCompare, replayPolymarket } from "../lib/forecast-receipt";
 import capture from "./fixtures/forecast-receipt-concurrency.json" with { type: "json" };
 
 const { reportTransaction, settlementTransaction, condition } = windows.find(window => window.opensAt === pair.opensAt)!.polymarket;
@@ -377,4 +377,88 @@ test("keeps archive lookup hints only when the exact payout remains unavailable"
     assert.equal(requests, foreignCalls);
     assert.equal(indexRequests, 1);
   }
+});
+
+test("preserves throttling across pinned Polygon receipts and canonical block reads", async t => {
+  const scope = capture.receipt.window;
+  const [,, report, payout] = new URL(capture.path, "http://localhost").searchParams.get("receipt")!.split(",");
+  const key = (method: string, value: unknown) => JSON.stringify([method, value]);
+  const recorded = new Map(capture.captured.map(entry => [key(entry.method, entry.param), entry.result]));
+  const payoutReceipt = recorded.get(key("eth_getTransactionReceipt", payout));
+  const reportReceipt = recorded.get(key("eth_getTransactionReceipt", report));
+  assert(payoutReceipt && typeof payoutReceipt === "object" && "blockNumber" in payoutReceipt);
+  assert(reportReceipt && typeof reportReceipt === "object" && "blockNumber" in reportReceipt);
+  const primary = "polygon.drpc.org";
+  let fault: "receipts" | "blocks" | "partial" | "missing-report" | "partial-block" | "rejected" | undefined;
+  let rejectedReportReadFinished = false;
+  t.mock.method(globalThis, "fetch", async (input: unknown, init?: RequestInit) => {
+    const { hostname } = new URL(String(input));
+    const { id, method, params } = JSON.parse(String(init?.body));
+    const value = params[0];
+    const reply = (result: unknown) => Response.json({ jsonrpc: "2.0", id, result });
+    const unavailable = () => new Response(null, { status: 503 });
+    const limited = async () => {
+      await setImmediate();
+      if (fault === "rejected") rejectedReportReadFinished = true;
+      return new Response(null, { status: 429, headers: { "Retry-After": hostname === primary ? "23" : "61" } });
+    };
+    if (method === "eth_getTransactionReceipt") {
+      if (value === payout && ["receipts", "partial", "partial-block"].includes(fault ?? "")) return limited();
+      if (value === report && (fault === "receipts" || fault === "missing-report")) return unavailable();
+      if (fault === "rejected") {
+        if (value === payout) return reply({ ...payoutReceipt, status: "0x0" });
+        return limited();
+      }
+    }
+    if (method === "eth_getBlockByNumber") {
+      if (fault === "blocks" && value === payoutReceipt.blockNumber) return unavailable();
+      if (fault === "blocks" && value === reportReceipt.blockNumber) return limited();
+      if (fault === "partial-block" && value === reportReceipt.blockNumber) return unavailable();
+    }
+    const result = recorded.get(key(method, value));
+    assert.notEqual(result, undefined, `Unexpected ${method} read`);
+    return reply(result);
+  });
+
+  const strict = () => replayPinnedPolymarket(scope, payout, report);
+  const partial = () => replayPinnedPolymarketForCompare(scope, payout, report);
+  const drain = async () => {
+    // Let both queued provider replies finish before switching the RPC fixture.
+    for (let turn = 0; turn < 3; turn++) await setImmediate();
+  };
+  for (const [label, mode, read] of [
+    ["strict output when both receipts are unavailable", "receipts", strict],
+    ["partial output when both receipts are unavailable", "receipts", partial],
+    ["strict output when neither canonical block can be read", "blocks", strict],
+    ["partial output when the report block cannot be authenticated", "partial-block", partial],
+  ] as const) {
+    await t.test(label, async () => {
+      fault = mode;
+      try {
+        await assert.rejects(read(), { status: 503, retryAfter: 61 });
+      } finally {
+        await drain();
+      }
+    });
+  }
+
+  fault = "rejected";
+  await assert.rejects(strict(), { status: 422, message: "The Polygon transaction did not succeed.", retryAfter: undefined });
+  assert.equal(rejectedReportReadFinished, false);
+  await drain();
+
+  fault = "missing-report";
+  await assert.rejects(partial(), { status: 503, retryAfter: undefined });
+
+  fault = "partial";
+  assert.deepEqual(await partial(), {
+    polymarket: { condition: capture.receipt.polymarket.condition, slug: capture.receipt.polymarket.slug },
+    evidence: null, retryAfter: 61,
+  });
+
+  fault = undefined;
+  const recovered = await strict();
+  assert.equal(recovered.evidence?.outcome, capture.receipt.polymarket.outcome);
+  assert.deepEqual(recovered.evidence?.records, capture.receipt.polymarket.proofs);
+  assert.deepEqual(await partial(), recovered);
 });
