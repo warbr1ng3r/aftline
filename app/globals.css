@@ -225,6 +225,7 @@ legend { font-size: .87rem; font-weight: 650; margin-bottom: .45rem; }
 .example-link { margin: .85rem 0 0; font-size: .88rem; font-weight: 650; }
 .receipt-lookup { scroll-margin-top: 1rem; }
 .receipt-shell:has(> .receipt-summary) { container: receipt / inline-size; }
+#receipt-error, #receipt-pending { hyphens: auto; overflow-wrap: anywhere; }
 .receipt-shell .panel > a, .receipt-shell .panel > p > a { display: inline-block; margin-top: .55rem; font-size: .875rem; }
 .receipt-summary { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
 .receipt-summary > div:first-child { min-width: 0; }

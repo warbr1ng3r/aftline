@@ -64,6 +64,14 @@ test("preserves shared PREDICT receipt errors across the HTML and JSON routes", 
     const context = await browser.newContext({ javaScriptEnabled: false, viewport: { width: 320, height: 800 } });
     try {
       const page = await context.newPage();
+      async function expectReceiptToFitLargeText() {
+        expect(await page.evaluate(() => {
+          const root = document.documentElement;
+          root.style.fontSize = "32px";
+          return root.scrollWidth <= root.clientWidth;
+        })).toBe(true);
+      }
+
       await writeFile(modeFile, "transport-native");
       await page.goto(routes.html);
       const retry = page.getByRole("link", { name: "Retry this receipt", exact: false });
@@ -72,6 +80,7 @@ test("preserves shared PREDICT receipt errors across the HTML and JSON routes", 
       await retry.focus();
       await page.keyboard.press("Enter");
       await expect(page.getByText("The finalized resolver and Pyth account snapshot is temporarily unavailable.")).toBeVisible();
+      await expectReceiptToFitLargeText();
       expect(await readFile(`${modeFile}.oracle-native.settlement`, "utf8")).toBe("1\n");
       await expect(page.getByText("Finalized on Solana")).toHaveCount(0);
       await expect(page.getByRole("link", { name: "Open machine-readable receipt" })).toHaveCount(0);
@@ -96,6 +105,7 @@ test("preserves shared PREDICT receipt errors across the HTML and JSON routes", 
       await page.keyboard.press("Enter");
       await expect(page).toHaveURL(routes.html);
       await expect(page.getByRole("heading", { name: "Settlement confirmed" })).toBeVisible();
+      await expectReceiptToFitLargeText();
       await expect(page.getByRole("button", { name: /connect wallet/i })).toHaveCount(0);
       await expect(page.getByRole("link", { name: "Open receipt link", exact: true })).toHaveAttribute("href", path);
       const json = await request.get(routes.json);
@@ -109,6 +119,7 @@ test("preserves shared PREDICT receipt errors across the HTML and JSON routes", 
       for (const invalid of ["invalid", ` ${signature}`, `${signature.slice(0, -1)}0`]) {
         await page.goto(`${base}/receipts/${encodeURIComponent(invalid)}`);
         await expect(page.getByText("Invalid Solana transaction signature.")).toBeVisible();
+        await expectReceiptToFitLargeText();
         await expect(explorer).toHaveCount(0);
         await expect(retry).toHaveCount(0);
       }
