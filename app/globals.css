@@ -304,7 +304,7 @@ legend { font-size: .87rem; font-weight: 650; margin-bottom: .45rem; }
 .strip-data strong { font-size: .85rem; }
 .live-status { color: var(--accent); }
 .pending-status { color: var(--purple); }
-.strip-tools { display: flex; gap: .65rem; align-items: center; justify-self: end; }
+.strip-tools { display: flex; flex-wrap: wrap; gap: .65rem; align-items: center; justify-self: end; }
 .strip-tools button { font-size: .77rem; padding: .42rem .64rem; }
 .window-clock { color: var(--muted); font-size: .76rem; white-space: nowrap; }
 .window-clock strong { color: var(--text); }

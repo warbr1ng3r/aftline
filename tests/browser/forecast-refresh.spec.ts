@@ -120,6 +120,32 @@ test("rechecks an unverified window when its tab returns after the polling deadl
   expect(refreshes).toBe(1);
 });
 
+test("keeps a position changed after opening a shared link through a manual proof refresh", async ({ page, settlementServer }) => {
+  const { base, outage } = settlementServer;
+  await page.setViewportSize({ width: 320, height: 800 });
+  await page.clock.install({ time: new Date("2026-12-03T16:30:01Z") });
+  const url = `${base}/compare?recheck=1&side=DOWN`;
+  await page.goto(url);
+
+  const up = page.getByRole("button", { name: "Jupiter UP", exact: true });
+  const down = page.getByRole("button", { name: "Jupiter DOWN", exact: true });
+  await expect(down).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByText("Awaiting proof", { exact: true })).toBeVisible();
+  await up.click();
+  await expect(up).toHaveAttribute("aria-pressed", "true");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+
+  await rm(outage);
+  await Promise.all([
+    page.waitForRequest(isRecheckRefresh, { timeout: 5_000 }),
+    page.getByRole("link", { name: "Refresh finalized proofs" }).click(),
+  ]);
+  await expect(page.getByText("Payouts verified", { exact: true })).toBeVisible({ timeout: 35_000 });
+  await expect(up).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByText("2 of 2 positions pay out")).toBeVisible();
+  expect(page.url()).toBe(url);
+});
+
 test("rechecks a journal window through finalized records while market and history indexes are unavailable", async ({ page, settlementServer }) => {
   const { base, outage } = settlementServer;
   await writeFile(`${outage}.indexes`, "");

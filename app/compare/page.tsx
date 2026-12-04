@@ -177,6 +177,7 @@ export default async function ComparePage({ searchParams }: {
   const cleanLink = shareUrl(link, { reverse, side });
   const recheckLink = shareUrl(link, { reverse, recheck: true, side });
   const retryLink = recheck ? recheckLink : cleanLink;
+  const waiting = !outcomes && !testing && !rule.conflict && !sol.rejected && !poly.rejected;
   const receiptPath = shareUrl(link, { reverse, recheck });
   const comparisonPath = testing || !scope ? undefined : shareUrl(
     link !== undefined ? `https://jup.ag/prediction/BISON-${scope.jupiter.market}` : undefined,
@@ -211,7 +212,7 @@ export default async function ComparePage({ searchParams }: {
           <strong className={["Payouts verified", "Live window"].includes(mode) ? "live-status" : "pending-status"}>{mode}</strong></div>
         <div className="strip-tools">
           <WindowClock opensAt={scope.opensAt} closesAt={scope.closesAt} serverTime={now}
-            waiting={!outcomes && !testing && !rule.conflict && !sol.rejected && !poly.rejected} />
+            waiting={waiting} manualRetryHref={closed && waiting ? retryLink : undefined} />
           {!testing && <CopyLink key={receiptPath} path={receiptPath} />}
         </div>
       </section>
@@ -241,7 +242,7 @@ export default async function ComparePage({ searchParams }: {
         <VenueCard name="Polymarket" chain="POLYGON MAINNET" result={poly} closed={closed}
           marketUrl={`https://polymarket.com/event/${scope.polymarket.slug}`} />
       </div>
-      {!outcomes && closed && <p className="refresh-proofs"><a href={retryLink}>Refresh finalized proofs ↗</a></p>}
+      {!outcomes && closed && !waiting && <p className="refresh-proofs"><a href={retryLink}>Refresh finalized proofs ↗</a></p>}
       {closed && <section className="panel terminal-advanced" aria-labelledby="check-foreign-transaction">
         <h2 id="check-foreign-transaction">Check a settlement transaction</h2>
         <div className="transaction-grid">
