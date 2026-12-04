@@ -3,6 +3,33 @@ import windows from "../../app/evidence/btc-windows.json" with { type: "json" };
 
 test.use({ javaScriptEnabled: false, viewport: { width: 320, height: 800 } });
 
+test("opens the current BTC comparison from the walkthrough by keyboard", async ({ page }) => {
+  await page.goto("/walkthrough");
+  const live = page.getByRole("link", { name: "Open live BTC window", exact: true });
+  await expect(live).toHaveAttribute("href", "/compare?live=1", { timeout: 3_000 });
+  await live.focus();
+  await expect(live).toBeInViewport({ ratio: 1 });
+  for (const name of ["Open the $0 + $0 receipt", "Open the recorded live window", "Open all 48 verified windows"]) {
+    await page.keyboard.press("Tab");
+    await expect(page.getByRole("link", { name, exact: true })).toBeFocused();
+  }
+
+  await live.focus();
+  await expect(live).toBeFocused();
+  const requested = new URL("/compare?live=1", page.url());
+  const quarterHour = () => Math.floor(Date.now() / 900_000) * 900;
+  const response = page.waitForResponse(response => response.url() === requested.href);
+  const before = quarterHour();
+  await page.keyboard.press("Enter");
+  const redirect = await response;
+  expect(redirect.status()).toBe(307);
+  expect(redirect.request().method()).toBe("GET");
+  const target = new URL(redirect.headers().location, requested);
+  expect(target.pathname).toBe("/compare");
+  expect([before, quarterHour()].map(start => `https://polymarket.com/event/btc-updown-15m-${start}`))
+    .toContain(target.searchParams.get("market"));
+});
+
 test("opens the exact two walkthrough receipts by keyboard without JavaScript", async ({ page }) => {
   const jsonPath = "/api/forecast/receipt";
   await page.route(url => url.pathname === jsonPath, route => route.fulfill({ json: { fixture: true } }));

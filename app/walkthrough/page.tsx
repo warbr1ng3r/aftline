@@ -50,7 +50,8 @@ export default function WalkthroughPage() {
         <a href="/walkthrough.mp4">Open the walkthrough video</a>
       </video>
       <div className="home-actions">
-        <Link className="primary action-link" href="/compare">Open the $0 + $0 receipt</Link>
+        <a className="primary action-link" href="/compare?live=1">Open live BTC window</a>
+        <Link className="secondary action-link" href="/compare">Open the $0 + $0 receipt</Link>
         <Link className="secondary action-link" href={recordedWindow}>Open the recorded live window</Link>
         <Link className="secondary action-link" href="/evidence">Open all 48 verified windows</Link>
       </div>
