@@ -12,6 +12,7 @@ const formatTime = (seconds: number) => new Date(seconds * 1_000).toISOString().
 
 export default async function PublicReceipt({ params }: { params: Promise<{ signature: string }> }) {
   const { signature } = await params;
+  const retryLink = <p><a href={`/receipts/${encodeURIComponent(signature)}`}>Retry this receipt ↗</a></p>;
   let receipt;
   try {
     receipt = await getReceipt(signature);
@@ -23,7 +24,7 @@ export default async function PublicReceipt({ params }: { params: Promise<{ sign
       <section className="panel" aria-labelledby="receipt-error">
         <h1 id="receipt-error">Receipt unavailable</h1>
         <p className="notice error">{error instanceof ReviewError ? error.message : "Could not read the finalized transaction. Try again shortly."}</p>
-        {canRetry && <p><a href={`/receipts/${encodeURIComponent(signature)}`}>Retry this receipt ↗</a></p>}
+        {canRetry && retryLink}
         <p><Link href="/#open-receipt">Open another receipt ↗</Link></p>
       </section>
     </main>;
@@ -37,6 +38,7 @@ export default async function PublicReceipt({ params }: { params: Promise<{ sign
         <h1 id="receipt-pending">Receipt pending</h1>
         <p>Solana has not returned a finalized transaction for this signature.</p>
         <p className="mono full-key">{signature}</p>
+        {retryLink}
         <a href={explorerUrl("tx", signature)} target="_blank" rel="noreferrer">Check on Solana Explorer ↗</a>
         <p><Link href="/#open-receipt">Open another receipt ↗</Link></p>
       </section>
@@ -84,6 +86,7 @@ export default async function PublicReceipt({ params }: { params: Promise<{ sign
           <div><dt>Recalculated outcome</dt><dd><strong>{observation.outcome}</strong></dd></div>
         </dl>
         <p className={receipt.sourceCheck === "matches" ? "notice success" : "notice subtle"}>{sourceLabel}</p>
+        {receipt.sourceCheck === "unavailable" && retryLink}
         <a href={observation.sourceUrl} target="_blank" rel="noreferrer">Inspect the published source ↗</a>
       </section>
       <section className="panel">
