@@ -12,12 +12,18 @@ test("keeps live and saved proof on the first screen when the video is unavailab
 
   const live = page.getByRole("link", { name: "Open live BTC window", exact: true });
   const saved = page.getByRole("link", { name: "Open the $0 + $0 receipt", exact: true });
+  const recorded = page.getByRole("link", { name: "Open the recorded live window", exact: true });
   await expect(live).toBeInViewport({ ratio: 1 });
   await expect(saved).toBeInViewport({ ratio: 1 });
+  await expect(recorded).toBeInViewport({ ratio: 1 });
   await page.getByRole("navigation", { name: "Primary" }).getByRole("link", { name: "Receipts" }).focus();
   await page.keyboard.press("Tab");
   await expect(live).toBeFocused();
   await page.keyboard.press("Tab");
+  await expect(saved).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(recorded).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
   await expect(saved).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/\/compare$/);
@@ -33,6 +39,8 @@ test("opens the current BTC comparison from the walkthrough by keyboard", async 
   await expect(live).toBeInViewport({ ratio: 1 });
   await page.keyboard.press("Tab");
   await expect(page.getByRole("link", { name: "Open the $0 + $0 receipt", exact: true })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("link", { name: "Open the recorded live window", exact: true })).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(page.getByLabel("Aftline product walkthrough")).toBeFocused();
 
