@@ -15,7 +15,11 @@ const divergent = windows.filter(({ jupiter, polymarket }) => jupiter.outcome !=
 const jupiterUp = divergent.filter(({ jupiter }) => jupiter.outcome === "UP").length;
 const retried = windows.filter(window => window.retried).length;
 
-export default function BtcSettlementEvidence() {
+export default async function BtcSettlementEvidence({ searchParams }: {
+  searchParams: Promise<{ view?: string | string[] }>;
+}) {
+  const oppositeOnly = (await searchParams).view === "opposite";
+  const rows = oppositeOnly ? divergent : windows;
   return <main className="shell">
     <header className="intro">
       <h1>BTC settlement evidence</h1>
@@ -30,12 +34,18 @@ export default function BtcSettlementEvidence() {
       <Link className="secondary action-link" href="/compare" prefetch={false}>Jupiter DOWN + Polymarket UP</Link>
       <Link className="secondary action-link" href="/compare?example=reverse" prefetch={false}>Jupiter UP + Polymarket DOWN</Link>
     </div>
+    <nav className="home-actions" aria-label="Journal views">
+      <Link href="/evidence" className={`${oppositeOnly ? "secondary" : "primary"} action-link`}
+        aria-current={oppositeOnly ? undefined : "page"}>All {windows.length} windows</Link>
+      <Link href="/evidence?view=opposite" className={`${oppositeOnly ? "primary" : "secondary"} action-link`}
+        aria-current={oppositeOnly ? "page" : undefined}>{divergent.length} opposite outcomes</Link>
+    </nav>
     <table className="evidence-table" aria-label="Verified BTC settlement windows">
       <thead>
         <tr><th scope="col">Window · UTC</th><th scope="col">Jupiter · Solana</th><th scope="col">Polymarket · Polygon</th></tr>
       </thead>
       <tbody>
-        {windows.map(({ opensAt, jupiter, polymarket }) => {
+        {rows.map(({ opensAt, jupiter, polymarket }) => {
           const market = `https://polymarket.com/event/btc-updown-15m-${opensAt}`;
           const different = jupiter.outcome !== polymarket.outcome;
           return <tr key={opensAt} className={different ? "different-outcomes" : undefined}>
