@@ -134,8 +134,16 @@ function Rules({ ruleSource }: { ruleSource: string }) {
     </div>
     <div className="rule-rows">
       <div className="rule-row rule-labels" aria-hidden="true"><span>Market</span><span>Price input</span><span>At each boundary</span></div>
-      <div className="rule-row"><strong>Jupiter Forecast</strong><span>Chainlink BTC/USD spot</span><span><i className="rule-symbol point" aria-hidden="true" />Spot price</span></div>
-      <div className="rule-row"><strong>Polymarket</strong><span>Chainlink BTC/USD TWAP</span><span><i className="rule-symbol band" aria-hidden="true" />60-second average</span></div>
+      <div className="rule-row">
+        <strong><a href="https://developers.jup.ag/docs/prediction/forecast#markets" target="_blank" rel="noreferrer">Jupiter Forecast rules ↗</a></strong>
+        <span>Chainlink BTC/USD spot</span>
+        <span><i className="rule-symbol point" aria-hidden="true" />Spot price</span>
+      </div>
+      <div className="rule-row">
+        <strong><a href="https://docs.polymarket.com/market-data/realtime-data#twap-prices" target="_blank" rel="noreferrer">Polymarket TWAP docs ↗</a></strong>
+        <span>Chainlink BTC/USD TWAP</span>
+        <span><i className="rule-symbol band" aria-hidden="true" />60-second average</span>
+      </div>
     </div>
     <p className="rule-note">Both contracts pay <b>UP</b> when close ≥ open. The two feeds can move in opposite directions over the same window.</p>
     <p className="rule-source">{ruleSource}</p>
