@@ -18,7 +18,7 @@ test("fits divergent receipt decisions and native links at 200% browser text siz
       await expect(page.getByText(`${count} of 2 positions pay out`)).toBeVisible();
       const share = page.getByRole("link", { name: "Open comparison link", exact: true });
       const json = page.getByRole("link", { name: "Open receipt JSON" });
-      await expect(share).toHaveAttribute("href", `/compare?side=${side}`);
+      await expect(share).toHaveAttribute("href", `/compare?side=${side}#opposing-positions`);
       await expect(json).toHaveAttribute("href", `/api/forecast/receipt?${new URLSearchParams({ market, receipt })}`);
       const geometry = await page.evaluate(() => {
         const payoutCells = [...document.querySelectorAll(".position-check .facts dd")];

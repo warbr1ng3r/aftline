@@ -234,7 +234,7 @@ test("keeps pinned copies when only Polygon payout is unavailable with a healthy
   await page.keyboard.press("Enter");
   await expect(positions.getByRole("button", { name: "Link copied" })).toBeVisible();
   const comparison = new URL(await page.evaluate(() => navigator.clipboard.readText()));
-  expect(comparison.href).toBe(link.href);
+  expect(comparison.href).toBe(`${link.href}#opposing-positions`);
 
   const refresh = strip.getByRole("link", { name: "Refresh finalized proofs" });
   expect(new URL((await refresh.getAttribute("href"))!, base).searchParams.get("receipt")).toBe(receipt);

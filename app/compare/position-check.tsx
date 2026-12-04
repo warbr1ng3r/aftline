@@ -7,6 +7,8 @@ import { CopyLink } from "../receipts/_components/copy-link";
 type Side = "UP" | "DOWN";
 export type PositionProof = Side | "pending" | "unavailable" | "rejected";
 
+const positionAnchor = "opposing-positions";
+
 const proofLabels = {
   pending: "Awaiting payout proof",
   unavailable: "Payout proof unavailable",
@@ -103,13 +105,13 @@ export function PositionCheck({ market, proofs, sharedSide, comparisonPath }: {
 
   const polymarket = jupiter === "UP" ? "DOWN" : "UP";
   const wins = Number(jupiterProof === jupiter) + Number(polymarketProof === polymarket);
-  const sharePath = comparisonPath && `${comparisonPath}${comparisonPath.includes("?") ? "&" : "?"}side=${jupiter}`;
+  const sharePath = comparisonPath && `${comparisonPath}${comparisonPath.includes("?") ? "&" : "?"}side=${jupiter}#${positionAnchor}`;
   const [comparisonRoute, comparisonQuery] = comparisonPath?.split("?") ?? [];
-  const nativeAction = comparisonRoute && `${comparisonRoute}#opposing-positions`;
+  const nativeAction = comparisonRoute && `${comparisonRoute}#${positionAnchor}`;
 
   return <details ref={details} className="position-check" open={expanded} suppressHydrationWarning
     onToggle={event => setExpanded(event.currentTarget.open)}>
-    <summary id="opposing-positions">Check opposing positions</summary>
+    <summary id={positionAnchor}>Check opposing positions</summary>
     <form action={nativeAction} method="get">
       {[...new URLSearchParams(comparisonQuery)].map(([name, value]) => <input key={name} type="hidden" name={name} value={value} />)}
       <div className="choices" role="group" aria-label="Select your Jupiter Forecast side">

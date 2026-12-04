@@ -69,10 +69,10 @@ test("opens only the exact machine-readable proof for saved and imported BTC rec
     const nativeComparison = positions.getByRole("link", { name: "Open comparison link", exact: true });
     const selected = new URLSearchParams(canonical);
     selected.set("side", "UP");
-    await expect(nativeComparison).toHaveAttribute("href", `/compare?${selected}`, { timeout: 3_000 });
+    await expect(nativeComparison).toHaveAttribute("href", `/compare?${selected}#opposing-positions`, { timeout: 3_000 });
     await nativeComparison.focus();
     await saved.keyboard.press("Enter");
-    await expect(saved).toHaveURL(url => url.searchParams.toString() === selected.toString());
+    await expect(saved).toHaveURL(url => url.search === `?${selected}` && url.hash === "#opposing-positions");
     await expect(positions.getByRole("button", { name: "Jupiter UP", exact: true })).toHaveAttribute("aria-pressed", "true");
     await expect(saved.getByLabel("Hypothetical position payouts").locator("dt")).toHaveText(["Jupiter Forecast UP", "Polymarket DOWN"]);
     await expect(saved.getByText("1 of 2 positions pay out")).toBeVisible();

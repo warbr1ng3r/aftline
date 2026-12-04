@@ -52,7 +52,7 @@ test("remembers a position across reloads for its own market", async ({ page }) 
 
 test("shares the chosen sides in the same window with a different browser", async ({ browser, page }) => {
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
-  const receiver = await browser.newContext({ viewport: { width: 320, height: 800 } });
+  const receiver = await browser.newContext({ viewport: { width: 320, height: 568 } });
   try {
     await receiver.grantPermissions(["clipboard-read", "clipboard-write"]);
     const shared = await receiver.newPage();
@@ -70,6 +70,7 @@ test("shares the chosen sides in the same window with a different browser", asyn
       const url = new URL(await page.evaluate(() => navigator.clipboard.readText()));
       expect(url.pathname).toBe("/compare");
       expect(url.searchParams.get("side")).toBe(jupiter);
+      expect(url.hash).toBe("#opposing-positions");
 
       await shared.goto(new URL(path, url).href);
       await shared.getByText("Check opposing positions", { exact: true }).click();
@@ -79,7 +80,7 @@ test("shares the chosen sides in the same window with a different browser", asyn
       await expect(shared.getByRole("region", { name: "Matched UTC window" })).toContainText(interval);
       await expect(shared.getByRole("button", { name: `Jupiter ${jupiter}`, exact: true })).toHaveAttribute("aria-pressed", "true");
       await expect(shared.getByText(`The hypothetical Polymarket position is ${polymarket}.`, { exact: true })).toBeVisible();
-      await expect(shared.getByText("2 of 2 positions pay out")).toBeVisible();
+      await expect(shared.getByText("2 of 2 positions pay out")).toBeInViewport({ ratio: 1 });
       await expect(shared.getByRole("button", { name: /connect wallet/i })).toHaveCount(0);
       expect(await shared.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 
@@ -109,10 +110,11 @@ test("focuses the manual comparison URL when clipboard access is blocked and res
   const fallback = page.getByRole("textbox", { name: "Copy this comparison URL" });
   await copy.focus();
   await page.keyboard.press("Enter");
-  await expect(fallback).toHaveValue(page.url());
+  const sharedUrl = `${page.url()}#opposing-positions`;
+  await expect(fallback).toHaveValue(sharedUrl);
   await expect(fallback).toBeFocused();
   expect(await fallback.evaluate((input: HTMLInputElement) => [input.selectionStart, input.selectionEnd]))
-    .toEqual([0, page.url().length]);
+    .toEqual([0, sharedUrl.length]);
 
   const up = page.getByRole("button", { name: "Jupiter UP", exact: true });
   await up.focus();
@@ -123,7 +125,7 @@ test("focuses the manual comparison URL when clipboard access is blocked and res
   await page.keyboard.press("Enter");
   await up.focus();
   await page.evaluate(() => window.dispatchEvent(new Event("reject-comparison-copy")));
-  await expect(fallback).toHaveValue(page.url());
+  await expect(fallback).toHaveValue(`${page.url()}#opposing-positions`);
   await expect(up).toBeFocused();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
