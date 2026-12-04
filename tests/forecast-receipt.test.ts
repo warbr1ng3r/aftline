@@ -128,6 +128,60 @@ test("tries the other Solana node when a finalized account or market history is 
   await assert.rejects(replayJupiter(pair), { status: 503 });
 });
 
+test("scans past unavailable history candidates and requires the opening transaction's listed slot", async t => {
+  const { openingTransaction, settlementTransaction, market } = row.jupiter;
+  const unavailableAtOpen = foreign.jupiter.openingTransaction;
+  const unavailableAtClose = foreign.jupiter.settlementTransaction;
+  const reads = new Map<string, number>();
+  let openingHistorySlot = 11;
+  let preferredOpeningSlot = 11;
+
+  t.mock.method(globalThis, "fetch", async (input: unknown, init?: RequestInit) => {
+    const preferred = new URL(String(input)).hostname === "solana-rpc.publicnode.com";
+    const { id, method, params } = JSON.parse(String(init?.body));
+    let result: unknown;
+    if (method === "getAccountInfo") {
+      result = { context: { slot: 12 }, value: jupiterAccount() };
+    } else if (method === "getSignaturesForAddress") {
+      result = [
+        { signature: unavailableAtClose, slot: 12, blockTime: pair.closesAt, err: null },
+        { signature: settlementTransaction, slot: 12, blockTime: pair.closesAt, err: null },
+        { signature: openingTransaction, slot: openingHistorySlot, blockTime: pair.opensAt, err: null },
+        { signature: unavailableAtOpen, slot: 9, blockTime: pair.opensAt, err: null },
+      ];
+    } else {
+      assert.equal(method, "getTransaction");
+      const signature = params[0];
+      reads.set(signature, (reads.get(signature) ?? 0) + 1);
+      if (signature === openingTransaction) result = {
+        ...jupiterTransaction(signature, market, true), slot: preferred ? preferredOpeningSlot : 11,
+      };
+      else if (signature === settlementTransaction) result = jupiterTransaction(signature, market);
+      else result = null;
+    }
+    return Response.json({ jsonrpc: "2.0", id, result });
+  });
+
+  const proof = await replayJupiter(pair);
+  assert.equal(proof?.outcome, "UP");
+  assert.equal(proof?.records[0].url, `https://explorer.solana.com/tx/${openingTransaction}`);
+  assert.equal(proof?.records[1].url, `https://explorer.solana.com/tx/${settlementTransaction}`);
+  assert.equal(reads.get(unavailableAtOpen), 2);
+  assert.equal(reads.get(unavailableAtClose), 2);
+
+  reads.clear();
+  preferredOpeningSlot = 10;
+  assert.deepEqual(await replayJupiter(pair), proof);
+  assert.equal(reads.get(openingTransaction), 2);
+
+  reads.clear();
+  preferredOpeningSlot = 11;
+  openingHistorySlot = 10;
+  await assert.rejects(replayJupiter(pair), { status: 503 });
+  assert.equal(reads.get(unavailableAtClose), 2);
+  assert.equal(reads.get(settlementTransaction), 1);
+});
+
 test("verifies the known Polygon report without querying indexed logs", async t => {
   const { reportTransaction, settlementTransaction } = row.polymarket;
   const condition = pair.polymarket.condition;

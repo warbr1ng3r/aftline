@@ -26,13 +26,15 @@ function marketOutcome(open: bigint, close: bigint) {
   return close >= open ? "UP" as const : "DOWN" as const;
 }
 
-async function solanaTransaction(id: string) {
+async function solanaTransaction(id: string, expectedSlot?: bigint) {
   requireProof(isSignature(id), "Enter a valid Solana transaction signature.");
   const tx = await fromRpc(solanaRpcs, async rpc => {
     const value = await rpc.getTransaction(signature(id), {
       commitment: "finalized", encoding: "jsonParsed", maxSupportedTransactionVersion: 0,
     }).send(rpcRequest());
-    if (!value) throw new ReviewError(503, "The transaction is not available at finalized commitment.");
+    if (!value || (expectedSlot !== undefined && value.slot !== expectedSlot)) {
+      throw new ReviewError(503, "The transaction is not available at the expected finalized slot.");
+    }
     return value;
   }, "Solana");
   requireProof(tx.meta && tx.meta.err === null && tx.transaction.signatures[0] === id,
@@ -40,7 +42,9 @@ async function solanaTransaction(id: string) {
   return { ...tx, meta: tx.meta };
 }
 
-function oraclePrice(tx: Awaited<ReturnType<typeof solanaTransaction>>, market: string, boundary: number, instruction: string) {
+type SolanaTransaction = Awaited<ReturnType<typeof solanaTransaction>>;
+
+function oraclePrice(tx: SolanaTransaction, market: string, boundary: number, instruction: string) {
   const calls = tx.transaction.message.instructions;
   const issuerCalls = calls.filter(ix => ix.programId === issuer && "data" in ix);
   const call = issuerCalls[0];
@@ -84,33 +88,48 @@ async function jupiterHistory(rpc: typeof solanaRpcs[number], market: ForecastPa
   }).send(rpcRequest());
 }
 
-async function findJupiterTransactions(rpc: typeof solanaRpcs[number], pair: ForecastPair, closeSlot: bigint) {
+async function findJupiterTransactions(pair: ForecastPair, closeSlot: bigint) {
   const market = pair.jupiter.market;
-  const history: SolanaHistory[number][] = [];
-  let before: string | undefined;
-  for (let page = 0; page < 3; page += 1) {
-    const rows = await jupiterHistory(rpc, market, closeSlot, before);
-    history.push(...rows);
-    const oldest = rows.at(-1);
-    if (!oldest || rows.length < 100 || (oldest.blockTime != null && oldest.blockTime < BigInt(pair.opensAt))) break;
-    before = oldest.signature;
-  }
+  const reads = new Map<string, Promise<SolanaTransaction | undefined>>();
+
   async function find(rows: SolanaHistory[number][], instruction: string) {
+    const tag = anchorTag(instruction);
     for (const row of rows.slice(0, 8)) {
-      const tx = await solanaTransaction(row.signature);
-      if (tx.transaction.message.instructions.some(ix => ix.programId === issuer && "data" in ix &&
+      const key = `${row.signature}:${row.slot}`;
+      let read = reads.get(key);
+      if (!read) {
+        read = solanaTransaction(row.signature, row.slot).catch((error: unknown) => {
+          if (!(error instanceof ReviewError) || error.status !== 503) throw error;
+          return undefined;
+        });
+        reads.set(key, read);
+      }
+      const tx = await read;
+      if (tx?.transaction.message.instructions.some(ix => ix.programId === issuer && "data" in ix &&
           ix.accounts[1] === market &&
-          Buffer.from(base58.encode(ix.data)).subarray(0, 8).equals(anchorTag(instruction)))) return tx;
+          Buffer.from(base58.encode(ix.data)).subarray(0, 8).equals(tag))) return tx;
     }
     throw new ReviewError(503, "The expected Jupiter price transaction has not been found in finalized market history.");
   }
-  const recent = history.filter(row => row.err === null);
-  const opening = recent.filter(row => row.blockTime != null && row.blockTime >= BigInt(pair.opensAt) &&
-    row.blockTime <= BigInt(pair.closesAt)).reverse();
-  return Promise.all([
-    find(opening, openInstruction),
-    find(recent.filter(row => row.slot === closeSlot), closeInstruction),
-  ]);
+
+  return fromRpc(solanaRpcs, async rpc => {
+    const history: SolanaHistory[number][] = [];
+    let before: string | undefined;
+    for (let page = 0; page < 3; page += 1) {
+      const rows = await jupiterHistory(rpc, market, closeSlot, before);
+      history.push(...rows);
+      const oldest = rows.at(-1);
+      if (!oldest || rows.length < 100 || (oldest.blockTime != null && oldest.blockTime < BigInt(pair.opensAt))) break;
+      before = oldest.signature;
+    }
+    const recent = history.filter(row => row.err === null);
+    const opening = recent.filter(row => row.blockTime != null && row.blockTime >= BigInt(pair.opensAt) &&
+      row.blockTime <= BigInt(pair.closesAt)).reverse();
+    return Promise.all([
+      find(opening, openInstruction),
+      find(recent.filter(row => row.slot === closeSlot), closeInstruction),
+    ]);
+  }, "Solana");
 }
 
 export async function replayJupiter(pair: ForecastPair, settlement?: string, journal?: {
@@ -125,7 +144,7 @@ export async function replayJupiter(pair: ForecastPair, settlement?: string, jou
   if (market.settledSlot === 0n) return null;
   const [openTx, detectedClose] = journal && supplied
     ? [await solanaTransaction(journal.openingTransaction), supplied]
-    : await fromRpc(solanaRpcs, rpc => findJupiterTransactions(rpc, pair, market.settledSlot), "Solana");
+    : await findJupiterTransactions(pair, market.settledSlot);
   const closeTx = supplied ?? detectedClose;
   const open = oraclePrice(openTx, jupiter.market, opensAt, openInstruction);
   const close = oraclePrice(closeTx, jupiter.market, closesAt, closeInstruction);
