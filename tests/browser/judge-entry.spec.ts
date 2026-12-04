@@ -8,6 +8,20 @@ async function openByKeyboard(page: Page, link: Locator) {
   await page.keyboard.press("Enter");
 }
 
+test("keeps all primary navigation links in view at the supported minimum width", async ({ page }) => {
+  await page.setViewportSize({ width: 280, height: 568 });
+  await page.goto("/evidence?view=opposite");
+  const nav = page.getByRole("navigation", { name: "Primary" });
+  const compare = nav.getByRole("link", { name: "Compare" });
+  await compare.focus();
+  for (const name of ["PREDICT", "Audit", "Receipts"]) {
+    const link = nav.getByRole("link", { name, exact: true });
+    await expect(link).toBeInViewport({ ratio: 1 });
+    await page.keyboard.press("Tab");
+    await expect(link).toBeFocused();
+  }
+});
+
 test("opens live and verified BTC evidence directly from the landing with a keyboard", async ({ page, request }) => {
   await page.goto("/");
   const hero = page.getByRole("region", { name: "Compare BTC settlement rules" });

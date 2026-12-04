@@ -400,7 +400,7 @@ legend { font-size: .87rem; font-weight: 650; margin-bottom: .45rem; }
 }
 @media (max-width: 700px) {
   .topbar-inner { flex-wrap: wrap; padding-top: .55rem; gap: .55rem; }
-  .topbar nav { display: flex; order: 3; width: 100%; padding: .35rem 0 .60rem; gap: 1.1rem; }
+  .topbar nav { display: flex; flex-wrap: wrap; order: 3; width: 100%; padding: .35rem 0 .60rem; gap: .5rem clamp(.55rem, 4vw, 1.1rem); }
   .terminal-intro, .workspace-heading { align-items: flex-start; flex-direction: column; }
   .home-terminal, .terminal-rules { grid-template-columns: 1fr; }
   .terminal-import .input-row { align-items: stretch; }
