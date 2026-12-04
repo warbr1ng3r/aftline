@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 
 export function WindowClock({ opensAt, closesAt, serverTime, waiting }: {
   opensAt: number;
@@ -12,6 +12,7 @@ export function WindowClock({ opensAt, closesAt, serverTime, waiting }: {
   const router = useRouter();
   const [now, setNow] = useState(serverTime);
   const [refreshing, startTransition] = useTransition();
+  const recheckedAfterDeadline = useRef<number | null>(null);
   useEffect(() => {
     const clock = setInterval(() => setNow(Math.floor(Date.now() / 1_000)), 1_000);
     return () => clearInterval(clock);
@@ -19,16 +20,36 @@ export function WindowClock({ opensAt, closesAt, serverTime, waiting }: {
 
   useEffect(() => {
     if (!waiting || refreshing || serverTime >= closesAt + 300) return;
-    const refresh = () => startTransition(() => router.refresh());
+    let requested = false;
+    const refresh = () => {
+      if (requested || document.visibilityState !== "visible") return;
+      requested = true;
+      startTransition(() => router.refresh());
+    };
     const transition = serverTime < opensAt ? opensAt : closesAt;
-    if (serverTime < transition) {
-      const timer = setTimeout(refresh, Math.max(100, transition * 1_000 - Date.now() + 1_000));
-      return () => clearTimeout(timer);
-    }
-    const timer = setInterval(() => {
-      if (Date.now() < (closesAt + 300) * 1_000 && document.visibilityState === "visible") refresh();
-    }, 12_000);
-    return () => clearInterval(timer);
+    const expiresAt = (closesAt + 300) * 1_000;
+    const refreshBeforeDeadline = () => {
+      if (Date.now() < expiresAt) refresh();
+      else clearTimeout(timer);
+    };
+    const refreshOnReturn = () => {
+      const currentTime = Date.now();
+      if (requested || document.visibilityState !== "visible" || currentTime < transition * 1_000) return;
+      if (currentTime >= expiresAt) {
+        // A hidden tab may have missed the entire polling window.
+        if (recheckedAfterDeadline.current === closesAt) return;
+        recheckedAfterDeadline.current = closesAt;
+      }
+      refresh();
+    };
+    const timer = serverTime < transition
+      ? setTimeout(refreshBeforeDeadline, Math.max(100, transition * 1_000 - Date.now() + 1_000))
+      : setInterval(refreshBeforeDeadline, 12_000);
+    document.addEventListener("visibilitychange", refreshOnReturn);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", refreshOnReturn);
+    };
   }, [router, opensAt, closesAt, serverTime, waiting, refreshing, startTransition]);
 
   const seconds = Math.max(0, (now < opensAt ? opensAt : closesAt) - now);

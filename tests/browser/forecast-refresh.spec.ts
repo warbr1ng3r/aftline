@@ -4,7 +4,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, test as browserTest } from "@playwright/test";
+import { expect, test as browserTest, type Request } from "@playwright/test";
 import windows from "../../app/evidence/btc-windows.json" with { type: "json" };
 
 async function localPort() {
@@ -15,6 +15,12 @@ async function localPort() {
   listener.close();
   await once(listener, "close");
   return address.port;
+}
+
+function isRecheckRefresh(request: Request) {
+  const headers = request.headers();
+  return headers.rsc === "1" && !headers["next-router-prefetch"] &&
+    new URL(request.url()).searchParams.get("recheck") === "1";
 }
 
 const test = browserTest.extend<{ settlementServer: { base: string; outage: string } }>({
@@ -50,10 +56,7 @@ test("holds one refresh during a slow settlement read and recovers with position
   try {
     await page.clock.install({ time: new Date("2026-12-03T16:30:01Z") });
     await page.route(/\/compare\?/, async route => {
-      const request = route.request();
-      const headers = request.headers();
-      if (headers.rsc !== "1" || headers["next-router-prefetch"] ||
-        new URL(request.url()).searchParams.get("recheck") !== "1") return route.continue();
+      if (!isRecheckRefresh(route.request())) return route.continue();
       refreshes++;
       await slowRead.promise;
       await route.continue();
@@ -82,6 +85,39 @@ test("holds one refresh during a slow settlement read and recovers with position
   } finally {
     slowRead.resolve();
   }
+});
+
+test("rechecks an unverified window when its tab returns after the polling deadline", async ({ page, settlementServer }) => {
+  const { base, outage } = settlementServer;
+  await page.clock.install({ time: new Date("2026-12-03T16:30:01Z") });
+  let refreshes = 0;
+  await page.route(/\/compare\?/, async route => {
+    if (isRecheckRefresh(route.request())) refreshes++;
+    await route.continue();
+  });
+  await page.goto(`${base}/compare?recheck=1`);
+
+  const matchedWindow = page.getByRole("region", { name: "Matched UTC window" });
+  await expect(matchedWindow).toContainText("Awaiting proof");
+  const position = page.getByRole("button", { name: "Jupiter UP", exact: true });
+  await position.click();
+  await expect(position).toHaveAttribute("aria-pressed", "true");
+
+  const setVisibility = (value: DocumentVisibilityState) => page.evaluate(state => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: state });
+    document.dispatchEvent(new Event("visibilitychange"));
+  }, value);
+  await setVisibility("hidden");
+  await page.clock.fastForward(310_000);
+  expect(refreshes).toBe(0);
+
+  await rm(outage);
+  await setVisibility("visible");
+  await expect.poll(() => refreshes, { timeout: 2_000 }).toBe(1);
+  await expect(matchedWindow).toContainText("Payouts verified", { timeout: 35_000 });
+  await expect(position).toHaveAttribute("aria-pressed", "true");
+  await page.clock.fastForward(310_000);
+  expect(refreshes).toBe(1);
 });
 
 test("rechecks a journal window through finalized records while market and history indexes are unavailable", async ({ page, settlementServer }) => {
