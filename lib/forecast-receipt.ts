@@ -112,13 +112,19 @@ async function findJupiterTransactions(pair: ForecastPair, closeSlot: bigint) {
   ]);
 }
 
-export async function replayJupiter(pair: ForecastPair, settlement?: string) {
+export async function replayJupiter(pair: ForecastPair, settlement?: string, journal?: {
+  openingTransaction: string;
+  settlementTransaction: string;
+}) {
   const { jupiter, opensAt, closesAt } = pair;
-  const supplied = settlement === undefined ? undefined : await solanaTransaction(settlement);
+  const knownSettlement = settlement ?? journal?.settlementTransaction;
+  const supplied = knownSettlement === undefined ? undefined : await solanaTransaction(knownSettlement);
   if (supplied) oraclePrice(supplied, jupiter.market, closesAt, closeInstruction);
   const market = await readJupiterMarket(jupiter.market, supplied?.slot);
   if (market.settledSlot === 0n) return null;
-  const [openTx, detectedClose] = await findJupiterTransactions(pair, market.settledSlot);
+  const [openTx, detectedClose] = journal && supplied
+    ? [await solanaTransaction(journal.openingTransaction), supplied]
+    : await findJupiterTransactions(pair, market.settledSlot);
   const closeTx = supplied ?? detectedClose;
   const open = oraclePrice(openTx, jupiter.market, opensAt, openInstruction);
   const close = oraclePrice(closeTx, jupiter.market, closesAt, closeInstruction);
@@ -232,7 +238,7 @@ export async function verifyPolymarketWindow(pair: ForecastPair) {
   "The Polygon reporter is not bound to this BTC window and calculation.");
 }
 
-export async function replayPolymarket(pair: ForecastPair, transaction?: string) {
+export async function replayPolymarket(pair: ForecastPair, transaction?: string, reportTransaction?: string) {
   const { polymarket, opensAt, closesAt } = pair;
   const { condition } = polymarket;
   let supplied: PolygonReceipt | undefined;
@@ -247,8 +253,11 @@ export async function replayPolymarket(pair: ForecastPair, transaction?: string)
   const payoutLog = polygonEvent(payout, polygonBinary, payoutTopic, condition);
   const payoutBlock = BigInt(payout.blockNumber);
   requireProof(payoutBlock <= head, "The Polymarket payout has not reached finalized commitment.");
+  if (reportTransaction !== undefined) {
+    requireProof(/^0x[0-9a-f]{64}$/i.test(reportTransaction), "Enter a valid Polygon report transaction hash.");
+  }
   const [reportId, , question] = await Promise.all([
-    findPolygonEvent(polygonReporter, reportTopic, condition, payoutBlock - 128n, payoutBlock),
+    reportTransaction?.toLowerCase() ?? findPolygonEvent(polygonReporter, reportTopic, condition, payoutBlock - 128n, payoutBlock),
     verifyPolymarketWindow(pair),
     polygonRpc<string>("eth_call", [
       { to: polygonReporter, data: `0xefbcb9d5${polygonAsset}${(closesAt - opensAt).toString(16).padStart(64, "0")}${opensAt.toString(16).padStart(64, "0")}` },
@@ -261,8 +270,9 @@ export async function replayPolymarket(pair: ForecastPair, transaction?: string)
   const [open, close, reportedPayout] = words(source.data, 3);
   const outcome = marketOutcome(open, close);
   const up = outcome === "UP" ? 1_000_000n : 0n;
+  const reportBlock = BigInt(report.blockNumber);
   const [offset, count, actualUp, actualDown] = words(payoutLog.data, 4);
-  requireProof(BigInt(report.blockNumber) <= payoutBlock && open > 0n && close > 0n &&
+  requireProof(reportBlock >= payoutBlock - 128n && reportBlock <= payoutBlock && open > 0n && close > 0n &&
     open < (1n << 191n) && close < (1n << 191n) && reportedPayout === up &&
     offset === 32n && count === 2n && actualUp === up && actualDown === 1_000_000n - up,
   "The finalized Polymarket payout does not match the reporter observations.");
