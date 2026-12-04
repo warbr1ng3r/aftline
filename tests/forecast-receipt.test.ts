@@ -534,16 +534,23 @@ test("shares active Solana transaction reads without sharing caller slot checks"
 
 test("tries the other Solana node when a finalized account or market history is stale", async t => {
   const { openingTransaction, settlementTransaction, market } = row.jupiter;
+  const opening = jupiterTransaction(openingTransaction, market, true);
   const transactions = new Map([
-    [openingTransaction, jupiterTransaction(openingTransaction, market, true)],
+    [openingTransaction, opening],
     [settlementTransaction, jupiterTransaction(settlementTransaction, market)],
   ]);
+  const primary = "solana-rpc.publicnode.com";
+  const alternate = "api.mainnet-beta.solana.com";
   let state = "settled";
+  let openingAtReserve: typeof opening | null = opening;
+  const transactionReads: { host: string; signature: string }[] = [];
+  const readersOf = (signature: string) => transactionReads
+    .filter(read => read.signature === signature).map(read => read.host);
   const accountReads: string[] = [];
   const historyReads: string[] = [];
   t.mock.method(globalThis, "fetch", async (input: unknown, init?: RequestInit) => {
     const host = new URL(String(input)).hostname;
-    const preferred = host === "solana-rpc.publicnode.com";
+    const preferred = host === primary;
     const { id, method, params } = JSON.parse(String(init?.body));
     if (state === "offline") return new Response(null, { status: 503 });
     let result: unknown;
@@ -559,14 +566,29 @@ test("tries the other Solana node when a finalized account or market history is 
       ));
     } else {
       assert.equal(method, "getTransaction");
-      result = transactions.get(params[0]);
+      assert.equal(params[1].commitment ?? "finalized", "finalized");
+      const signature = params[0];
+      transactionReads.push({ host, signature });
+      result = !preferred && signature === openingTransaction ? openingAtReserve : transactions.get(signature);
     }
     return Response.json({ jsonrpc: "2.0", id, result });
   });
 
-  assert.equal((await replayJupiter(pair))?.outcome, "UP");
-  assert.deepEqual(accountReads, ["solana-rpc.publicnode.com", "api.mainnet-beta.solana.com"]);
+  const proof = await replayJupiter(pair);
+  assert.equal(proof?.outcome, "UP");
+  assert.deepEqual(accountReads, [primary, alternate]);
   assert.deepEqual(historyReads, accountReads);
+  assert.deepEqual(readersOf(openingTransaction), [alternate]);
+  assert.deepEqual(readersOf(settlementTransaction), [alternate]);
+
+  for (const unavailable of [null, { ...opening, slot: 10 }]) {
+    openingAtReserve = unavailable;
+    transactionReads.length = 0;
+    assert.deepEqual(await replayJupiter(pair), proof);
+    assert.deepEqual(readersOf(openingTransaction), [alternate, primary]);
+    assert.deepEqual(readersOf(settlementTransaction), [alternate]);
+  }
+
   state = "pending";
   assert.equal(await replayJupiter(pair), null);
   state = "offline";

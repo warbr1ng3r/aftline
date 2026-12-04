@@ -190,7 +190,7 @@ async function findJupiterTransactions(pair: JupiterPair, closeSlot: bigint) {
     return time != null && time >= opensAt && time <= closesAt;
   }
 
-  async function find(rows: SolanaHistory[number][], instruction: string,
+  async function find(rpc: typeof solanaRpcs[number], rows: SolanaHistory[number][], instruction: string,
     reads: Map<string, JupiterHistoryRead>) {
     const tag = anchorTag(instruction);
     let retryAfter: number | undefined;
@@ -199,7 +199,7 @@ async function findJupiterTransactions(pair: JupiterPair, closeSlot: bigint) {
       const cached = finalized.get(key) ?? throttled.get(key);
       let read = reads.get(key);
       if (!cached && !read) {
-        read = solanaTransaction(row.signature, { expectedSlot: row.slot }).then(tx => {
+        read = solanaTransaction(row.signature, { expectedSlot: row.slot, preferredRpc: rpc }).then(tx => {
           finalized.set(key, tx);
           return tx;
         }, (error: unknown) => {
@@ -232,8 +232,8 @@ async function findJupiterTransactions(pair: JupiterPair, closeSlot: bigint) {
     // Both scans share unavailable reads only for this provider's history.
     const reads = new Map<string, JupiterHistoryRead>();
     const [openingResult, closingResult] = await Promise.all([
-      find(opening, openInstruction, reads),
-      find(recent.filter(row => row.slot === closeSlot), closeInstruction, reads),
+      find(rpc, opening, openInstruction, reads),
+      find(rpc, recent.filter(row => row.slot === closeSlot), closeInstruction, reads),
     ]);
     if (!openingResult.tx || !closingResult.tx) {
       const hints = [openingResult.retryAfter, closingResult.retryAfter].filter(hint => hint !== undefined);
