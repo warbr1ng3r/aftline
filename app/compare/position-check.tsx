@@ -70,6 +70,7 @@ export function PositionCheck({ market, proofs, sharedSide, comparisonPath, rech
   const jupiterVerified = isSide(jupiterProof);
   const polymarketVerified = isSide(polymarketProof);
   const bothVerified = jupiterVerified && polymarketVerified;
+  const verifiedVenue = jupiterVerified ? "Jupiter Forecast" : "Polymarket";
   const defaultSide = bothVerified && jupiterProof !== polymarketProof ? polymarketProof : "DOWN";
   const [jupiter, setJupiter] = useState<Side>(sharedSide ?? defaultSide);
   const [expanded, setExpanded] = useState(Boolean(sharedSide) || !bothVerified);
@@ -135,7 +136,12 @@ export function PositionCheck({ market, proofs, sharedSide, comparisonPath, rech
     <div aria-live="polite">
       <p>The hypothetical Polymarket position is <strong>{polymarket}</strong>.</p>
       <p>Both pay zero if Jupiter settles <strong>{polymarket}</strong> and Polymarket settles <strong>{jupiter}</strong>.</p>
-      {jupiterVerified !== polymarketVerified && <p>{jupiterVerified ? "Jupiter Forecast" : "Polymarket"} settlement verified.</p>}
+      {jupiterVerified !== polymarketVerified && <p>
+        <a className="text-button" href={jupiterVerified ? "#jupiter-proof" : "#polymarket-proof"}
+          aria-label={`${verifiedVenue} settlement verified. View on-chain evidence`}>
+          {verifiedVenue} settlement verified. <span aria-hidden="true">↓</span>
+        </a>
+      </p>}
       {proofs && <dl className="facts" aria-label="Hypothetical position payouts">
         <div><dt>Jupiter Forecast {jupiter}</dt><dd>{payoutLabel(proofs.jupiter, jupiter)}</dd></div>
         <div><dt>Polymarket {polymarket}</dt><dd>{payoutLabel(proofs.polymarket, polymarket)}</dd></div>

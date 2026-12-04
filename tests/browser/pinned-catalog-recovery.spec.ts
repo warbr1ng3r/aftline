@@ -171,10 +171,21 @@ test("keeps the longest Jupiter backoff when a pinned opening and bounded accoun
     await expect(jupiter.getByRole("alert")).toContainText("Try again in 61 seconds.");
     await expect(jupiter.getByText("Matches finalized payout")).toHaveCount(0);
     await expect(polygon.getByText("Matches finalized payout")).toBeVisible();
-    const verifiedVenue = page.getByText("Polymarket settlement verified.", { exact: true });
+    const verifiedVenue = page.getByRole("link", { name: "Polymarket settlement verified. View on-chain evidence", exact: true });
     await expect(verifiedVenue).toBeInViewport({ ratio: 1 });
+    await expect(page.getByRole("link", { name: "Jupiter Forecast settlement verified. View on-chain evidence" })).toHaveCount(0);
     await expect(page.getByLabel("Hypothetical position payouts").getByText("Payout proof unavailable")).toBeInViewport({ ratio: 1 });
     await expect(page.getByRole("link", { name: "Open receipt JSON" })).toHaveCount(0);
+    const polygonEvidence = new URL(comparison);
+    polygonEvidence.hash = "polymarket-proof";
+    await verifiedVenue.press("Enter");
+    await expect(page).toHaveURL(polygonEvidence.href);
+    await expect(polygon).toBeFocused();
+    for (const proof of capture.receipt.polymarket.proofs) {
+      const link = polygon.getByRole("link", { name: proof.label });
+      await expect(link).toBeInViewport({ ratio: 1 });
+      await expect(link).toHaveAttribute("href", proof.url);
+    }
     const reads = (await readFile(`${mode}.${fault}`, "utf8")).trim().split("\n");
     expect(reads.sort()).toEqual(["api.mainnet-beta.solana.com", "solana-rpc.publicnode.com"].flatMap(host =>
       [`${host} bounded account`, `${host} opening`]));
@@ -184,7 +195,7 @@ test("keeps the longest Jupiter backoff when a pinned opening and bounded accoun
     await retry.focus();
     await page.keyboard.press("Enter");
     await expect(page.getByText("Matches finalized payout", { exact: true })).toHaveCount(2);
-    await expect(page.getByText(/settlement verified\.$/)).toHaveCount(0);
+    await expect(page.getByRole("link", { name: /settlement verified\. View on-chain evidence$/ })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Jupiter DOWN", exact: true })).toHaveAttribute("aria-pressed", "true");
     const recovered = await request.get(api.href);
     expect(recovered.status()).toBe(200);
@@ -470,11 +481,12 @@ test.describe("proof retries without JavaScript", () => {
     await page.goto(url.href);
     const window = page.getByRole("region", { name: "Matched UTC window" });
     const up = page.getByRole("button", { name: "Jupiter UP", exact: true });
-    const verifiedVenue = page.getByText("Jupiter Forecast settlement verified.", { exact: true });
+    const verifiedVenue = page.getByRole("link", { name: "Jupiter Forecast settlement verified. View on-chain evidence", exact: true });
+    const evidenceJump = page.getByRole("link", { name: /settlement verified\. View on-chain evidence$/ });
     await expect(window).toContainText("06:30–06:45");
     await expect(window).toContainText("Live window");
     await expect(up).toBeInViewport({ ratio: 1 });
-    await expect(page.getByText(/settlement verified\.$/)).toHaveCount(0);
+    await expect(evidenceJump).toHaveCount(0);
 
     for (const [label, phase, status] of [
       ["Refresh window status", "partial", "Awaiting proof"],
@@ -501,10 +513,22 @@ test.describe("proof retries without JavaScript", () => {
       await expect(up).toBeInViewport({ ratio: 1 });
       if (phase === "partial") {
         await expect(verifiedVenue).toBeInViewport({ ratio: 1 });
+        await expect(evidenceJump).toHaveCount(1);
         await expect(page.getByLabel("Hypothetical position payouts").getByText("Payout proof unavailable")).toBeInViewport({ ratio: 1 });
         await expect(window.getByRole("link", { name: "Open receipt JSON" })).toHaveCount(0);
+        const jupiterEvidence = new URL(url);
+        jupiterEvidence.hash = "jupiter-proof";
+        await verifiedVenue.press("Enter");
+        await expect(page).toHaveURL(jupiterEvidence.href);
+        const jupiter = page.getByRole("region", { name: "Jupiter Forecast", exact: true });
+        await expect(jupiter).toBeFocused();
+        for (const proof of capture.receipt.jupiter.proofs) {
+          const link = jupiter.getByRole("link", { name: proof.label });
+          await expect(link).toBeInViewport({ ratio: 1 });
+          await expect(link).toHaveAttribute("href", proof.url);
+        }
       } else {
-        await expect(page.getByText(/settlement verified\.$/)).toHaveCount(0);
+        await expect(evidenceJump).toHaveCount(0);
       }
     }
 
