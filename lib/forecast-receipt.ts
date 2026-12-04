@@ -215,10 +215,15 @@ export async function replayJupiter(pair: JupiterPair, settlement?: string, jour
   const knownSettlement = settlement ?? journal?.settlementTransaction;
   const supplied = knownSettlement === undefined ? undefined : await solanaTransaction(knownSettlement);
   if (supplied) oraclePrice(supplied, jupiter.market, closesAt, closeInstruction);
-  const market = await readJupiterMarket(jupiter.market, { minContextSlot: supplied?.slot, preferSettled: true });
+  const marketRead = readJupiterMarket(jupiter.market, { minContextSlot: supplied?.slot, preferSettled: true });
+  const pinnedOpening = settlement === undefined && journal && supplied
+    ? solanaTransaction(journal.openingTransaction, { preferredRpc: supplied.rpc }) : undefined;
+  // The account check still takes precedence if the opening read fails first.
+  void pinnedOpening?.catch(() => undefined);
+  const market = await marketRead;
   if (market.settledSlot === 0n) return null;
   const [openTx, detectedClose] = journal && supplied
-    ? [await solanaTransaction(journal.openingTransaction, { preferredRpc: supplied.rpc }), supplied]
+    ? [await (pinnedOpening ?? solanaTransaction(journal.openingTransaction, { preferredRpc: supplied.rpc })), supplied]
     : await findJupiterTransactions(pair, market.settledSlot);
   const closeTx = supplied ?? detectedClose;
   const open = oraclePrice(openTx, jupiter.market, opensAt, openInstruction);

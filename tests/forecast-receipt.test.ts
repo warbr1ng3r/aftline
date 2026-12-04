@@ -129,6 +129,79 @@ test("verifies known Jupiter transactions while market history is unavailable", 
   assert.equal(historyReads, 1);
 });
 
+test("starts a pinned opening while the finalized Jupiter account is still being read", { timeout: 5_000 }, async t => {
+  const { openingTransaction, settlementTransaction, market } = row.jupiter;
+  const primary = "solana-rpc.publicnode.com", alternate = "api.mainnet-beta.solana.com";
+  const closingStarted = Promise.withResolvers<void>();
+  const releaseClosing = Promise.withResolvers<void>();
+  const accountStarted = Promise.withResolvers<void>();
+  const releaseAccount = Promise.withResolvers<void>();
+  const reads: [string, string, string][] = [];
+  let accountState: "settled" | "pending" | "foreign" = "settled";
+  let openingAvailable = true;
+  t.mock.method(globalThis, "fetch", async (input: unknown, init?: RequestInit) => {
+    const host = new URL(String(input)).hostname;
+    const { id, method, params } = JSON.parse(String(init?.body));
+    reads.push([host, method, params[0]]);
+    assert.equal(params[1].commitment ?? "finalized", "finalized");
+    if (method === "getAccountInfo") assert.equal(Number(params[1].minContextSlot), 12);
+    if (host === primary) return new Response(null, { status: 503 });
+    assert.equal(host, alternate);
+    let result: unknown;
+    if (method === "getAccountInfo") {
+      assert.equal(params[0], market);
+      accountStarted.resolve();
+      await releaseAccount.promise;
+      const account = jupiterAccount(accountState === "pending" ? 0n : 12n);
+      result = { context: { slot: 12 }, value: accountState === "foreign" ? { ...account, owner: foreign.jupiter.market } : account };
+    } else {
+      assert.equal(method, "getTransaction");
+      if (params[0] === settlementTransaction) {
+        closingStarted.resolve();
+        await releaseClosing.promise;
+        result = jupiterTransaction(settlementTransaction, market);
+      } else {
+        assert.equal(params[0], openingTransaction);
+        if (!openingAvailable) return new Response(null, { status: 429, headers: { "Retry-After": "10" } });
+        result = jupiterTransaction(openingTransaction, market, true);
+      }
+    }
+    return Response.json({ jsonrpc: "2.0", id, result });
+  });
+
+  const replay = () => replayJupiter(pair, undefined, row.jupiter);
+  const pending = replay();
+  try {
+    await closingStarted.promise;
+    assert.deepEqual(reads, [[primary, "getTransaction", settlementTransaction], [alternate, "getTransaction", settlementTransaction]]);
+    releaseClosing.resolve();
+    await accountStarted.promise;
+    await setImmediate();
+    assert.deepEqual(reads.filter(read => read[2] === openingTransaction), [[alternate, "getTransaction", openingTransaction]]);
+  } finally {
+    releaseClosing.resolve();
+    releaseAccount.resolve();
+    await pending;
+  }
+  assert.deepEqual(await pending, { outcome: "UP", open, close, records: [
+    { label: "Opening price transaction", url: `https://explorer.solana.com/tx/${openingTransaction}` },
+    { label: "Closing price and outcome transaction", url: `https://explorer.solana.com/tx/${settlementTransaction}` },
+    { label: "Finalized market account", url: `https://explorer.solana.com/address/${market}` },
+  ] });
+  assert.equal(reads.length, 5);
+
+  openingAvailable = false;
+  accountState = "foreign";
+  await assert.rejects(replay(), { status: 422, message: "The address is not a Jupiter Forecast market." });
+  reads.length = 0;
+  await assert.rejects(replayJupiter(pair, settlementTransaction, row.jupiter), { status: 422 });
+  assert.equal(reads.some(read => read[2] === openingTransaction), false);
+  accountState = "pending";
+  assert.equal(await replay(), null);
+  accountState = "settled";
+  await assert.rejects(replay(), { status: 503, retryAfter: 10 });
+});
+
 test("retries incomplete finalized Jupiter transactions while keeping readable contradictions terminal", async t => {
   const { openingTransaction, settlementTransaction, market } = row.jupiter;
   const primary = "solana-rpc.publicnode.com", alternate = "api.mainnet-beta.solana.com";
