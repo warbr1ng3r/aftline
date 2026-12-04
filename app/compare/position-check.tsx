@@ -41,9 +41,12 @@ function syncProofPosition(form: HTMLFormElement | null) {
   return () => form.removeEventListener("formdata", writeSide);
 }
 
-export function PositionProofForm({ children, ...props }: ComponentProps<"form">) {
+export function PositionProofForm({ children, refreshHref, ...props }: ComponentProps<"form"> & { refreshHref?: string }) {
   const side = positionSide(useSearchParams());
-  return <form {...props} ref={syncProofPosition}>
+  const [pathname, query] = refreshHref?.split("?") ?? [];
+  const action = pathname && side ? "/compare/refresh" : pathname || props.action;
+  return <form {...props} action={action} ref={syncProofPosition}>
+    {[...new URLSearchParams(query)].map(([name, value]) => <input key={name} type="hidden" name={name} value={value} />)}
     {side && <input type="hidden" name="side" value={side} />}
     {children}
   </form>;

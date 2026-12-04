@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, useTransition } from "react";
-import { PositionProofLink } from "./position-check";
+import { PositionProofForm } from "./position-check";
 
 export function WindowClock({ opensAt, closesAt, serverTime, waiting, retryAfter, ruleRetryAfter, manualRetryHref }: {
   opensAt: number;
@@ -78,16 +78,19 @@ export function WindowClock({ opensAt, closesAt, serverTime, waiting, retryAfter
   const countdown = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
   if (now >= closesAt) return <>
     <span className="window-clock">Window closed</span>
-    {manualRetryHref && <PositionProofLink className="text-button" href={manualRetryHref} aria-disabled={refreshing} onClick={event => {
-      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    {manualRetryHref && <PositionProofForm refreshHref={manualRetryHref} method="get" onSubmit={event => {
       event.preventDefault();
       refresh();
-    }}>Refresh finalized proofs ↗</PositionProofLink>}
+    }}>
+      <button type="submit" className="text-button" aria-disabled={refreshing}>Refresh finalized proofs ↗</button>
+    </PositionProofForm>}
   </>;
   return <>
     <span className="window-clock">{now < opensAt ? "Opens in" : "Closes in"} <strong>{countdown}</strong></span>
     {manualRetryHref && <noscript>
-      <PositionProofLink className="text-button" href={manualRetryHref}>Refresh window status ↗</PositionProofLink>
+      <PositionProofForm refreshHref={manualRetryHref} method="get">
+        <button type="submit" className="text-button">Refresh window status ↗</button>
+      </PositionProofForm>
     </noscript>}
   </>;
 }

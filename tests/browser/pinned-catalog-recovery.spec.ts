@@ -5,7 +5,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { expect, test as browserTest, type APIResponse } from "@playwright/test";
+import { expect, test as browserTest, type APIResponse, type Locator } from "@playwright/test";
 import { retryAfterSeconds } from "../../lib/retry-after";
 import capture from "../fixtures/forecast-receipt-concurrency.json" with { type: "json" };
 
@@ -59,6 +59,17 @@ const test = browserTest.extend<{ pinnedServer: { base: string; mode: string } }
 
 test.skip(Boolean(process.env.SETTLEMENT_E2E_URL), "Requires an isolated catalog failure fixture");
 
+async function retryTarget(button: Locator) {
+  return new URL(await button.evaluate((element: HTMLButtonElement) => {
+    const form = element.form!;
+    const target = new URL(form.action);
+    const query = new URLSearchParams();
+    for (const [name, value] of new FormData(form)) query.append(name, String(value));
+    target.search = query.toString();
+    return target.href;
+  }));
+}
+
 test("keeps the verified Jupiter result while the pinned Polygon payout RPC is unavailable", async ({ page, pinnedServer }) => {
   const { base, mode } = pinnedServer;
   await page.setViewportSize({ width: 320, height: 800 });
@@ -80,8 +91,9 @@ test("keeps the verified Jupiter result while the pinned Polygon payout RPC is u
   await expect(page.getByTestId("combined-payout")).toHaveCount(0);
   await expect(page.getByText(/of 2 positions pay out/)).toHaveCount(0);
   await expect(page.getByRole("link", { name: /Open receipt JSON/ })).toHaveCount(0);
-  const retryHref = await window.getByRole("link", { name: /Refresh finalized proofs/ }).getAttribute("href");
-  expect(new URL(retryHref!, base).searchParams.get("receipt")).toBe(receipt);
+  const retry = window.getByRole("button", { name: /Refresh finalized proofs/ });
+  const retryUrl = await retryTarget(retry);
+  expect(retryUrl.searchParams.get("receipt")).toBe(receipt);
   const comparisonCopy = page.getByRole("button", { name: "Copy comparison link", exact: true });
   const proofCopy = window.getByRole("button", { name: "Copy proof link", exact: true });
   await expect(comparisonCopy).toHaveCount(1, { timeout: 3_000 });
@@ -110,7 +122,7 @@ test("keeps the verified Jupiter result while the pinned Polygon payout RPC is u
   expect(await json.json()).toEqual({ error: expect.any(String) });
 
   await writeFile(mode, "outage");
-  await page.goto(new URL(retryHref!, base).href);
+  await page.goto(retryUrl.href);
   await expect(window).toContainText("Payouts verified");
   await expect(page.getByText("Matches finalized payout", { exact: true })).toHaveCount(2);
   await expect(window.getByRole("button", { name: "Copy receipt link", exact: true })).toBeVisible();
@@ -162,8 +174,8 @@ test("keeps the longest Jupiter backoff when a pinned opening and bounded accoun
     const reads = (await readFile(`${mode}.${fault}`, "utf8")).trim().split("\n");
     expect(reads.sort()).toEqual(["api.mainnet-beta.solana.com", "solana-rpc.publicnode.com"].flatMap(host =>
       [`${host} bounded account`, `${host} opening`]));
-    const retry = page.getByRole("link", { name: "Refresh finalized proofs", exact: false });
-    expect(new URL((await retry.getAttribute("href"))!, base).searchParams.get("receipt")).toBe(receipt);
+    const retry = page.getByRole("button", { name: "Refresh finalized proofs" });
+    expect((await retryTarget(retry)).searchParams.get("receipt")).toBe(receipt);
     await writeFile(mode, "captured-proof-healthy");
     await retry.focus();
     await page.keyboard.press("Enter");
@@ -236,8 +248,8 @@ test("keeps pinned copies when only Polygon payout is unavailable with a healthy
   const comparison = new URL(await page.evaluate(() => navigator.clipboard.readText()));
   expect(comparison.href).toBe(`${link.href}#opposing-positions`);
 
-  const refresh = strip.getByRole("link", { name: "Refresh finalized proofs" });
-  expect(new URL((await refresh.getAttribute("href"))!, base).searchParams.get("receipt")).toBe(receipt);
+  const refresh = strip.getByRole("button", { name: "Refresh finalized proofs" });
+  expect((await retryTarget(refresh)).searchParams.get("receipt")).toBe(receipt);
   await writeFile(mode, "healthy");
   await refresh.click();
   await expect(strip).toContainText("Payouts verified");
@@ -435,6 +447,53 @@ test("shares a finalized reporter read across receipt routes and retries it afte
 test.describe("proof retries without JavaScript", () => {
   test.use({ javaScriptEnabled: false });
 
+  test("refreshes the same anchored position through close and retries its finalized proofs", async ({ page, pinnedServer }) => {
+    const { base, mode } = pinnedServer;
+    const url = new URL(capture.path, base);
+    url.pathname = "/compare";
+    url.searchParams.set("side", "UP");
+    const requestUrl = url.href;
+    const refreshUrl = `${base}/compare/refresh${url.search}`;
+    url.hash = "opposing-positions";
+    await page.setViewportSize({ width: 320, height: 568 });
+    await writeFile(mode, "captured-proof-manual-live");
+    await page.goto(url.href);
+    const window = page.getByRole("region", { name: "Matched UTC window" });
+    const up = page.getByRole("button", { name: "Jupiter UP", exact: true });
+    await expect(window).toContainText("06:30–06:45");
+    await expect(window).toContainText("Live window");
+    await expect(up).toBeInViewport({ ratio: 1 });
+
+    for (const [label, phase, status] of [
+      ["Refresh window status", "partial", "Awaiting proof"],
+      ["Refresh finalized proofs", "healthy", "Payouts verified"],
+    ]) {
+      await writeFile(mode, `captured-proof-${phase}`);
+      const refresh = window.getByRole("button", { name: label });
+      await refresh.focus();
+      await expect(refresh).toBeFocused();
+      const [response, redirect] = await Promise.all([
+        page.waitForResponse(item => item.request().isNavigationRequest() && item.url() === requestUrl, { timeout: 5_000 }),
+        page.waitForResponse(item => item.request().isNavigationRequest() && item.url() === refreshUrl, { timeout: 5_000 }),
+        page.keyboard.press("Enter"),
+      ]);
+      expect(redirect.request().method()).toBe("GET");
+      expect(redirect.status()).toBe(303);
+      expect(redirect.headers()["cache-control"]).toBe("no-store");
+      expect(redirect.headers().location).toBe(`${url.pathname}${url.search}${url.hash}`);
+      expect(response.request().method()).toBe("GET");
+      expect(response.status()).toBe(200);
+      await expect(page).toHaveURL(url.href);
+      await expect(window).toContainText(status);
+      await expect(up).toHaveAttribute("aria-pressed", "true");
+      await expect(up).toBeInViewport({ ratio: 1 });
+      if (phase === "partial") await expect(window.getByRole("link", { name: "Open receipt JSON" })).toHaveCount(0);
+    }
+
+    await expect(page.getByText("1 of 2 positions pay out")).toBeInViewport({ ratio: 1 });
+    await expect(window.getByRole("link", { name: "Open receipt JSON" })).toHaveAttribute("href", capture.path);
+  });
+
   test("shows the Polygon retry delay once and recovers the same payout", async ({ page, pinnedServer, request }) => {
     const { base, mode } = pinnedServer;
     const jsonUrl = new URL(capture.path, base);
@@ -468,8 +527,8 @@ test.describe("proof retries without JavaScript", () => {
     }
 
     await writeFile(mode, "captured-proof-healthy");
-    const retry = window.getByRole("link", { name: /Refresh finalized proofs/ });
-    await expect(retry).toHaveAttribute("href", `${link.pathname}${link.search}`);
+    const retry = window.getByRole("button", { name: /Refresh finalized proofs/ });
+    expect((await retryTarget(retry)).href).toBe(link.href);
     const [recovered] = await Promise.all([page.waitForNavigation(), retry.click()]);
     expect(recovered?.status()).toBe(200);
     await expect(window).toContainText("Payouts verified");
@@ -509,7 +568,8 @@ test.describe("market closing during Polygon rule verification", () => {
 
   test("opens finalized proofs from the live window without JavaScript", async ({ page, pinnedServer }) => {
     const { base, mode } = pinnedServer;
-    const path = `/compare?${new URLSearchParams({ market, receipt, side: "UP" })}`;
+    const query = new URLSearchParams({ market, receipt, side: "UP" });
+    const path = `/compare?${query}`;
     const window = page.getByRole("region", { name: "Matched UTC window" });
     const verified = page.getByText("Matches finalized payout", { exact: true });
 
@@ -517,8 +577,8 @@ test.describe("market closing during Polygon rule verification", () => {
     await page.goto(`${base}${path}`);
     await expect(window).toContainText("Live window");
     await expect(verified).toHaveCount(0);
-    const refresh = window.getByRole("link", { name: "Refresh window status" });
-    await expect(refresh).toHaveAttribute("href", path, { timeout: 3_000 });
+    const refresh = window.getByRole("button", { name: "Refresh window status" });
+    expect((await retryTarget(refresh)).href).toBe(`${base}/compare/refresh?${query}`);
 
     await writeFile(mode, "outage");
     await refresh.focus();
@@ -526,6 +586,7 @@ test.describe("market closing during Polygon rule verification", () => {
     const request = page.waitForRequest(request => request.isNavigationRequest() && request.url() === `${base}${path}`);
     await page.keyboard.press("Enter");
     expect((await request).method()).toBe("GET");
+    await expect(page).toHaveURL(`${base}${path}#opposing-positions`);
     await expect(window).toContainText("Payouts verified");
     await expect(verified).toHaveCount(2);
     await expect(page.getByRole("button", { name: "Jupiter UP" })).toHaveAttribute("aria-pressed", "true");
@@ -551,8 +612,8 @@ test.describe("market closing during Polygon rule verification", () => {
     const verified = page.getByText("Matches finalized payout", { exact: true });
     await expect(verified).toHaveCount(0);
     await expect(window.getByRole("link", { name: /Open receipt JSON/ })).toHaveCount(0);
-    const refresh = window.getByRole("link", { name: "Refresh window status" });
-    const retry = new URL((await refresh.getAttribute("href"))!, base);
+    const refresh = window.getByRole("button", { name: "Refresh window status" });
+    const retry = await retryTarget(refresh);
     expect(Object.fromEntries(retry.searchParams)).toEqual(Object.fromEntries(url.searchParams));
 
     await writeFile(mode, "captured-proof-healthy");

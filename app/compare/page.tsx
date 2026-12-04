@@ -410,7 +410,9 @@ export default async function ComparePage({ searchParams }: {
         <VenueCard id="polymarket-proof" name="Polymarket" chain="POLYGON MAINNET" result={poly} closed={closed}
           marketUrl={`https://polymarket.com/event/${scope.polymarket.slug}`} />
       </div>
-      {!outcomes && closed && !waiting && !rule.conflict && <p className="refresh-proofs"><PositionProofLink href={retryLink}>Refresh finalized proofs ↗</PositionProofLink></p>}
+      {!outcomes && closed && !waiting && !rule.conflict && <PositionProofForm refreshHref={retryLink} method="get">
+        <p className="refresh-proofs"><button type="submit" className="text-button">Refresh finalized proofs ↗</button></p>
+      </PositionProofForm>}
       {closed && <section className="panel terminal-advanced" aria-labelledby="check-foreign-transaction">
         <h2 id="check-foreign-transaction">Check a settlement transaction</h2>
         <div className="transaction-grid">

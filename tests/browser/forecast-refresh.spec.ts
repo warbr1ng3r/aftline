@@ -122,7 +122,7 @@ test("shows the independently verified position and keeps its selection through 
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 
   await rm(`${outage}.polygon`);
-  await page.getByRole("link", { name: "Refresh finalized proofs" }).click();
+  await page.getByRole("button", { name: "Refresh finalized proofs" }).click();
   await expect(payouts.locator("dd")).toHaveText(["Would pay out", "Would pay out"]);
   await expect(polymarket.getByText("−$13.577265699990011904", { exact: true })).toBeVisible();
   await expect(page.getByText("2 of 2 positions pay out")).toBeVisible();
@@ -219,7 +219,7 @@ test("waits for the RPC retry hint through timers and visibility changes before 
   await expect(page.getByRole("region", { name: "Jupiter Forecast" }).getByRole("alert")).toContainText("Try again in 35 seconds");
   await expect(page.getByRole("region", { name: "Polymarket" }).getByText("Matches finalized payout")).toBeVisible();
   await expect(page.getByTestId("combined-payout")).toHaveCount(0);
-  await expect(page.getByRole("link", { name: "Refresh finalized proofs" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Refresh finalized proofs" })).toBeVisible();
   await expect(position).toHaveAttribute("aria-pressed", "true");
 
   await page.clock.runFor(12_200);
@@ -277,7 +277,7 @@ test("keeps a changed position on manual proof refresh while a long retry hint o
   await rm(throttle);
   const [refreshed] = await Promise.all([
     page.waitForRequest(isRecheckRefresh, { timeout: 5_000 }),
-    page.getByRole("link", { name: "Refresh finalized proofs" }).click(),
+    page.getByRole("button", { name: "Refresh finalized proofs" }).click(),
   ]);
   expect(new URL(refreshed.url()).searchParams.get("side")).toBe("UP");
   await expect(page.getByText("Payouts verified", { exact: true })).toBeVisible({ timeout: 35_000 });
