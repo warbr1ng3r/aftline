@@ -166,26 +166,31 @@ export async function replayJupiter(pair: ForecastPair, settlement?: string, jou
 type PolygonLog = {
   address: string; topics: string[]; data: string; removed?: boolean; transactionHash: string;
 };
-type PolygonReceipt = { transactionHash: string; status: string; blockNumber: string; logs: PolygonLog[] };
+type PolygonReceipt = { transactionHash: string; status: string; blockNumber: string; blockHash: string; logs: PolygonLog[] };
+type PolygonBlock = { number: string; hash: string; transactions: string[] };
+type PolygonFinality = { url: string; height: bigint };
+
+async function polygonRequest<T>(url: string, method: string, params: unknown[]) {
+  const response = await fetch(url, {
+    method: "POST", cache: "no-store", signal: AbortSignal.timeout(8_000),
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+  });
+  if (!response.ok) throw new Error("Polygon RPC refused the request.");
+  const { result } = await response.json() as { result?: T };
+  if (result == null) throw new Error("Polygon RPC did not return finalized evidence.");
+  return result;
+}
 
 function polygonRpc<T>(method: string, params: unknown[], isPending?: (result: T) => boolean) {
-  return fromRpc(polygonRpcs, async url => {
-    const response = await fetch(url, {
-      method: "POST", cache: "no-store", signal: AbortSignal.timeout(8_000),
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
-    });
-    if (!response.ok) throw new Error("Polygon RPC refused the request.");
-    const { result } = await response.json() as { result?: T };
-    if (result == null) throw new Error("Polygon RPC did not return finalized evidence.");
-    return result;
-  }, "Polygon", isPending);
+  return fromRpc(polygonRpcs, url => polygonRequest<T>(url, method, params), "Polygon", isPending);
 }
 
 async function polygonReceipt(id: string) {
   const receipt = await polygonRpc<PolygonReceipt>("eth_getTransactionReceipt", [id]);
   requireProof(receipt.transactionHash === id && receipt.status === "0x1",
     "The Polygon transaction did not succeed.");
+  requireProof(/^0x[0-9a-f]{64}$/i.test(receipt.blockHash), "The Polygon transaction is missing a valid block hash.");
   return receipt;
 }
 
@@ -207,12 +212,41 @@ function hexBlock(value: bigint) {
   return `0x${(value > 0n ? value : 0n).toString(16)}`;
 }
 
+function polygonBlockAt(url: string, height: bigint) {
+  return polygonRequest<PolygonBlock>(url, "eth_getBlockByNumber", [hexBlock(height), false]);
+}
+
+function matchesPolygonBlock(receipt: PolygonReceipt, height: bigint, block: PolygonBlock) {
+  return block.number === hexBlock(height) && typeof block.hash === "string" &&
+    block.hash.toLowerCase() === receipt.blockHash.toLowerCase() &&
+    Array.isArray(block.transactions) && block.transactions.includes(receipt.transactionHash);
+}
+
+async function finalizedPolygonHeadAt(url: string): Promise<PolygonFinality> {
+  const block = await polygonRequest<{ number: string }>(url, "eth_getBlockByNumber", ["finalized", false]);
+  return { url, height: BigInt(block.number) };
+}
+
 async function finalizedPolygonHead(minimumBlock = 0n) {
-  const head = await polygonRpc<{ number: string }>("eth_getBlockByNumber", ["finalized", false],
-    block => BigInt(block.number) < minimumBlock);
-  const height = BigInt(head.number);
-  if (height < minimumBlock) throw new ReviewError(503, "The Polymarket payout has not reached finalized commitment.");
-  return height;
+  const head = await fromRpc(polygonRpcs, finalizedPolygonHeadAt, "Polygon", block => block.height < minimumBlock);
+  if (head.height < minimumBlock) throw new ReviewError(503, "The Polymarket payout has not reached finalized commitment.");
+  return head;
+}
+
+async function verifyPolygonReceiptBlocks(payout: PolygonReceipt, report: PolygonReceipt, head: PolygonFinality) {
+  const payoutHeight = BigInt(payout.blockNumber);
+  const reportHeight = BigInt(report.blockNumber);
+  const providers = [head.url, ...polygonRpcs.filter(url => url !== head.url)];
+  const verified = await fromRpc(providers, async url => {
+    const finalized = url === head.url ? head : await finalizedPolygonHeadAt(url);
+    if (finalized.height < payoutHeight) return false;
+    const payoutLookup = polygonBlockAt(url, payoutHeight);
+    const [payoutBlock, reportBlock] = await Promise.all([
+      payoutLookup, reportHeight === payoutHeight ? payoutLookup : polygonBlockAt(url, reportHeight),
+    ]);
+    return matchesPolygonBlock(payout, payoutHeight, payoutBlock) && matchesPolygonBlock(report, reportHeight, reportBlock);
+  }, "Polygon", canonical => !canonical);
+  if (!verified) throw new ReviewError(503, "The Polygon RPCs have not confirmed the canonical transaction blocks.");
 }
 
 async function findPolygonEvent(contract: string, event: string, condition: string, from: bigint, to: bigint) {
@@ -252,7 +286,7 @@ async function polygonPayout(condition: string, head: bigint) {
   const recentPayout = (tip: bigint) => findPolygonEvent(polygonBinary, payoutTopic, condition, tip - 256n, tip);
   const payoutId = await recentPayout(head).catch(async (error: unknown) => {
     if (!(error instanceof ReviewError) || error.status !== 503) throw error;
-    return recentPayout(await finalizedPolygonHead(head + 1n));
+    return recentPayout((await finalizedPolygonHead(head + 1n)).height);
   });
   return polygonReceipt(payoutId);
 }
@@ -276,12 +310,12 @@ export async function replayPolymarket(pair: ForecastPair, transaction?: string,
     supplied = await polygonReceipt(transaction.toLowerCase());
     polygonEvent(supplied, polygonBinary, payoutTopic, condition);
   }
-  const head = await finalizedPolygonHead(supplied && BigInt(supplied.blockNumber));
-  const payout = supplied ?? await polygonPayout(condition, head);
+  let head = await finalizedPolygonHead(supplied && BigInt(supplied.blockNumber));
+  const payout = supplied ?? await polygonPayout(condition, head.height);
   if (!payout) return null;
   const payoutLog = polygonEvent(payout, polygonBinary, payoutTopic, condition);
   const payoutBlock = BigInt(payout.blockNumber);
-  if (payoutBlock > head) await finalizedPolygonHead(payoutBlock);
+  if (payoutBlock > head.height) head = await finalizedPolygonHead(payoutBlock);
   if (reportTransaction !== undefined) {
     requireProof(/^0x[0-9a-f]{64}$/i.test(reportTransaction), "Enter a valid Polygon report transaction hash.");
   }
@@ -305,6 +339,7 @@ export async function replayPolymarket(pair: ForecastPair, transaction?: string,
     open < (1n << 191n) && close < (1n << 191n) && reportedPayout === up &&
     offset === 32n && count === 2n && actualUp === up && actualDown === 1_000_000n - up,
   "The finalized Polymarket payout does not match the reporter observations.");
+  await verifyPolygonReceiptBlocks(payout, report, head);
   return {
     outcome, open, close,
     records: [

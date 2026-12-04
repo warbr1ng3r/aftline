@@ -191,6 +191,10 @@ test("verifies the known Polygon report without querying indexed logs", async t 
   let reportBlock = "0xfd";
   let logReads = 0;
   let state = "direct";
+  let receiptFault = "";
+  const reportBlockHash = `0x${"a".repeat(64)}`;
+  const payoutBlockHash = `0x${"b".repeat(64)}`;
+  const blockReads: string[] = [];
   const alternateReads: string[] = [];
   const payoutSearchBounds: string[] = [];
   t.mock.method(globalThis, "fetch", async (input: unknown, init?: RequestInit) => {
@@ -214,15 +218,29 @@ test("verifies the known Polygon report without querying indexed logs", async t 
       }];
     } else if (method === "eth_getTransactionReceipt") {
       const report = params[0] === reportTransaction;
-      result = { transactionHash: params[0], status: "0x1", blockNumber: report ? reportBlock : "0xfe", logs: [{
+      const blockHash = report && reportBlock !== "0xfe" ? reportBlockHash : payoutBlockHash;
+      result = { transactionHash: params[0], status: "0x1", blockNumber: report ? reportBlock : "0xfe",
+        blockHash: receiptFault === (report ? "report" : "payout") ? `0x${"c".repeat(64)}` : blockHash, logs: [{
         address: report ? reporter : "0x1000008dd9001b968442c1000017eae6e0da00ba",
         topics: [report ? "0xdc53ded0d26e27b31f5cf0e3d4c9c4bbf186d45abf6b5f88af0b1534bfbe677f" :
           "0xe560c1a2847d4cf2e66de11fe592605556989449f38cc3ab96e2e287daa68caa", condition, question],
         data: report ? encodeWords(open, close, 1_000_000n) : encodeWords(32n, 2n, 1_000_000n, 0n),
       }] };
     } else if (method === "eth_getBlockByNumber") {
-      assert.equal(params[0], "finalized");
-      result = { number: ((state === "stale" || state === "stale-range") && preferred) || state === "pending" ? "0xfc" : "0xff" };
+      if (params[0] === "finalized") {
+        const lowHead = ((state === "stale" || state === "stale-range") && preferred) || state === "pending" ||
+          (receiptFault === "unfinalized-alternate" && !preferred);
+        result = { number: lowHead ? "0xfc" : "0xff" };
+      } else {
+        assert.equal(params[1], false);
+        blockReads.push(params[0]);
+        if (receiptFault === "outage" && preferred) return new Response(null, { status: 503 });
+        const payout = params[0] === "0xfe";
+        const stale = preferred && ["stale-canonical", "unfinalized-alternate"].includes(receiptFault);
+        result = { number: params[0], hash: stale ? `0x${"d".repeat(64)}` : payout ? payoutBlockHash : reportBlockHash, transactions:
+          receiptFault === "membership" ? [] : payout && reportBlock === "0xfe" ? [settlementTransaction, reportTransaction] :
+          [payout ? settlementTransaction : reportTransaction] };
+      }
     } else {
       assert.equal(method, "eth_call");
       assert.equal(params[1], "finalized");
@@ -245,8 +263,26 @@ test("verifies the known Polygon report without querying indexed logs", async t 
   await assert.rejects(replayPolymarket(pair, settlementTransaction, reportTransaction), /payout does not match/);
   assert.equal(logReads, 0);
 
+  reportBlock = "0xfd";
+  for (const fault of ["report", "payout", "membership", "unfinalized-alternate"]) {
+    receiptFault = fault;
+    await assert.rejects(replayPolymarket(pair, settlementTransaction, reportTransaction), { status: 503 });
+  }
+  receiptFault = "stale-canonical";
+  assert.deepEqual(await replayPolymarket(pair, settlementTransaction, reportTransaction), result);
+  receiptFault = "outage";
+  blockReads.length = 0;
+  assert.deepEqual(await replayPolymarket(pair, settlementTransaction, reportTransaction), result);
+  assert.deepEqual(blockReads.sort(), ["0xfd", "0xfd", "0xfe", "0xfe"]);
+  receiptFault = "";
+  reportBlock = "0xfe";
+  blockReads.length = 0;
+  assert.deepEqual(await replayPolymarket(pair, settlementTransaction, reportTransaction), result);
+  assert.deepEqual(blockReads, ["0xfe"]);
+
   state = "stale";
   reportBlock = "0xfd";
+  alternateReads.length = 0;
   assert.deepEqual(await replayPolymarket(pair), result);
   assert(alternateReads.includes("eth_call"));
   assert(alternateReads.includes("eth_getBlockByNumber"));
