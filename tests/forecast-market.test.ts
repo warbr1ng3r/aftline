@@ -667,6 +667,55 @@ test("falls back from empty and stale Jupiter indexes, and rejects ambiguous or 
   await assert.rejects(importForecastPair(link), { status: 503, message: unavailable, retryAfter: 41 });
 });
 
+test("rejects distinct finalized Jupiter matches observed across live index fallbacks", async t => {
+  const unreadableMarket = "3E3psjpTPDNMynJ2bsDVbPCNEmDTnBBwk95xUyJXZVtw";
+  const primary = "api.mainnet-beta.solana.com";
+  const reserve = "api.mainnet.solana.com";
+  let first = [market, unreadableMarket];
+  let second: string[] | null = [otherMarket];
+  const indexReads: string[] = [];
+  const accountReads: string[] = [];
+  const limited = (status: number, hint: string) => new Response(null, { status, headers: { "Retry-After": hint } });
+  t.mock.method(Date, "now", () => (opensAt + 60) * 1_000);
+  t.mock.method(globalThis, "fetch", async (input: string, init?: RequestInit) => {
+    const host = new URL(input).hostname;
+    if (host === "gamma-api.polymarket.com") return catalogResponse();
+    if (host === "lite-api.jup.ag") return limited(429, "47");
+    const { id, method, params } = JSON.parse(String(init?.body));
+    if (method === "getProgramAccounts") {
+      assert([primary, reserve].includes(host));
+      assert.equal(params[1].filters[0].dataSize, 676);
+      indexReads.push(host);
+      const candidates = host === primary ? first : second;
+      if (candidates === null) return limited(503, "43");
+      const result = candidates.map(pubkey => ({ pubkey, account: jupiterAccount(opensAt) }));
+      return Response.json({ jsonrpc: "2.0", id, result });
+    }
+    assert.equal(method, "getAccountInfo");
+    const candidate = params[0];
+    accountReads.push(candidate);
+    if (candidate === unreadableMarket) return limited(429, "53");
+    assert([market, otherMarket].includes(candidate));
+    return Response.json({ jsonrpc: "2.0", id, result: { context: { slot: 1 }, value: jupiterAccount(opensAt) } });
+  });
+
+  await assert.rejects(importForecastPair(link), { status: 422, message: /Several Jupiter markets/ });
+  assert.deepEqual(indexReads, [primary, reserve]);
+  assert(accountReads.includes(market) && accountReads.includes(otherMarket));
+
+  second = [market];
+  assert.equal((await importForecastPair(link)).jupiter.market, market);
+  second = null;
+  await assert.rejects(importForecastPair(link), { status: 503, retryAfter: 53 });
+
+  first = [market];
+  indexReads.length = 0;
+  accountReads.length = 0;
+  assert.equal((await importForecastPair(link)).jupiter.market, market);
+  assert.deepEqual(indexReads, [primary]);
+  assert.deepEqual(accountReads, [market]);
+});
+
 test("finds a compacted candidate only for an exact closed Polymarket window", async t => {
   const market = "3E3psjpTPDNMynJ2bsDVbPCNEmDTnBBwk95xUyJXZVtw";
   const opensAt = 1796286600;

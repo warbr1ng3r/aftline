@@ -261,6 +261,7 @@ async function findJupiterMarket(opensAt: number): Promise<ForecastPair["jupiter
   sources.push(() => search(alternateIndex));
   let completed = 0;
   let retryAfter: number | undefined;
+  const confirmedFull = new Set<Address>();
   const confirmedCompacted = new Set<Address>();
   const ambiguous = "Several Jupiter markets match this window. Import the intended Jupiter market link.";
   for (const findCandidates of sources) {
@@ -277,7 +278,9 @@ async function findJupiterMarket(opensAt: number): Promise<ForecastPair["jupiter
           return null;
         })));
       const matches = candidates.flatMap(account => account && !("compactedSlot" in account) ? [account.market] : []);
-      requireProof(matches.length <= 1, ambiguous);
+      // A partial source can establish a conflict, while accepting a match requires a complete source.
+      matches.forEach(market => confirmedFull.add(market));
+      requireProof(confirmedFull.size <= 1, ambiguous);
       if (incomplete) continue;
       // The finalized account can already be compacted when a full-layout index still lists its address.
       if (now >= opensAt + 900) {
