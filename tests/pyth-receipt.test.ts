@@ -8,23 +8,34 @@ import { Side } from "../lib/predict-generated/types/side";
 import { inspectPythResolution, pythExampleSignature, PYTH_RESOLVER_PROGRAM } from "../lib/pyth-receipt";
 import { getReceipt } from "../lib/settlement";
 
-test("verifies a finalized Pyth payout with one read of the resolving transaction", async t => {
+test("verifies a finalized Pyth payout for overlapping readers with one resolving transaction read", async t => {
   // Recorded devnet responses for the actual NO receipt, without a second copy of the resolving transaction.
   const settlementReads: string[] = [];
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
   t.mock.method(globalThis, "fetch", async (_input: unknown, init?: RequestInit) => {
     const { id, method, params } = JSON.parse(String(init?.body));
-    if (method === "getTransaction" && params[0] === pythExampleSignature) settlementReads.push(params[1].encoding);
+    if (method === "getTransaction" && params[0] === pythExampleSignature) {
+      settlementReads.push(params[1].encoding);
+      started.resolve();
+      await release.promise;
+    }
     const response = fixture.find(item => item.method === method && JSON.stringify(item.params) === JSON.stringify(params ?? []));
     assert(response, `Unexpected ${method}: ${JSON.stringify(params)}`);
     return Response.json({ jsonrpc: "2.0", id, result: response.result });
   });
 
-  const receipt = await getReceipt(pythExampleSignature);
+  const first = getReceipt(pythExampleSignature);
+  await started.promise;
+  const second = getReceipt(pythExampleSignature);
+  release.resolve();
+  const [receipt, shared] = await Promise.all([first, second]);
   assert.equal(receipt?.kind, "pyth");
   assert.equal(receipt.outcome, "NO");
   assert.equal(receipt.closeUsd, "89.83391792");
   assert.equal(receipt.transactions.at(-1)?.signature, pythExampleSignature);
   assert.equal(receipt.transactions.at(-1)?.slot, "519688026");
+  assert.deepEqual(shared, receipt);
   assert.deepEqual(settlementReads, ["base64"]);
 });
 

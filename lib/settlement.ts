@@ -67,8 +67,10 @@ type PythProof = Awaited<ReturnType<typeof readPythReceipt>>;
 type PublicProof = Receipt | PythProof;
 const globalReceiptCache = globalThis as typeof globalThis & {
   settlementVerifiedProofs?: Map<Signature, { receipt: PublicProof; expiresAt: number }>;
+  settlementInFlightReceiptReads?: Map<Signature, Promise<PublicProof | null>>;
 };
 const recentProofs = globalReceiptCache.settlementVerifiedProofs ??= new Map();
+const inFlightReceiptReads = globalReceiptCache.settlementInFlightReceiptReads ??= new Map();
 
 function getRecentProof(id: Signature) {
   const cached = recentProofs.get(id);
@@ -238,13 +240,20 @@ export async function getReceipt(input: string): Promise<PublicProof | null> {
   } catch {
     throw new ReviewError(400, "Invalid Solana transaction signature.");
   }
-  return readFinalizedReceipt(id).catch(error => { throw devnetRateLimit(error)?.error ?? error; });
-}
-
-async function readFinalizedReceipt(id: Signature): Promise<PublicProof | null> {
   const cached = getRecentProof(id);
   if (cached) return cached;
 
+  const active = inFlightReceiptReads.get(id);
+  if (active) return active;
+
+  const pending = readFinalizedReceipt(id)
+    .catch(error => { throw devnetRateLimit(error)?.error ?? error; })
+    .finally(() => { inFlightReceiptReads.delete(id); });
+  inFlightReceiptReads.set(id, pending);
+  return pending;
+}
+
+async function readFinalizedReceipt(id: Signature): Promise<PublicProof | null> {
   const rpc = await getDevnetRpc();
   const result = await rpc.getTransaction(id, {
     commitment: "finalized",

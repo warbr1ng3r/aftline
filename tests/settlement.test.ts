@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
+import { setImmediate } from "node:timers/promises";
 import {
   blockhash,
   generateKeyPairSigner,
@@ -42,6 +43,9 @@ async function setup(t: TestContext) {
     failed: false,
     sendResponseLost: false,
     receiptRpcUnavailable: false,
+    receiptRetryAfter: undefined as string | undefined,
+    receiptReads: [] as string[],
+    beforeReceiptRead: undefined as ((signature: string) => Promise<void>) | undefined,
     signedTx: "",
     transactionId: "",
   };
@@ -139,6 +143,11 @@ async function setup(t: TestContext) {
         result = state.transactionId;
         break;
       case "getTransaction":
+        state.receiptReads.push(params[0]);
+        if (state.beforeReceiptRead) await state.beforeReceiptRead(params[0]);
+        if (state.receiptRetryAfter !== undefined) {
+          return new Response(null, { status: 429, headers: { "Retry-After": state.receiptRetryAfter } });
+        }
         if (state.receiptRpcUnavailable) return new Response(null, { status: 503 });
         if (params[0] === unrelatedSignature) {
           assert.equal(params[1].maxSupportedTransactionVersion, 1);
@@ -273,6 +282,82 @@ test("serves a verified receipt to another reader during a temporary RPC outage"
   assert.equal(receipt.sourceCheck, "matches");
   state.receiptRpcUnavailable = true;
   assert.deepEqual(await getReceipt(state.transactionId), receipt);
+});
+
+test("shares an unfinished receipt verification only between requests for the same signature", async t => {
+  const { signed, state } = await setup(t);
+  state.signedTx = await signed("NO");
+  state.finalized = true;
+  state.resolved = true;
+  state.winningSide = 2;
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  state.beforeReceiptRead = async id => {
+    if (id !== state.transactionId) return;
+    started.resolve();
+    await release.promise;
+  };
+
+  const first = getReceipt(state.transactionId);
+  // Start the competing reads after Kit's same-microtask coalescing window has closed.
+  await started.promise;
+  const second = getReceipt(state.transactionId);
+  const other = getReceipt(unrelatedSignature);
+  const replies = Promise.allSettled([first, second, other]);
+  await setImmediate();
+  const readsWhileWaiting = [...state.receiptReads];
+  release.resolve();
+
+  const [receipt, shared, separate] = await replies;
+  assert.deepEqual(readsWhileWaiting, [state.transactionId, unrelatedSignature]);
+  assert.equal(separate.status, "rejected");
+  assert.match(separate.reason.message, /transaction version/);
+  assert.equal(receipt.status, "fulfilled");
+  assert.equal(receipt.value?.kind, "block");
+  assert.equal(receipt.value.sourceCheck, "matches");
+  assert.deepEqual(shared, receipt);
+  assert.deepEqual(state.receiptReads, [state.transactionId, unrelatedSignature]);
+  assert.equal(state.sendCount, 0);
+});
+
+test("retries a receipt after a shared failure or pending result", async t => {
+  const { signed, state } = await setup(t);
+  state.signedTx = await signed("NO");
+  state.receiptRetryAfter = "10";
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  state.beforeReceiptRead = async () => {
+    started.resolve();
+    await release.promise;
+  };
+
+  const failure = { status: 503, retryAfter: 10 };
+  const first = assert.rejects(getReceipt(state.transactionId), failure);
+  await started.promise;
+  const second = assert.rejects(getReceipt(state.transactionId), failure);
+  release.resolve();
+  await Promise.all([first, second]);
+  assert.deepEqual(state.receiptReads, [state.transactionId]);
+
+  state.receiptRetryAfter = undefined;
+  assert.equal(await getReceipt(state.transactionId), null);
+  assert.equal(state.receiptReads.length, 2);
+
+  state.finalized = true;
+  state.resolved = true;
+  state.winningSide = 2;
+  state.witnessAvailable = false;
+  const unverified = await getReceipt(state.transactionId);
+  assert.equal(unverified?.kind, "block");
+  assert.equal(unverified.sourceCheck, "unavailable");
+  assert.equal(state.receiptReads.length, 3);
+
+  state.witnessAvailable = true;
+  const receipt = await getReceipt(state.transactionId);
+  assert.equal(receipt?.kind, "block");
+  assert.equal(receipt.sourceCheck, "matches");
+  assert.equal(state.receiptReads.length, 4);
+  assert.equal(state.sendCount, 0);
 });
 
 test("refuses a settlement receipt whose evidence is from the settlement slot or later", async t => {
