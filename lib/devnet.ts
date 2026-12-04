@@ -17,6 +17,16 @@ export function rpcRequest() {
   return { abortSignal: AbortSignal.timeout(10_000) };
 }
 
+export function devnetRateLimit(error: unknown) {
+  if (!isSolanaError(error, SOLANA_ERROR__RPC__TRANSPORT_HTTP_ERROR) || error.context.statusCode !== 429) return undefined;
+  const header = error.context.headers.get("Retry-After")?.trim() ?? "";
+  const seconds = /^\d+$/.test(header) ? Number(header) : Math.ceil((Date.parse(header) - Date.now()) / 1_000);
+  const wait = Number.isSafeInteger(seconds) ? Math.max(0, seconds) : 1;
+  const retryAfter = Math.max(1, wait);
+  const unit = retryAfter === 1 ? "second" : "seconds";
+  return { wait, error: new ReviewError(503, `Solana devnet is rate-limiting requests. Try again in ${retryAfter} ${unit}.`, retryAfter) };
+}
+
 export function devnetReader() {
   const deadline = Date.now() + 28_000;
   let retries = 2;
@@ -26,18 +36,11 @@ export function devnetReader() {
         const remaining = Math.max(1, deadline - Date.now());
         return await request.send({ abortSignal: AbortSignal.timeout(Math.min(remaining, 10_000)) });
       } catch (error) {
-        if (!isSolanaError(error, SOLANA_ERROR__RPC__TRANSPORT_HTTP_ERROR) || error.context.statusCode !== 429) throw error;
-        const header = error.context.headers.get("Retry-After")?.trim() ?? "";
-        const now = Date.now();
-        const seconds = /^\d+$/.test(header) ? Number(header) : Math.ceil((Date.parse(header) - now) / 1_000);
-        const wait = Number.isSafeInteger(seconds) ? Math.max(0, seconds) : 1;
-        if (retries === 0 || now + wait * 1_000 + 2_000 >= deadline) {
-          const retryAfter = Math.max(1, wait);
-          const unit = retryAfter === 1 ? "second" : "seconds";
-          throw new ReviewError(503, `Solana devnet is rate-limiting requests. Try again in ${retryAfter} ${unit}.`, retryAfter);
-        }
+        const limited = devnetRateLimit(error);
+        if (!limited) throw error;
+        if (retries === 0 || Date.now() + limited.wait * 1_000 + 2_000 >= deadline) throw limited.error;
         retries -= 1;
-        await delay(wait * 1_000);
+        await delay(limited.wait * 1_000);
       }
     }
   };

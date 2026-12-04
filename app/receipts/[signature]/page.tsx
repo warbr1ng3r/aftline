@@ -17,8 +17,9 @@ export default async function PublicReceipt({ params }: { params: Promise<{ sign
     receipt = await getReceipt(signature);
   } catch (error) {
     const canRetry = !(error instanceof ReviewError) || error.status >= 500;
+    const retryAfter = error instanceof ReviewError ? error.retryAfter : undefined;
     return <main className="shell receipt-shell">
-      {canRetry && <ReceiptAutoRefresh signature={signature} />}
+      {canRetry && <ReceiptAutoRefresh signature={signature} retryAfter={retryAfter} />}
       <section className="panel" aria-labelledby="receipt-error">
         <h1 id="receipt-error">Receipt unavailable</h1>
         <p className="notice error">{error instanceof ReviewError ? error.message : "Could not read the finalized transaction. Try again shortly."}</p>

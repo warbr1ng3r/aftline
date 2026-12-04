@@ -12,7 +12,7 @@ import {
   signature,
   verifySignature,
 } from "@solana/kit";
-import { devnetReader, explorerUrl, getDevnetRpc, rpcRequest } from "./devnet";
+import { devnetRateLimit, devnetReader, explorerUrl, getDevnetRpc, rpcRequest } from "./devnet";
 import {
   BLOCK_MEMO_PREFIX,
   SOURCE_MEMO_PREFIX,
@@ -238,7 +238,10 @@ export async function getReceipt(input: string): Promise<PublicProof | null> {
   } catch {
     throw new ReviewError(400, "Invalid Solana transaction signature.");
   }
+  return readFinalizedReceipt(id).catch(error => { throw devnetRateLimit(error)?.error ?? error; });
+}
 
+async function readFinalizedReceipt(id: Signature): Promise<PublicProof | null> {
   const cached = getRecentProof(id);
   if (cached) return cached;
 
