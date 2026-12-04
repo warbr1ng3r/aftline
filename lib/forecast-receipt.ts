@@ -267,13 +267,21 @@ async function verifyPolygonReceiptBlocks(payout: PolygonReceipt, report: Polygo
 
 async function findPolygonEvent(contract: string, event: string, condition: string, from: bigint, to: bigint,
   read = polygonRpc) {
+  function unavailable(records: unknown) {
+    if (!Array.isArray(records) || !records.length) return true;
+    const [log] = records;
+    const conflict = "The matching Polygon event is ambiguous.";
+    requireProof(records.length === 1 && !log?.removed, conflict);
+    if (typeof log?.address !== "string" || !/^0x[0-9a-f]{40}$/i.test(log.address) ||
+        !Array.isArray(log.topics) || !hasAbiWords(log.topics[0], 1) || !hasAbiWords(log.topics[1], 1)) return true;
+    requireProof(log.address.toLowerCase() === contract && log.topics[0] === event && log.topics[1] === condition, conflict);
+    return !hasAbiWords(log.transactionHash, 1);
+  }
+
   const logs = await read<PolygonLog[]>("eth_getLogs", [{
     address: contract, topics: [event, condition], fromBlock: hexBlock(from), toBlock: hexBlock(to),
-  }], records => !records.length);
-  if (!logs.length) throw new ReviewError(503, "The matching finalized Polygon transaction is still being indexed.");
-  requireProof(logs.length === 1 && !logs[0].removed && logs[0].address.toLowerCase() === contract &&
-    logs[0].topics[0] === event && logs[0].topics[1] === condition,
-  "The matching Polygon event is ambiguous.");
+  }], unavailable);
+  if (unavailable(logs)) throw new ReviewError(503, "The matching finalized Polygon transaction is still being indexed.");
   return logs[0].transactionHash;
 }
 

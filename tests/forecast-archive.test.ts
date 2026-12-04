@@ -26,12 +26,15 @@ test("recovers an archived payout when the index is missing, unreadable or stale
   let hintTimedOut = false;
   let lookupRequests = 0;
   let receiptReads = 0;
+  let logOverride: { address: string; result: unknown; both?: boolean } | undefined;
+  const overriddenLogReads: string[] = [];
   const signals = new Set<AbortSignal | null | undefined>();
   const stateProbes: bigint[] = [];
   const ranges: Array<{ from: bigint; to: bigint }> = [];
 
   t.mock.method(globalThis, "fetch", async (input: unknown, init?: RequestInit) => {
-    if (new URL(String(input)).hostname === "data-api.polymarket.com") {
+    const { hostname } = new URL(String(input));
+    if (hostname === "data-api.polymarket.com") {
       attemptedIndex = true;
       if (indexResponse) return indexResponse;
       return indexHint === undefined ? new Response(null, { status: 503 }) : Response.json({ data: [
@@ -77,6 +80,10 @@ test("recovers an archived payout when the index is missing, unreadable or stale
         assert(from <= reportBlock && reportBlock <= to);
         result = [{ address, topics, transactionHash: reportTransaction }];
       }
+      if (logOverride && address === logOverride.address) {
+        overriddenLogReads.push(hostname);
+        if (logOverride.both || hostname === "polygon.drpc.org") result = logOverride.result;
+      }
     } else if (method === "eth_getTransactionReceipt") {
       receiptReads++;
       const isReport = params[0] === reportTransaction;
@@ -117,6 +124,42 @@ test("recovers an archived payout when the index is missing, unreadable or stale
   const archiveRange = ranges.at(-1)!;
   assert(archiveRange.to - archiveRange.from + 1n <= 64n);
   assert(archiveRange.from <= payoutBlock && payoutBlock <= archiveRange.to);
+
+  const payoutLog = { address: polygonBinary, topics: [payoutTopic, condition], transactionHash: settlementTransaction };
+  const reportLog = { address: polygonReporter, topics: [reportTopic, condition], transactionHash: reportTransaction };
+  indexHint = payoutBlock;
+  for (const log of [payoutLog, reportLog]) {
+    for (const result of [{ length: 1 }, [null], [{ ...log, transactionHash: null }], [{ ...log, transactionHash: "0x0" }]]) {
+      logOverride = { address: log.address, result };
+      overriddenLogReads.length = 0;
+      receiptReads = 0;
+      assert.deepEqual(await replayPolymarket(pair), proof);
+      assert.deepEqual(overriddenLogReads, ["polygon.drpc.org", "polygon-bor-rpc.publicnode.com"]);
+      assert.equal(receiptReads, 2);
+    }
+  }
+  for (const result of [
+    [payoutLog, payoutLog],
+    [{ ...payoutLog, removed: true }],
+    [{ ...payoutLog, address: polygonReporter }],
+    [{ ...payoutLog, topics: [reportTopic, condition] }],
+  ]) {
+    logOverride = { address: polygonBinary, result };
+    overriddenLogReads.length = 0;
+    receiptReads = 0;
+    await assert.rejects(replayPolymarket(pair), { status: 422 });
+    assert.deepEqual(overriddenLogReads, ["polygon.drpc.org"]);
+    assert.equal(receiptReads, 0);
+  }
+  logOverride = { address: polygonBinary, result: [{ ...payoutLog, transactionHash: null }], both: true };
+  attemptedIndex = false;
+  lookupRequests = 0;
+  receiptReads = 0;
+  await assert.rejects(replayPolymarket(pair), { status: 503 });
+  assert(lookupRequests <= 24);
+  assert.equal(receiptReads, 0);
+  logOverride = undefined;
+  indexHint = undefined;
 
   for (const body of [null, { data: {} }, { data: [null] }]) {
     indexResponse = Response.json(body);
