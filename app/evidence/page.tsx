@@ -28,7 +28,9 @@ export default async function BtcSettlementEvidence({ searchParams }: {
     <p>{windows.length} consecutive windows with both payouts verified. {divergent.length} had opposite outcomes.
       {" "}{jupiterUp} settled Jupiter UP and Polymarket DOWN. {divergent.length - jupiterUp} settled Jupiter DOWN and Polymarket UP.</p>
     <p>Each row links to original price and settlement transactions from this fixed twelve-hour sample.
-      {" "}{retried} windows completed after a retry following a Solana RPC read failure.</p>
+      {" "}{retried} windows completed after a retry following a Solana RPC read failure.
+      {" "}<a href="/api/evidence/btc-windows" download="aftline-btc-windows.json">Download journal JSON</a>
+    </p>
     <h2>$0 payouts on both positions</h2>
     <div className="home-actions">
       <Link className="secondary action-link" href="/compare" prefetch={false}>Jupiter DOWN + Polymarket UP</Link>

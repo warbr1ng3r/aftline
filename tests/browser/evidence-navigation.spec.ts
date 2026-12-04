@@ -1,4 +1,6 @@
+import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
+import windows from "../../app/evidence/btc-windows.json" with { type: "json" };
 
 test.use({ javaScriptEnabled: false, viewport: { width: 320, height: 800 } });
 
@@ -37,6 +39,20 @@ test("finds all six opposing outcomes and returns to the full journal by keyboar
     await expect(link).toHaveAttribute("href", `/compare?${new URLSearchParams({ market, recheck: "1" })}`);
   }
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+
+  const download = page.getByRole("link", { name: "Download journal JSON" });
+  await expect(download).toHaveAttribute("href", "/api/evidence/btc-windows", { timeout: 3_000 });
+  const response = await page.request.get("/api/evidence/btc-windows");
+  expect(response.status()).toBe(200);
+  expect(response.headers()["content-type"]).toMatch(/^application\/json(?:;|$)/i);
+
+  await download.focus();
+  const downloading = page.waitForEvent("download");
+  await page.keyboard.press("Enter");
+  const file = await downloading;
+  expect(file.suggestedFilename()).toBe("aftline-btc-windows.json");
+  expect(JSON.parse(await readFile(await file.path(), "utf8"))).toEqual(windows);
+  await expect(page).toHaveURL(/\/evidence\?view=opposite$/);
 
   await all.focus();
   await page.keyboard.press("Enter");
