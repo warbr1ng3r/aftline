@@ -461,20 +461,33 @@ test("uses the live or upcoming Jupiter catalog for hints when the primary index
   let now = opensAt * 1_000;
   let catalogMarket = market;
   let indexLimited = false;
+  let alternateAvailable = false;
+  let catalogFailure: { status: number; hint: string } | undefined;
   const filters: (string | null)[] = [];
+  const indexReads: string[] = [];
   t.mock.method(Date, "now", () => now);
   t.mock.method(globalThis, "fetch", async (input: string, init?: RequestInit) => {
     const url = new URL(input);
     if (url.hostname === "gamma-api.polymarket.com") return catalogResponse();
     if (url.hostname === "lite-api.jup.ag") {
       filters.push(url.searchParams.get("filter"));
+      if (catalogFailure) return new Response(null, {
+        status: catalogFailure.status, headers: { "Retry-After": catalogFailure.hint },
+      });
       return Response.json({ data: [{ markets: [{ provider: "bisonfi", marketPda: catalogMarket,
         openTime: opensAt, closeTime: opensAt + 900 }] }] });
     }
     const { id, method, params } = JSON.parse(String(init?.body));
-    if (method === "getProgramAccounts") return indexLimited
-      ? new Response(null, { status: 429, headers: { "Retry-After": "25" } })
-      : Response.json({ jsonrpc: "2.0", id, result: [] });
+    if (method === "getProgramAccounts") {
+      indexReads.push(url.hostname);
+      const alternate = url.hostname === "api.mainnet.solana.com";
+      if (alternate && alternateAvailable) {
+        return Response.json({ jsonrpc: "2.0", id, result: [{ pubkey: market }] });
+      }
+      return indexLimited
+        ? new Response(null, { status: 429, headers: { "Retry-After": alternate ? "37" : "25" } })
+        : Response.json({ jsonrpc: "2.0", id, result: [] });
+    }
     assert.equal(method, "getAccountInfo");
     const value = jupiterAccount(params[0] === market ? opensAt : opensAt + 900);
     return Response.json({ jsonrpc: "2.0", id, result: { context: { slot: 1 }, value } });
@@ -486,6 +499,25 @@ test("uses the live or upcoming Jupiter catalog for hints when the primary index
   assert.equal((await importForecastPair(link)).jupiter.market, market);
   assert.deepEqual(filters, ["live", "upcoming"]);
 
+  now = (opensAt + 60) * 1_000;
+  filters.length = 0;
+  indexReads.length = 0;
+  catalogFailure = { status: 429, hint: "61" };
+  await assert.rejects(importForecastPair(link), { status: 503, retryAfter: 61 });
+  assert.deepEqual(filters, ["live"]);
+  assert.deepEqual(indexReads, ["api.mainnet-beta.solana.com", "api.mainnet.solana.com"]);
+
+  catalogFailure = { status: 429, hint: "-1" };
+  await assert.rejects(importForecastPair(link), { status: 503, retryAfter: 37 });
+  catalogFailure = { status: 503, hint: "61" };
+  await assert.rejects(importForecastPair(link), { status: 503, retryAfter: 37 });
+
+  catalogFailure = { status: 429, hint: "61" };
+  alternateAvailable = true;
+  assert.equal((await importForecastPair(link)).jupiter.market, market);
+
+  alternateAvailable = false;
+  catalogFailure = undefined;
   indexLimited = false;
   catalogMarket = otherMarket;
   await assert.rejects(importForecastPair(link), { status: 503, message: /no finalized BTC/ });

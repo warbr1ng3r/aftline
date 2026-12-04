@@ -191,7 +191,10 @@ async function catalogCandidates(opensAt: number, upcoming: boolean): Promise<Ad
   const response = await fetch(`https://lite-api.jup.ag/prediction/v1/events?${query}`, {
     cache: "no-store", signal: AbortSignal.timeout(4_000),
   });
-  if (!response.ok) throw new ReviewError(503, "The Jupiter Forecast catalog is temporarily unavailable.");
+  if (!response.ok) {
+    const retryAfter = response.status === 429 ? retryAfterSeconds(response.headers.get("Retry-After")) : undefined;
+    throw new ReviewError(503, "The Jupiter Forecast catalog is temporarily unavailable.", retryAfter);
+  }
   const body = await response.json() as { data?: { markets?: { provider?: string; marketPda?: string; openTime?: number; closeTime?: number }[] }[] } | null;
   if (!Array.isArray(body?.data)) throw new ReviewError(503, "The Jupiter Forecast catalog could not be read.");
   return body.data.flatMap(event => Array.isArray(event?.markets) ? event.markets : []).flatMap(market =>
