@@ -44,14 +44,16 @@ test("verifies a finalized Pyth payout for overlapping readers with one resolvin
   assert.deepEqual(settlementReads, ["base64"]);
 });
 
-test("the public Pyth receipt can recover from incomplete finalized history", async t => {
+test("the public Pyth receipt can recover from incomplete finalized evidence", async t => {
   // Expire the verified proof from the overlapping-read case before injecting an RPC failure.
   t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 60_001 });
   const config = "2aNAZHshF4wFLx13q1EVHw4RNWVSnRv5CbWE6cf3sXX3";
   const price = "EB3n63CCtgyETv3gQHESZXFj9mFvAJfxbvSpJju1kb4H";
-  let fault: "missing-rule" | "failed-updates" | "wrong-owner" | undefined;
+  let fault: "missing-rule" | "failed-updates" | "missing-config" | "missing-price" | "stale-snapshot" |
+    "wrong-owner" | "wrong-layout" | undefined;
   const historyReads: string[] = [];
   const transactionReads: string[] = [];
+  let snapshotReads = 0;
   t.mock.method(globalThis, "fetch", async (_input: unknown, init?: RequestInit) => {
     const { id, method, params } = JSON.parse(String(init?.body));
     const recorded = recordedResult(method, params);
@@ -65,11 +67,21 @@ test("the public Pyth receipt can recover from incomplete finalized history", as
       }
     } else if (method === "getTransaction") {
       transactionReads.push(params[0]);
-    } else if (fault === "wrong-owner" && method === "getMultipleAccounts" && params[0][0] === config) {
+    } else if (method === "getMultipleAccounts" && params[0][0] === config) {
+      snapshotReads += 1;
       assert(typeof recorded === "object" && recorded && !Array.isArray(recorded) && "value" in recorded);
       assert(Array.isArray(recorded.value));
       const [configuration, update] = recorded.value;
-      result = { ...recorded, value: [{ ...configuration, owner: PREDICT_PROGRAM }, update] };
+      if (fault === "missing-config") result = { ...recorded, value: [null, update] };
+      if (fault === "missing-price") result = { ...recorded, value: [configuration, null] };
+      if (fault === "stale-snapshot" || fault === undefined) {
+        const slot = params[1].minContextSlot - (fault === "stale-snapshot" ? 1 : 0);
+        result = { ...recorded, context: { ...recorded.context, slot } };
+      }
+      if (fault === "wrong-owner") result = { ...recorded, value: [{ ...configuration, owner: PREDICT_PROGRAM }, update] };
+      if (fault === "wrong-layout") {
+        result = { ...recorded, value: [configuration, { ...update, data: ["AA==", "base64"] }] };
+      }
     }
     return Response.json({ jsonrpc: "2.0", id, result });
   });
@@ -92,6 +104,24 @@ test("the public Pyth receipt can recover from incomplete finalized history", as
   const conflict = await read();
   assert.equal(conflict.status, 422);
   assert.match((await conflict.json()).error, /unexpected owner/);
+
+  fault = "wrong-layout";
+  const invalidLayout = await read();
+  assert.equal(invalidLayout.status, 422);
+  assert.match((await invalidLayout.json()).error, /missing a fully verified Pyth price update/);
+
+  for (const unavailable of ["missing-config", "missing-price", "stale-snapshot"] as const) {
+    await t.test(unavailable, async () => {
+      fault = unavailable;
+      snapshotReads = 0;
+      transactionReads.length = 0;
+      const response = await read();
+      assert.equal(response.status, 503);
+      assert.match((await response.json()).error, /account snapshot is temporarily unavailable/);
+      assert.equal(snapshotReads, 1);
+      assert.deepEqual(transactionReads, [pythExampleSignature]);
+    });
+  }
 
   fault = undefined;
   const recovered = await read();

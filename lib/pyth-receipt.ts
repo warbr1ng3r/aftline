@@ -115,12 +115,15 @@ export async function readPythReceipt(id: Signature, settle: SettlementResponse,
     }).send(rpcRequest()),
     readMarket(marketAddress, settle.slot),
   ]);
+  const [configState, priceState] = accountResult.value;
+  if (!(accountResult.context?.slot >= settle.slot) || !configState || !priceState) {
+    throw new ReviewError(503, "The finalized resolver and Pyth account snapshot is temporarily unavailable.");
+  }
+  requireProof(configState.owner === PYTH_RESOLVER_PROGRAM && priceState.owner === receiver,
+    "The resolver or Pyth account has an unexpected owner.");
   const [record, publish] = await Promise.all([historicalTransaction(configSignature), historicalTransaction(priceSignature)]);
   requireProof(record.slot < publish.slot && publish.slot < settle.slot, "The historical transactions are out of sequence.");
 
-  const [configState, priceState] = accountResult.value;
-  requireProof(configState?.owner === PYTH_RESOLVER_PROGRAM && priceState?.owner === receiver,
-    "The resolver or Pyth account has an unexpected owner.");
   const configAccount = Buffer.from(configState.data[0], "base64");
   const priceUpdate = Buffer.from(priceState.data[0], "base64");
 
