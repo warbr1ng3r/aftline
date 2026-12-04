@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { unstable_cache } from "next/cache";
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { importForecastPair, parseForecastLink, type ForecastPair } from "@/lib/forecast-market";
 import { foreignExamples, replayJupiter, replayPolymarket, verifyPolymarketWindow } from "@/lib/forecast-receipt";
 import { forecastReference, reverseForecastReference } from "@/lib/forecast-reference";
@@ -112,11 +113,11 @@ function shareUrl(link?: string, options: { reverse?: boolean; recheck?: boolean
 const time = (seconds: number) => new Date(seconds * 1_000).toISOString().slice(11, 16);
 
 export default async function ComparePage({ searchParams }: {
-  searchParams: Promise<{ market?: string | string[]; jupiter?: string | string[]; polymarket?: string | string[]; recheck?: string | string[]; example?: string | string[] }>;
+  searchParams: Promise<{ market?: string | string[]; jupiter?: string | string[]; polymarket?: string | string[]; recheck?: string | string[]; example?: string | string[]; live?: string | string[] }>;
 }) {
   const query = await searchParams;
   const now = Math.floor(Date.now() / 1_000);
-  const currentLink = `https://polymarket.com/event/btc-updown-15m-${now - now % 900}`;
+  if (query.live === "1") redirect(shareUrl(`https://polymarket.com/event/btc-updown-15m-${now - now % 900}`));
   const link = typeof query.market === "string" ? query.market.trim().slice(0, 360) : undefined;
   const reverse = query.market === undefined && query.example === "reverse";
   const reference = reverse ? reverseForecastReference : forecastReference;
@@ -170,7 +171,7 @@ export default async function ComparePage({ searchParams }: {
   return <main className="shell terminal">
     <header className="terminal-intro">
       <div><p className="eyebrow">MARKET COMPARISON</p><h1>BTC settlement terminal</h1></div>
-      <Link href={shareUrl(currentLink)} className="secondary action-link" prefetch={false}>Open live window ↗</Link>
+      <a href="/compare?live=1" className="secondary action-link">Open live window ↗</a>
     </header>
     <section className="panel terminal-import" aria-label="Import a market pair">
       <form className="input-row" action="/compare">

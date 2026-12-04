@@ -1,5 +1,21 @@
 import { expect, test } from "@playwright/test";
 
+test("resolves the live market when the link is opened", async ({ page, request }) => {
+  await page.goto("/compare");
+  const liveLink = page.getByRole("link", { name: "Open live window" });
+  await expect(liveLink).toHaveAttribute("href", "/compare?live=1", { timeout: 3_000 });
+
+  const quarterHour = () => Math.floor(Date.now() / 900_000) * 900;
+  const before = quarterHour();
+  const response = await request.get("/compare?live=1", { maxRedirects: 0 });
+  const after = quarterHour();
+  expect(response.status()).toBe(307);
+  const pinned = new URL(response.headers().location, response.url());
+  expect(pinned.pathname).toBe("/compare");
+  expect([before, after].map(open => `https://polymarket.com/event/btc-updown-15m-${open}`))
+    .toContain(pinned.searchParams.get("market"));
+});
+
 test("remembers a position across reloads for its own market", async ({ page }) => {
   await page.goto("/compare");
   await page.getByText("Check opposing positions", { exact: true }).click();
