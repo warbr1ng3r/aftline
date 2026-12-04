@@ -92,6 +92,7 @@ function oraclePrice(tx: SolanaTransaction, market: string, boundary: number, in
 const openInstruction = "global:update_market_with_chainlink";
 const closeInstruction = "global:resolve_market_with_chainlink";
 
+type JupiterPair = Pick<ForecastPair, "opensAt" | "closesAt" | "jupiter">;
 type SolanaHistory = Awaited<ReturnType<typeof jupiterHistory>>;
 
 async function jupiterHistory(rpc: typeof solanaRpcs[number], market: ForecastPair["jupiter"]["market"],
@@ -101,7 +102,7 @@ async function jupiterHistory(rpc: typeof solanaRpcs[number], market: ForecastPa
   }).send(rpcRequest());
 }
 
-async function findJupiterTransactions(pair: ForecastPair, closeSlot: bigint) {
+async function findJupiterTransactions(pair: JupiterPair, closeSlot: bigint) {
   const market = pair.jupiter.market;
   const opensAt = BigInt(pair.opensAt);
   const closesAt = BigInt(pair.closesAt);
@@ -162,7 +163,7 @@ async function findJupiterTransactions(pair: ForecastPair, closeSlot: bigint) {
   }, "Solana");
 }
 
-export async function replayJupiter(pair: ForecastPair, settlement?: string, journal?: {
+export async function replayJupiter(pair: JupiterPair, settlement?: string, journal?: {
   openingTransaction: string;
   settlementTransaction: string;
 }) {

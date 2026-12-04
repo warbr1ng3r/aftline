@@ -1,0 +1,57 @@
+import { isAddress } from "@solana/kit";
+import { readJupiterMarket } from "@/lib/forecast-market";
+import { replayJupiter, replayPinnedPolymarket } from "@/lib/forecast-receipt";
+import { readSharedReceipt } from "@/lib/forecast-share";
+import { responseError } from "@/lib/http";
+import { ReviewError } from "@/lib/review-error";
+
+const marketPrefix = "https://jup.ag/prediction/BISON-";
+const headers = { "Cache-Control": "no-store" };
+
+function decimalUsd(amount: bigint) {
+  const scale = 10n ** 18n;
+  const whole = (amount / scale).toString();
+  const fraction = (amount % scale).toString().padStart(18, "0").replace(/0+$/, "");
+  return fraction ? `${whole}.${fraction}` : whole;
+}
+
+function venueReceipt(evidence: NonNullable<Awaited<ReturnType<typeof replayJupiter>>>) {
+  return {
+    outcome: evidence.outcome,
+    open: decimalUsd(evidence.open),
+    close: decimalUsd(evidence.close),
+    proofs: evidence.records.slice(0, 2),
+  };
+}
+
+export async function GET(req: Request) {
+  try {
+    const query = new URL(req.url).searchParams;
+    const markets = query.getAll("market");
+    const receipts = query.getAll("receipt");
+    if (markets.length !== 1 || receipts.length !== 1) {
+      throw new ReviewError(400, "Provide one market link and one receipt.");
+    }
+    const link = markets[0];
+    const market = link.slice(marketPrefix.length);
+    if (!link.startsWith(marketPrefix) || !isAddress(market)) {
+      throw new ReviewError(400, "Provide the canonical Jupiter Forecast market link.");
+    }
+    const receipt = readSharedReceipt(receipts[0])!;
+    const { opensAt, closesAt, settledSlot } = await readJupiterMarket(market, { preferSettled: true });
+    const window = { opensAt, closesAt };
+    if (Date.now() < closesAt * 1_000 || settledSlot === 0n) {
+      return Response.json({ status: "pending" }, { status: 202, headers });
+    }
+    const [jupiter, { evidence: polymarket }] = await Promise.all([
+      replayJupiter({ ...window, jupiter: { market } }, undefined, receipt.jupiter),
+      replayPinnedPolymarket(window, receipt.payout, receipt.report),
+    ]);
+    if (!jupiter || !polymarket) return Response.json({ status: "pending" }, { status: 202, headers });
+    return Response.json({ window, jupiter: venueReceipt(jupiter), polymarket: venueReceipt(polymarket) }, { headers });
+  } catch (error) {
+    const response = responseError(error);
+    response.headers.set("Cache-Control", headers["Cache-Control"]);
+    return response;
+  }
+}

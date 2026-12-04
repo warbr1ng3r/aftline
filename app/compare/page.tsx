@@ -1,4 +1,4 @@
-import { address, isSignature } from "@solana/kit";
+import { address } from "@solana/kit";
 import type { Metadata } from "next";
 import { unstable_cache } from "next/cache";
 import Link from "next/link";
@@ -6,6 +6,7 @@ import { redirect } from "next/navigation";
 import { importForecastPair, parseForecastLink, PolymarketCatalogUnavailable, requireProof, type ForecastPair } from "@/lib/forecast-market";
 import { foreignExamples, replayJupiter, replayPinnedPolymarket, replayPolymarket, verifyPolymarketWindow } from "@/lib/forecast-receipt";
 import { forecastReference, reverseForecastReference } from "@/lib/forecast-reference";
+import { readSharedReceipt } from "@/lib/forecast-share";
 import { ReviewError } from "@/lib/review-error";
 import journal from "../evidence/btc-windows.json";
 import { CopyLink } from "../receipts/_components/copy-link";
@@ -120,17 +121,6 @@ function shareUrl(link?: string, options: {
   if (options.polymarket !== undefined) params.set("polymarket", options.polymarket);
   if (options.receipt) params.set("receipt", options.receipt);
   return params.size ? `/compare?${params}` : "/compare";
-}
-
-function readSharedReceipt(value: string | string[] | undefined) {
-  if (value === undefined) return;
-  const hashes = typeof value === "string" && value.length <= 311 ? value.split(",") : [];
-  const [openingTransaction, settlementTransaction, report, payout] = hashes;
-  if (hashes.length !== 4 || !isSignature(openingTransaction) || !isSignature(settlementTransaction) ||
-      ![report, payout].every(hash => /^0x[0-9a-f]{64}$/i.test(hash))) {
-    throw new ReviewError(400, "Shared receipt rejected. Its transaction identifiers are invalid.");
-  }
-  return { token: hashes.join(","), jupiter: { openingTransaction, settlementTransaction }, report, payout };
 }
 
 function pinVerifiedReceipt(jupiter: Evidence, polymarket: Evidence) {

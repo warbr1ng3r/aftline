@@ -7,6 +7,8 @@ const slug = "btc-updown-15m-1796358600";
 const condition = "0x01c20675ce6dc2883d27085e44ffa8966b000000000000000000000000000000";
 const payout = "0x08a31067eb64de205fefdbae9069c64c1112bf405ec69edf9daf17692d2149cc";
 const polygonHosts = new Set(["polygon.drpc.org", "polygon-bor-rpc.publicnode.com"]);
+const primaryRpcs = new Set(["solana-rpc.publicnode.com", "polygon.drpc.org"]);
+const alternateRpcs = new Set(["api.mainnet-beta.solana.com", "polygon-bor-rpc.publicnode.com"]);
 const polygonBinary = "0x1000008dd9001b968442c1000017eae6e0da00ba";
 const payoutTopic = "0xe560c1a2847d4cf2e66de11fe592605556989449f38cc3ab96e2e287daa68caa";
 
@@ -16,6 +18,10 @@ Date.now = () => ["before-close", "missing-before-close"].includes(readMode()) ?
 globalThis.fetch = async (input, options) => {
   const { hostname, pathname } = new URL(input.url ?? input);
   const mode = readMode();
+  if ((mode === "rpc-primary" && primaryRpcs.has(hostname)) ||
+      (mode === "rpc-offline" && (primaryRpcs.has(hostname) || alternateRpcs.has(hostname)))) {
+    return new Response(null, { status: 503 });
+  }
   if (hostname === "gamma-api.polymarket.com") {
     if (mode === "healthy") return checkout(input, options);
     if (mode === "missing" || mode === "missing-before-close") return new Response(null, { status: 404 });

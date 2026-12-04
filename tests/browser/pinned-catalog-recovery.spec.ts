@@ -56,6 +56,63 @@ const test = browserTest.extend<{ pinnedServer: { base: string; mode: string } }
 
 test.skip(Boolean(process.env.SETTLEMENT_E2E_URL), "Requires an isolated catalog failure fixture");
 
+test("serves only verified pinned settlements as JSON through RPC and catalog outages", async ({ request, pinnedServer }) => {
+  const { base, mode } = pinnedServer;
+  const receiptUrl = new URL("/api/forecast/receipt", base);
+  receiptUrl.search = new URLSearchParams({ market, receipt }).toString();
+  const verified = {
+    window: { opensAt: 1796358600, closesAt: 1796359500 },
+    jupiter: {
+      outcome: "DOWN", open: "52010.04063258216", close: "51785.155842372333",
+      proofs: [
+        { label: "Opening price transaction", url: `https://explorer.solana.com/tx/${opening}` },
+        { label: "Closing price and outcome transaction", url: `https://explorer.solana.com/tx/${closing}` },
+      ],
+    },
+    polymarket: {
+      outcome: "DOWN", open: "52019.411450341546262528", close: "51851.32574079337889792",
+      proofs: [
+        { label: "Price report transaction", url: `https://polygonscan.com/tx/${report}` },
+        { label: "Payout transaction", url: `https://polygonscan.com/tx/${payout}` },
+      ],
+    },
+  };
+  for (const upstream of ["outage", "rpc-primary"]) {
+    await writeFile(mode, upstream);
+    const response = await request.get(receiptUrl.href);
+    expect(response.status()).toBe(200);
+    expect(response.headers()["cache-control"]).toContain("no-store");
+    expect(await response.json()).toEqual(verified);
+  }
+
+  await writeFile(mode, "outage");
+  for (const pins of [[opening, foreignClosing, report, payout], [opening, closing, report, foreignPayout]]) {
+    const foreign = new URL(receiptUrl);
+    foreign.searchParams.set("receipt", pins.join(","));
+    expect((await request.get(foreign.href)).status()).toBe(422);
+  }
+  await writeFile(mode, "before-close");
+  const pending = await request.get(receiptUrl.href);
+  expect(pending.status()).toBe(202);
+  expect(await pending.json()).toEqual({ status: "pending" });
+
+  await writeFile(mode, "rpc-offline");
+  const offline = await request.get(receiptUrl.href);
+  expect(offline.status()).toBe(503);
+  expect(await offline.json()).toEqual({ error: expect.any(String) });
+  for (const query of [
+    new URLSearchParams({ receipt }), new URLSearchParams({ market }),
+    new URLSearchParams([["market", market], ["market", market], ["receipt", receipt]]),
+    new URLSearchParams([["market", market], ["receipt", receipt], ["receipt", receipt]]),
+    new URLSearchParams({ market: `${market}?ref=example`, receipt }),
+    new URLSearchParams({ market, receipt: "invalid" }),
+  ]) {
+    const malformed = new URL(receiptUrl);
+    malformed.search = query.toString();
+    expect((await request.get(malformed.href)).status()).toBe(400);
+  }
+});
+
 test("verifies a pinned settlement from real chain records with the catalog offline", async ({ page, pinnedServer }) => {
   const { base, mode } = pinnedServer;
   const link = (query: Record<string, string>) => `${base}/compare?${new URLSearchParams(query)}`;
