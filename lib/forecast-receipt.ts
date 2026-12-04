@@ -103,7 +103,13 @@ async function jupiterHistory(rpc: typeof solanaRpcs[number], market: ForecastPa
 
 async function findJupiterTransactions(pair: ForecastPair, closeSlot: bigint) {
   const market = pair.jupiter.market;
+  const opensAt = BigInt(pair.opensAt);
+  const closesAt = BigInt(pair.closesAt);
   const finalized = new Map<string, SolanaTransaction>();
+
+  function isOpeningTime(time: bigint | null | undefined) {
+    return time != null && time >= opensAt && time <= closesAt;
+  }
 
   async function find(rows: SolanaHistory[number][], instruction: string,
     reads: Map<string, Promise<SolanaTransaction | undefined>>) {
@@ -123,7 +129,8 @@ async function findJupiterTransactions(pair: ForecastPair, closeSlot: bigint) {
         reads.set(key, read);
       }
       const tx = cached ?? await read;
-      if (tx?.transaction.message.instructions.some(ix => ix.programId === issuer && "data" in ix &&
+      if (!tx || (instruction === openInstruction && !isOpeningTime(tx.blockTime))) continue;
+      if (tx.transaction.message.instructions.some(ix => ix.programId === issuer && "data" in ix &&
           ix.accounts[1] === market &&
           Buffer.from(base58.encode(ix.data)).subarray(0, 8).equals(tag))) return tx;
     }
@@ -137,12 +144,15 @@ async function findJupiterTransactions(pair: ForecastPair, closeSlot: bigint) {
       const rows = await jupiterHistory(rpc, market, closeSlot, before);
       history.push(...rows);
       const oldest = rows.at(-1);
-      if (!oldest || rows.length < 100 || (oldest.blockTime != null && oldest.blockTime < BigInt(pair.opensAt))) break;
+      if (!oldest || rows.length < 100 || (oldest.blockTime != null && oldest.blockTime < opensAt)) break;
       before = oldest.signature;
     }
     const recent = history.filter(row => row.err === null);
-    const opening = recent.filter(row => row.blockTime != null && row.blockTime >= BigInt(pair.opensAt) &&
-      row.blockTime <= BigInt(pair.closesAt)).reverse();
+    const beforeClose = recent.filter(row => row.slot < closeSlot).reverse();
+    const opening = [
+      ...beforeClose.filter(row => isOpeningTime(row.blockTime)),
+      ...beforeClose.filter(row => row.blockTime == null),
+    ];
     // Both scans share unavailable reads only for this provider's history.
     const reads = new Map<string, Promise<SolanaTransaction | undefined>>();
     return Promise.all([

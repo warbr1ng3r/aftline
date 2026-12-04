@@ -247,6 +247,73 @@ test("scans past unavailable history candidates and requires the opening transac
   assert.equal(reads.get(settlementTransaction), 1);
 });
 
+test("checks finalized transaction time for bounded Jupiter opening candidates with no history time", async t => {
+  const { openingTransaction, settlementTransaction, market } = row.jupiter;
+  const future = foreign.jupiter.settlementTransaction;
+  const distractors = windows.filter(window => window !== row).slice(0, 8).map((window, index) => ({
+    signature: window.jupiter.openingTransaction, slot: 8 - index, blockTime: null, err: null,
+  }));
+  let older = distractors.slice(0, 1);
+  let historyTime: number | null = pair.opensAt;
+  let transactionTime = pair.opensAt;
+  let historySlot = 11;
+  const reads: string[] = [];
+
+  t.mock.method(globalThis, "fetch", async (_input: unknown, init?: RequestInit) => {
+    const { id, method, params } = JSON.parse(String(init?.body));
+    assert.equal(params[1].commitment ?? "finalized", "finalized");
+    let result: unknown;
+    if (method === "getAccountInfo") result = { context: { slot: 12 }, value: jupiterAccount() };
+    else if (method === "getSignaturesForAddress") {
+      result = [
+        { signature: future, slot: 13, blockTime: null, err: null },
+        { signature: settlementTransaction, slot: 12, blockTime: pair.closesAt, err: null },
+        { signature: openingTransaction, slot: historySlot, blockTime: historyTime, err: null },
+        ...older,
+      ];
+    } else {
+      assert.equal(method, "getTransaction");
+      const signature = params[0];
+      reads.push(signature);
+      if (signature === openingTransaction) result = {
+        ...jupiterTransaction(signature, market, true), blockTime: transactionTime,
+      };
+      else if (signature === settlementTransaction) result = jupiterTransaction(signature, market);
+      else {
+        const neighbor = older.find(row => row.signature === signature);
+        assert(neighbor);
+        result = { ...jupiterTransaction(signature, foreign.jupiter.market, true), slot: neighbor.slot };
+      }
+    }
+    return Response.json({ jsonrpc: "2.0", id, result });
+  });
+
+  const proof = await replayJupiter(pair);
+  assert.equal(proof?.outcome, "UP");
+  assert(!reads.includes(distractors[0].signature));
+  assert(!reads.includes(future));
+
+  historyTime = null;
+  reads.length = 0;
+  assert.deepEqual(await replayJupiter(pair), proof);
+  assert(reads.includes(openingTransaction));
+  assert(!reads.includes(future));
+  for (const outside of [pair.opensAt - 1, pair.closesAt + 1]) {
+    transactionTime = outside;
+    await assert.rejects(replayJupiter(pair), { status: 503 });
+  }
+  transactionTime = pair.opensAt;
+  historySlot = 10;
+  await assert.rejects(replayJupiter(pair), { status: 503 });
+
+  older = distractors;
+  historySlot = 11;
+  reads.length = 0;
+  await assert.rejects(replayJupiter(pair), { status: 503 });
+  assert.equal(reads.filter(signature => signature !== settlementTransaction).length, 8);
+  assert(!reads.includes(openingTransaction));
+});
+
 test("retries unavailable transactions from the alternate finalized Jupiter history", async t => {
   const { openingTransaction, settlementTransaction, market } = row.jupiter;
   const unreadable = foreign.jupiter.settlementTransaction;
