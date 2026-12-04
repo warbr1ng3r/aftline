@@ -13,8 +13,10 @@ export function WindowClock({ opensAt, closesAt, serverTime, waiting, manualRetr
   const router = useRouter();
   const [now, setNow] = useState(serverTime);
   const [refreshing, startTransition] = useTransition();
+  const serverOffset = useRef(0);
   const pending = useRef(false);
   const recheckedAfterDeadline = useRef<number | null>(null);
+  const readClock = useCallback(() => performance.now() + serverOffset.current, []);
   const refresh = useCallback(() => {
     if (pending.current) return false;
     pending.current = true;
@@ -27,9 +29,12 @@ export function WindowClock({ opensAt, closesAt, serverTime, waiting, manualRetr
   }, [refreshing]);
 
   useEffect(() => {
-    const clock = setInterval(() => setNow(Math.floor(Date.now() / 1_000)), 1_000);
+    // Measure elapsed time from the server snapshot, independent of the device clock.
+    serverOffset.current = serverTime * 1_000 - performance.now();
+    setNow(serverTime);
+    const clock = setInterval(() => setNow(Math.floor(readClock() / 1_000)), 1_000);
     return () => clearInterval(clock);
-  }, []);
+  }, [readClock, serverTime]);
 
   useEffect(() => {
     if (!waiting || refreshing || serverTime >= closesAt + 300) return;
@@ -41,11 +46,11 @@ export function WindowClock({ opensAt, closesAt, serverTime, waiting, manualRetr
     const transition = serverTime < opensAt ? opensAt : closesAt;
     const expiresAt = (closesAt + 300) * 1_000;
     const refreshBeforeDeadline = () => {
-      if (Date.now() < expiresAt) requestRefresh();
+      if (readClock() < expiresAt) requestRefresh();
       else clearTimeout(timer);
     };
     const refreshOnReturn = () => {
-      const currentTime = Date.now();
+      const currentTime = readClock();
       if (requested || document.visibilityState !== "visible" || currentTime < transition * 1_000) return;
       if (currentTime >= expiresAt) {
         // A hidden tab may have missed the entire polling window.
@@ -55,14 +60,14 @@ export function WindowClock({ opensAt, closesAt, serverTime, waiting, manualRetr
       requestRefresh();
     };
     const timer = serverTime < transition
-      ? setTimeout(refreshBeforeDeadline, Math.max(100, transition * 1_000 - Date.now() + 1_000))
+      ? setTimeout(refreshBeforeDeadline, Math.max(100, transition * 1_000 - readClock() + 1_000))
       : setInterval(refreshBeforeDeadline, 12_000);
     document.addEventListener("visibilitychange", refreshOnReturn);
     return () => {
       clearTimeout(timer);
       document.removeEventListener("visibilitychange", refreshOnReturn);
     };
-  }, [refresh, opensAt, closesAt, serverTime, waiting, refreshing]);
+  }, [readClock, refresh, opensAt, closesAt, serverTime, waiting, refreshing]);
 
   const seconds = Math.max(0, (now < opensAt ? opensAt : closesAt) - now);
   const countdown = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;

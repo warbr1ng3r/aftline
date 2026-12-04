@@ -120,6 +120,23 @@ test("rechecks an unverified window when its tab returns after the polling deadl
   expect(refreshes).toBe(1);
 });
 
+test("keeps checking a just-closed window when the device clock is ahead", async ({ page, settlementServer }) => {
+  const { base, outage } = settlementServer;
+  await page.clock.install({ time: new Date("2026-12-03T18:30:01Z") });
+  await page.goto(`${base}/compare?recheck=1&side=UP`);
+
+  const matchedWindow = page.getByRole("region", { name: "Matched UTC window" });
+  await expect(matchedWindow).toContainText("Awaiting proof");
+  await expect(page.getByText("Proof temporarily unavailable")).toHaveCount(2);
+  await rm(outage);
+  const refreshed = page.waitForRequest(isRecheckRefresh, { timeout: 4_000 });
+  await page.clock.runFor(12_000);
+  await refreshed;
+
+  await expect(matchedWindow).toContainText("Payouts verified", { timeout: 35_000 });
+  await expect(page.getByRole("button", { name: "Jupiter UP", exact: true })).toHaveAttribute("aria-pressed", "true");
+});
+
 test("keeps a position changed after opening a shared link through a manual proof refresh", async ({ page, settlementServer }) => {
   const { base, outage } = settlementServer;
   await page.setViewportSize({ width: 320, height: 800 });
