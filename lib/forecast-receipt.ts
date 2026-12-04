@@ -605,15 +605,17 @@ function isPolygonResultState(state: unknown): state is string {
   return typeof state === "string" && state.length === 66 && /^0x0{63}[01]$/.test(state);
 }
 
-async function findHistoricalPolygonPayout(condition: string, head: bigint, read: typeof polygonRpc) {
-  async function hasResult(height: bigint) {
+async function findHistoricalPolygonPayout(condition: string, head: bigint, { state: readState, firstState, logs }: {
+  state: typeof polygonRpc; firstState: typeof polygonRpc; logs: typeof polygonRpc;
+}) {
+  async function hasResult(height: bigint, read = readState) {
     const state = await read<unknown>("eth_call", polygonResultQuery(condition, hexBlock(height)), value => !isPolygonResultState(value));
     if (!isPolygonResultState(state)) throw new ReviewError(503, "The historical Polymarket state is unavailable.");
     return BigInt(state) === 1n;
   }
 
   // BinaryModule keeps the result once written. Verify both sides of that transition at numbered blocks.
-  if (head <= 0n || !(await hasResult(head))) {
+  if (head <= 0n || !(await hasResult(head, firstState))) {
     throw new ReviewError(503, "The Polymarket payout has not reached this finalized block.");
   }
   let high = head;
@@ -634,7 +636,7 @@ async function findHistoricalPolygonPayout(condition: string, head: bigint, read
     if (await hasResult(middle)) high = middle;
     else low = middle;
   }
-  return findPolygonEvent(polygonBinary, payoutTopic, condition, low + 1n, high, read);
+  return findPolygonEvent(polygonBinary, payoutTopic, condition, low + 1n, high, logs);
 }
 
 async function findPolygonPayout(condition: string, head: bigint, index: PolygonPayoutIndex) {
@@ -643,7 +645,7 @@ async function findPolygonPayout(condition: string, head: bigint, index: Polygon
   const { block: indexed } = index;
   let requests = 0;
   let retryAfter = index.retryAfter;
-  function reader(activeSignal: AbortSignal, prestartReserve = false): typeof polygonRpc {
+  function reader(activeSignal: AbortSignal, prestart?: "ordered" | "positive-state"): typeof polygonRpc {
     return async <T>(method: string, params: unknown[], isPending?: (result: T) => boolean) => {
       async function request(url: string, readSignal = activeSignal) {
         if (readSignal.aborted || requests >= 24) {
@@ -662,10 +664,11 @@ async function findPolygonPayout(condition: string, head: bigint, index: Polygon
           throw error;
         }
       }, "Polygon", isPending);
-      if (!prestartReserve || activeSignal.aborted) return failover(request);
+      if (!prestart || activeSignal.aborted) return failover(request);
 
-      const cancelReserve = new AbortController();
-      const reserveSignal = AbortSignal.any([activeSignal, cancelReserve.signal]);
+      const cancel = new AbortController();
+      const requestSignal = AbortSignal.any([activeSignal, cancel.signal]);
+      const earlyState = prestart === "positive-state" ? Promise.withResolvers<NonNullable<T>>() : undefined;
       const deadline = Promise.withResolvers<never>();
       const onDeadline = () => deadline.reject(activeSignal.reason);
       activeSignal.addEventListener("abort", onDeadline, { once: true });
@@ -673,13 +676,20 @@ async function findPolygonPayout(condition: string, head: bigint, index: Polygon
       let reserveReady = false;
       const timer = setTimeout(() => {
         if (activeSignal.aborted || requests >= 24) return;
-        reserve = request(polygonRpcs[1], reserveSignal).finally(() => { reserveReady = !activeSignal.aborted; });
+        reserve = request(polygonRpcs[1], requestSignal).then(result => {
+          // A positive state at this exact block lets the archive search continue to the payout proof.
+          if (earlyState && !activeSignal.aborted && isPolygonResultState(result) && BigInt(result) === 1n) earlyState.resolve(result);
+          return result;
+        }).finally(() => { reserveReady = !activeSignal.aborted; });
         void reserve.catch(() => undefined);
       }, 1_000);
 
       try {
         return await failover(async url => {
-          if (url === polygonRpcs[0]) return Promise.race([request(url), deadline.promise]);
+          if (url === polygonRpcs[0]) {
+            const primary = request(url, earlyState ? requestSignal : activeSignal);
+            return Promise.race(earlyState ? [primary, deadline.promise, earlyState.promise] : [primary, deadline.promise]);
+          }
           clearTimeout(timer);
           // Keep the primary's decision order, even when the reserve has already replied.
           if (reserve && reserveReady) return reserve;
@@ -689,7 +699,7 @@ async function findPolygonPayout(condition: string, head: bigint, index: Polygon
       } finally {
         clearTimeout(timer);
         activeSignal.removeEventListener("abort", onDeadline);
-        cancelReserve.abort();
+        cancel.abort();
       }
     };
   }
@@ -714,14 +724,16 @@ async function findPolygonPayout(condition: string, head: bigint, index: Polygon
         if (nextTip <= tip) break;
         tip = nextTip;
       }
-      const scan = attempt === 0 ? reader(signal, true) : read;
+      const scan = attempt === 0 ? reader(signal, "ordered") : read;
       return await findPolygonEvent(polygonBinary, payoutTopic, condition, tip - 256n, tip, scan);
     } catch (error) {
       if (!(error instanceof ReviewError) || error.status !== 503) throw error;
     }
   }
   try {
-    return await findHistoricalPolygonPayout(condition, tip, read);
+    return await findHistoricalPolygonPayout(condition, tip, {
+      state: read, firstState: reader(signal, "positive-state"), logs: reader(signal, "ordered"),
+    });
   } catch (error) {
     if (error instanceof ReviewError && error.status === 503 && retryAfter !== undefined &&
         (error.retryAfter === undefined || error.retryAfter < retryAfter)) {

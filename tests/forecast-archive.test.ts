@@ -245,7 +245,8 @@ test("recovers an archived payout when the index is missing, unreadable or stale
     signals.clear();
     await assert.rejects(replayPolymarket(pair), { status: 503 });
     assert.equal(lookupRequests, 24);
-    assert.equal(signals.size, hint === undefined ? 1 : 2);
+    // The first numbered state can be canceled separately when the reserve confirms it.
+    assert.equal(signals.size, hint === undefined ? 2 : 3);
     assert([...signals].every(signal => signal instanceof AbortSignal));
   }
 

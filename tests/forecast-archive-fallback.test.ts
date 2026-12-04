@@ -1,0 +1,138 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { setImmediate } from "node:timers/promises";
+import { replayPolymarket } from "../lib/forecast-receipt";
+import capture from "./fixtures/forecast-receipt-concurrency.json" with { type: "json" };
+
+test("recovers an old exact payout when a necessary historical Polygon read stalls", async t => {
+  const { window, polymarket } = capture.receipt;
+  const scope = { ...window, polymarket };
+  const primary = "polygon.drpc.org";
+  const reserve = "polygon-bor-rpc.publicnode.com";
+  const binary = "0x1000008dd9001b968442c1000017eae6e0da00ba";
+  const [,, report, payout] = new URL(capture.path, "http://localhost").searchParams.get("receipt")!.split(",");
+  const key = (method: string, value: unknown) => JSON.stringify([method, value]);
+  const records = new Map(capture.captured.map(entry => [key(entry.method, entry.param), entry.result]));
+  const payoutReceipt = records.get(key("eth_getTransactionReceipt", payout));
+  const priceReceipt = records.get(key("eth_getTransactionReceipt", report));
+  assert(payoutReceipt && typeof payoutReceipt === "object" && "blockNumber" in payoutReceipt && typeof payoutReceipt.blockNumber === "string" &&
+    "logs" in payoutReceipt && Array.isArray(payoutReceipt.logs));
+  assert(priceReceipt && typeof priceReceipt === "object" && "logs" in priceReceipt);
+  const height = BigInt(payoutReceipt.blockNumber);
+  // A later authentic finalized head from the independently checked 15:15–15:30 run.
+  const head = 98_461_836n;
+  assert(head - height > 256n);
+  const hex = (height: bigint) => "0x" + height.toString(16);
+  const word = (value: number) => "0x" + value.toString(16).padStart(64, "0");
+  const timeout = AbortSignal.timeout;
+  let budget = new AbortController();
+  let primaryStalled = Promise.withResolvers<void>();
+  let resumePrimary = Promise.withResolvers<void>();
+  let failure: "none" | "fast-fallback" | "archive-state" | "slow-state" | "archive-log" | "foreign-log" = "none";
+  const events: Array<{ host: string; phase: string; at?: string }> = [];
+
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.mock.method(AbortSignal, "timeout", (milliseconds: number) => milliseconds === 5_000 ? budget.signal : timeout(milliseconds));
+  t.mock.method(globalThis, "fetch", async (input: unknown, init?: RequestInit) => {
+    const { hostname } = new URL(String(input));
+    if (hostname === "data-api.polymarket.com") return Response.json({ data: [] });
+    assert(hostname === primary || hostname === reserve);
+    const { id, method, params } = JSON.parse(String(init?.body));
+    const reply = (result: unknown) => Response.json({ jsonrpc: "2.0", id, result });
+    const [target, tag] = params;
+
+    async function stall(phase: "archive-state" | "archive-log") {
+      if (failure !== phase || hostname !== primary) return;
+      assert(init?.signal && !init.signal.aborted);
+      const signal = init.signal;
+      primaryStalled.resolve();
+      await new Promise<void>(resolve => signal.addEventListener("abort", () => resolve(), { once: true }));
+      signal.throwIfAborted();
+    }
+
+    if (method === "eth_getBlockByNumber" && target === "finalized") {
+      events.push({ host: hostname, phase: "head" });
+      return reply({ number: hex(head), hash: "0x380a684a0ed98cad02a06dd158a6e7ea7df572e963f0a21b845b488ca832caf3", transactions: [] });
+    }
+    if (method === "eth_call" && target.to === binary) {
+      if (tag === "finalized") return reply(word(1));
+      events.push({ host: hostname, phase: "archive-state", at: tag });
+      if (tag === hex(head)) {
+        if (failure === "fast-fallback" && hostname === primary) return new Response(null, { status: 503 });
+        if (failure === "slow-state") {
+          if (hostname === reserve) return reply(word(0));
+          primaryStalled.resolve();
+          await resumePrimary.promise;
+        }
+        await stall("archive-state");
+      }
+      return reply(word(BigInt(tag) >= height ? 1 : 0));
+    }
+    if (method === "eth_getLogs" && target.address === binary) {
+      assert.equal(target.topics[1], polymarket.condition);
+      const from = BigInt(target.fromBlock);
+      const to = BigInt(target.toBlock);
+      if (from > height || to < height) {
+        events.push({ host: hostname, phase: "recent-empty" });
+        return reply([]);
+      }
+      assert(to - from <= 64n);
+      events.push({ host: hostname, phase: "archive-log", at: target.fromBlock + "–" + target.toBlock });
+      if (failure === "fast-fallback" && hostname === primary) return new Response(null, { status: 503 });
+      if (failure === "foreign-log" && hostname === primary) {
+        primaryStalled.resolve();
+        await resumePrimary.promise;
+        return reply(payoutReceipt.logs.map(log => ({ ...log, topics: [log.topics[0], "0x" + "a".repeat(64)] })));
+      }
+      await stall("archive-log");
+      return reply(payoutReceipt.logs);
+    }
+    if (method === "eth_getLogs") return reply(priceReceipt.logs);
+    const record = records.get(key(method, target));
+    assert.notEqual(record, undefined, `Unexpected ${hostname} ${method}`);
+    return reply(record);
+  });
+
+  for (const phase of ["none", "fast-fallback", "archive-state", "slow-state", "archive-log", "foreign-log"] as const) {
+    await t.test(phase, async () => {
+      failure = phase;
+      events.length = 0;
+      budget = new AbortController();
+      primaryStalled = Promise.withResolvers<void>();
+      resumePrimary = Promise.withResolvers<void>();
+      const proof = replayPolymarket(scope);
+      let finished = false;
+      const settled = Promise.allSettled([proof]).then(result => { finished = true; return result; });
+      if (phase !== "none" && phase !== "fast-fallback") {
+        await primaryStalled.promise;
+        t.mock.timers.tick(4_000);
+        await setImmediate();
+        if (phase === "slow-state" || phase === "foreign-log") {
+          assert.equal(finished, false);
+          resumePrimary.resolve();
+        } else {
+          budget.abort(new DOMException("Shared search deadline", "TimeoutError"));
+          if (phase === "archive-state") assert(finished, "the search needs time for binary probes after the first archival state");
+        }
+      }
+      const [result] = await settled;
+      assert.deepEqual(events.filter(event => event.phase === "recent-empty").map(event => event.host), [primary, reserve]);
+      assert(events.length - 1 <= 24);
+      if (phase === "foreign-log") {
+        assert.equal(result.status, "rejected");
+        assert.equal(result.reason.status, 422);
+        assert(events.some(event => event.phase === "archive-log" && event.host === reserve));
+        return;
+      }
+      if (result.status === "rejected") {
+        assert.fail(JSON.stringify({ received: result.reason.status, trace: events }));
+      }
+      assert.equal(result.value?.outcome, polymarket.outcome);
+      assert.deepEqual(result.value?.records, polymarket.proofs);
+      const expectedReserve = phase === "fast-fallback" ? ["archive-state", "archive-log"] :
+        phase === "none" ? [] : [phase === "slow-state" ? "archive-state" : phase];
+      assert.deepEqual(events.filter(event => event.phase.startsWith("archive-") && event.host === reserve)
+        .map(event => event.phase), expectedReserve);
+    });
+  }
+});
