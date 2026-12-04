@@ -51,7 +51,7 @@ export async function getDevnetRpc() {
     if (genesis !== DEVNET_GENESIS) throw new ReviewError(503, "This app requires a Solana devnet endpoint.");
   }).catch((error: unknown) => {
     networkCheck = undefined;
-    throw error;
+    throw devnetRateLimit(error)?.error ?? error;
   });
   await networkCheck;
   return rpc;

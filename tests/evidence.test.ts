@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { SolanaError, SOLANA_ERROR__RPC__TRANSPORT_HTTP_ERROR } from "@solana/kit";
 import { fetchCandle } from "../lib/coinbase";
-import { devnetReader, DEVNET_GENESIS } from "../lib/devnet";
+import { devnetReader, DEVNET_GENESIS, getDevnetRpc } from "../lib/devnet";
 import { responseError } from "../lib/http";
 import {
   calculateOutcome,
@@ -74,6 +74,30 @@ test("requires a parent at the trading cutoff and a pre-cutoff ancestor for new 
   assert.equal(calculateOutcome(rule, proof), "YES");
   assert.throws(() => readEvidenceMemo(evidenceMemo({ ...proof, parentTime: endTime - 1 }), rule));
   assert.throws(() => readEvidenceMemo(evidenceMemo({ ...proof, previousTime: endTime }), rule));
+});
+
+test("preserves retry hints during the initial devnet network check", async t => {
+  let attempt = 0;
+  const fetch = t.mock.method(globalThis, "fetch", async (_input: unknown, init?: RequestInit) => {
+    const { id, method } = JSON.parse(String(init?.body));
+    assert.equal(method, "getGenesisHash");
+    attempt += 1;
+    if (attempt === 1) return new Response(null, { status: 429, headers: { "Retry-After": "45" } });
+    return Response.json({ jsonrpc: "2.0", id, result: attempt === 2 ? hash : DEVNET_GENESIS });
+  });
+
+  const responses = await Promise.all([getDevnetRpc().catch(responseError), getDevnetRpc().catch(responseError)]);
+  for (const response of responses) {
+    assert.ok(response instanceof Response);
+    assert.equal(response.status, 503);
+    assert.equal(response.headers.get("Retry-After"), "45");
+    assert.match((await response.json()).error, /Try again in 45 seconds/);
+  }
+  assert.equal(fetch.mock.callCount(), 1);
+  await assert.rejects(getDevnetRpc(), /requires a Solana devnet endpoint/);
+  const verifiedRpc = await getDevnetRpc();
+  assert.equal(await getDevnetRpc(), verifiedRpc);
+  assert.equal(fetch.mock.callCount(), 3);
 });
 
 test("rechecks the finalized block before returning cached closing evidence", async t => {
