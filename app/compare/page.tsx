@@ -148,7 +148,9 @@ function VenueCard({ id, name, chain, marketUrl, result, closed }: {
       <strong>{result.rejected ? "Transaction rejected" : "Proof temporarily unavailable"}</strong>
       <div>{retryMessage(result.message, result.retryAfter)}</div>
     </div> : <p className="forecast-note">{closed ? "Waiting for a finalized payout." : "Payout verification begins after the window closes."}</p>}
-    <a className="venue-link" href={marketUrl} target="_blank" rel="noreferrer">Open market ↗</a>
+    <a className="venue-link" href={marketUrl} target="_blank" rel="noreferrer" aria-label={`Open market on ${name}`}>
+      Open market ↗
+    </a>
   </section>;
 }
 

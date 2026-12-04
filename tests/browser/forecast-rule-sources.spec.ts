@@ -2,6 +2,18 @@ import { expect, test } from "@playwright/test";
 
 test.use({ javaScriptEnabled: false, viewport: { width: 320, height: 800 } });
 
+test("distinguishes the native venue links without their surrounding headings", async ({ page }) => {
+  await page.goto("/compare?side=DOWN");
+  for (const [venue, href] of [
+    ["Jupiter Forecast", "https://jup.ag/prediction/BISON-Dh5J4WwvwoS9qDsG5Jed2stCPuffYccj3YjvLqSEgVcr"],
+    ["Polymarket", "https://polymarket.com/event/btc-updown-15m-1796314500"],
+  ]) {
+    const link = page.getByRole("link", { name: `Open market on ${venue}`, exact: true });
+    await expect(link).toHaveAttribute("href", href, { timeout: 3_000 });
+    await expect(link).toHaveText("Open market ↗");
+  }
+});
+
 test("opens both official pricing references by keyboard from a saved comparison", async ({ page }) => {
   await page.goto("/compare?side=DOWN");
   const rules = page.getByRole("region", { name: "Settlement rules" });
