@@ -1,4 +1,6 @@
-const { existsSync, readFileSync } = require("node:fs");
+const { appendFileSync, existsSync, readFileSync } = require("node:fs");
+const { getBase58Decoder } = require("@solana/kit");
+const archive = require("../../fixtures/forecast-receipt-concurrency.json");
 
 const publishedFile = process.env.AFTLINE_TEST_MARKET_PUBLISHED_FILE;
 const opensAt = 1796325300;
@@ -9,8 +11,13 @@ const condition = `0x${"a".repeat(64)}`;
 const issuer = "2sVcg2dBSUzXkmdZ8M5cp1LbnzDrWJmr6hktkHwB8nY3";
 const source = "https://data.chain.link/streams/btc-usd-twap-60s-streams";
 const fromNetwork = globalThis.fetch;
+const actualClock = Date.now;
 
-Date.now = () => (opensAt + 60) * 1_000;
+const published = () => existsSync(publishedFile) ? readFileSync(publishedFile, "utf8") : undefined;
+// Next compares the write timestamp with a real monotonic clock when it reads the match cache.
+Date.now = () => published()?.startsWith("archive-")
+  ? Math.max(actualClock(), (archive.receipt.window.closesAt + 120) * 1_000)
+  : (opensAt + 60) * 1_000;
 
 const data = Buffer.alloc(676);
 data.write("dbbed53700e3c69a", 0, "hex");
@@ -24,12 +31,67 @@ const account = {
 const word = value => value.toString(16).padStart(64, "0");
 const polygonWindow = `0x4254435f5553445f545741505f36300000000000000000000000000000000000${word(900)}${word(opensAt)}${word(closesAt)}`;
 
+const { window: archiveWindow, jupiter, polymarket } = archive.receipt;
+const archiveOpening = Buffer.alloc(8);
+archiveOpening.writeBigUInt64LE(BigInt(archiveWindow.opensAt));
+const archiveFilter = getBase58Decoder().decode(archiveOpening);
+const key = (method, param) => JSON.stringify([method, param]);
+const captured = new Map(archive.captured.map(({ method, param, result }) => [key(method, param), result]));
+const proofIds = [...jupiter.proofs, ...polymarket.proofs].map(proof => new URL(proof.url).pathname.split("/").at(-1));
+const [opening, closing, report, payout] = proofIds;
+const archivedPayout = captured.get(key("eth_getTransactionReceipt", payout));
+const archivedReport = captured.get(key("eth_getTransactionReceipt", report));
+
+function archiveResponse(url, options, mode) {
+  const reads = `${publishedFile}.archive-reads`;
+  const unavailable = () => new Response(null, { status: 503 });
+  if (url.hostname === "gamma-api.polymarket.com" && url.pathname === `/markets/slug/${polymarket.slug}`) {
+    appendFileSync(reads, `${mode} Gamma\n`);
+    if (mode !== "archive-healthy") return unavailable();
+    return Response.json({
+      slug: polymarket.slug, conditionId: polymarket.condition,
+      eventStartTime: new Date(archiveWindow.opensAt * 1_000).toISOString(),
+      endDate: new Date(archiveWindow.closesAt * 1_000).toISOString(), resolutionSource: source, outcomes: '["Up","Down"]',
+    });
+  }
+  if (url.hostname === "data-api.polymarket.com" && url.searchParams.get("condition") === polymarket.condition) {
+    return Response.json({ data: [{ condition_id: polymarket.condition, status: "resolved", resolved_block: Number(archivedPayout.blockNumber) }] });
+  }
+  const { id, method, params: [param, config] } = JSON.parse(String(options?.body ?? '{"params":[]}'));
+  const respond = result => Response.json({ jsonrpc: "2.0", id, result });
+  if (method === "getProgramAccounts" && param === issuer && config?.filters?.some(({ memcmp }) =>
+    memcmp?.offset === 9 && memcmp.bytes === archiveFilter)) {
+    appendFileSync(reads, `${mode} ${method}\n`);
+    if (mode !== "archive-healthy") return unavailable();
+    return respond(config.filters.some(({ dataSize }) => dataSize === 676)
+      ? [{ pubkey: jupiter.market, account: captured.get(key("getAccountInfo", jupiter.market)).value }] : []);
+  }
+  if (method === "getSignaturesForAddress" && param === jupiter.market) {
+    return respond([closing, opening].map(signature => {
+      const { slot, blockTime } = captured.get(key("getTransaction", signature));
+      return { signature, slot, blockTime, err: null, memo: null, confirmationStatus: "finalized" };
+    }));
+  }
+  if (method === "eth_call" && param.data === `0x8b005065${polymarket.condition.slice(2)}`) return respond(`0x${word(1)}`);
+  if (method === "eth_getLogs") {
+    const receipts = [archivedReport, archivedPayout].filter(({ blockNumber }) =>
+      BigInt(blockNumber) >= BigInt(param.fromBlock) && BigInt(blockNumber) <= BigInt(param.toBlock));
+    return respond(receipts.flatMap(receipt => receipt.logs).filter(log => log.address === param.address &&
+      param.topics.every((topic, index) => log.topics[index] === topic)));
+  }
+  if (proofIds.includes(param)) appendFileSync(reads, `${mode} ${param}\n`);
+  const result = captured.get(key(method, param));
+  return result === undefined ? unavailable() : respond(result);
+}
+
 globalThis.fetch = async (input, options) => {
-  const { hostname, pathname } = new URL(input.url ?? input);
+  const url = new URL(input.url ?? input);
+  const { hostname, pathname } = url;
+  const mode = published();
+  if (mode?.startsWith("archive-")) return archiveResponse(url, options, mode);
   if (hostname === "gamma-api.polymarket.com") {
-    if (pathname !== `/markets/slug/${slug}` || !existsSync(publishedFile)) return new Response(null, { status: 404 });
-    const retryAfter = readFileSync(publishedFile, "utf8");
-    if (retryAfter) return new Response(null, { status: 429, headers: { "Retry-After": retryAfter } });
+    if (pathname !== `/markets/slug/${slug}` || mode === undefined) return new Response(null, { status: 404 });
+    if (mode) return new Response(null, { status: 429, headers: { "Retry-After": mode } });
     return Response.json({
       slug, conditionId: condition, eventStartTime: new Date(opensAt * 1_000).toISOString(),
       endDate: new Date(closesAt * 1_000).toISOString(), resolutionSource: source, outcomes: '["Up","Down"]',

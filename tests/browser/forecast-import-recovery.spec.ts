@@ -1,11 +1,12 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, test as browserTest, type Page, type Request } from "@playwright/test";
 import windows from "../../app/evidence/btc-windows.json" with { type: "json" };
+import archive from "../fixtures/forecast-receipt-concurrency.json" with { type: "json" };
 
 const market = "https://polymarket.com/event/btc-updown-15m-1796325300";
 const jupiter = "https://jup.ag/prediction/BISON-4cSdaNzQtg8Dmf1BHypZr75TN33QhyEgPUzTJMqcQQ2w";
@@ -47,7 +48,7 @@ const test = browserTest.extend<{ importServer: { base: string; published: strin
   },
 });
 
-test.skip(Boolean(process.env.SETTLEMENT_E2E_URL), "Requires an isolated live market catalog fixture");
+test.skip(Boolean(process.env.SETTLEMENT_E2E_URL), "Requires an isolated market catalog fixture");
 
 function setVisibility(page: Page, state: DocumentVisibilityState) {
   return page.evaluate(value => {
@@ -61,6 +62,58 @@ function isImportRefresh(request: Request, link: string) {
   return headers.rsc === "1" && !headers["next-router-prefetch"] &&
     new URL(request.url()).searchParams.get("market") === link;
 }
+
+test("reuses an archived match without reusing its payout proofs during discovery loss", async ({ browser, importServer }) => {
+  const { base, published } = importServer;
+  const { jupiter, polymarket } = archive.receipt;
+  const link = `https://polymarket.com/event/${polymarket.slug}`;
+  const path = `/compare?${new URLSearchParams({ market: link, side: "UP" })}`;
+  const sender = await browser.newContext({ javaScriptEnabled: false });
+  try {
+    await writeFile(published, "archive-cold");
+    const page = await sender.newPage();
+    await page.goto(`${base}${path}`);
+    await expect(page.getByRole("alert")).toContainText("temporarily unavailable");
+    await expect(page.getByRole("region", { name: "Matched UTC window" })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "Open receipt JSON" })).toHaveCount(0);
+    const retry = page.getByRole("link", { name: "Retry market import" });
+    await expect(retry).toHaveAttribute("href", path);
+    await writeFile(published, "archive-healthy");
+    await retry.focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByText("Matches finalized payout")).toHaveCount(2);
+  } finally {
+    await sender.close();
+  }
+
+  const recipient = await browser.newContext({ javaScriptEnabled: false, viewport: { width: 320, height: 800 } });
+  try {
+    await writeFile(published, "archive-warm");
+    const page = await recipient.newPage();
+    await page.goto(`${base}${path}`);
+    await expect(page.getByRole("region", { name: "Matched UTC window" })).toContainText("06:30–06:45");
+    await expect(page.getByText("Matches finalized payout")).toHaveCount(2);
+    await expect(page.getByRole("link", { name: "Open receipt JSON" })).toHaveAttribute("href", archive.path);
+    await expect(page.getByRole("button", { name: "Jupiter UP" })).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByText("1 of 2 positions pay out")).toBeVisible();
+    for (const [name, evidence] of [["Jupiter Forecast", jupiter], ["Polymarket", polymarket]] as const) {
+      const venue = page.getByRole("region", { name, exact: true });
+      const amounts = venue.locator(".proof-prices dd");
+      expect((await amounts.nth(0).textContent())!.replaceAll(",", "")).toBe(`$${evidence.open}`);
+      expect((await amounts.nth(1).textContent())!.replaceAll(",", "")).toBe(`$${evidence.close}`);
+      for (const proof of evidence.proofs) {
+        await expect(venue.getByRole("link", { name: proof.label })).toHaveAttribute("href", proof.url);
+      }
+    }
+    const reads = (await readFile(`${published}.archive-reads`, "utf8")).trim().split("\n");
+    expect(reads).toContain("archive-cold Gamma");
+    expect(reads).toContain("archive-cold getProgramAccounts");
+    const pins = [...jupiter.proofs, ...polymarket.proofs].map(proof => new URL(proof.url).pathname.split("/").at(-1));
+    expect(reads.filter(read => read.startsWith("archive-warm ")).sort()).toEqual(pins.map(pin => `archive-warm ${pin}`).sort());
+  } finally {
+    await recipient.close();
+  }
+});
 
 test("retries the same market, pins and side from a native link without JavaScript", async ({ browser, importServer }) => {
   const { base, published } = importServer;
