@@ -331,7 +331,8 @@ export default function ReviewDesk({ example, initialMarket, initialAddress }: {
               <button type="button" className="secondary" disabled={!candidate} onClick={saveDraft}>Save draft</button>
               {draftStatus && <p className="create-note" role="status">{draftStatus}</p>}
             </details>
-            {review && <div className={review.decision === "blocked" ? "decision blocked" : "decision approved"} aria-live="polite">
+            {status === "refresh" && <p className="notice subtle" role="status">Rechecking the published source and devnet simulation.</p>}
+            {status !== "refresh" && review && <div className={review.decision === "blocked" ? "decision blocked" : "decision approved"} aria-live="polite">
               <h3>{review.decision === "blocked" ? "Blocked before signing" : review.decision === "ready" ? "Approved for signing" : "Rule agrees"}</h3>
               <p>{review.reason}</p>
               <dl className="facts compact">

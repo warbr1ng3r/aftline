@@ -1,11 +1,15 @@
+import { generateKeyPairSync } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
-import { address, createKeyPairSignerFromBytes, getSignatureFromTransaction, signature as parseSignature } from "@solana/kit";
+import { address, blockhash, createKeyPairSignerFromBytes, getSignatureFromTransaction, signature as parseSignature } from "@solana/kit";
 import { DEVNET_RPC_URL, explorerUrl, getDevnetRpc, rpcRequest } from "../../lib/devnet";
+import { evidenceDigest, evidenceMemo, parseRule, type BlockEvidence } from "../../lib/evidence";
+import type { MarketSnapshot } from "../../lib/markets";
+import { findMarketPda } from "../../lib/predict-generated/pdas/market";
 import { findVaultPda } from "../../lib/predict-generated/pdas/vault";
-import type { Receipt } from "../../lib/settlement";
-import { readWireTransaction } from "../../lib/transaction";
+import type { Receipt, ReviewResult } from "../../lib/settlement";
+import { buildSettlementTransaction, inspectSettlement, readWireTransaction, wireTransaction } from "../../lib/transaction";
 
 test.use({ trace: "off" });
 
@@ -58,8 +62,8 @@ declare global {
   }
 }
 
-async function installTestWallet(context: BrowserContext, keypairFile: string) {
-  const keys: number[] = JSON.parse(await readFile(keypairFile, "utf8"));
+async function installTestWallet(context: BrowserContext, keypair: string | number[]) {
+  const keys: number[] = typeof keypair === "string" ? JSON.parse(await readFile(keypair, "utf8")) : keypair;
   const signer = await createKeyPairSignerFromBytes(Uint8Array.from(keys));
   await context.addInitScript(({ publicAddress, keypair }) => {
     window.settlementTestSigns = 0;
@@ -111,7 +115,91 @@ async function installTestWallet(context: BrowserContext, keypairFile: string) {
     window.addEventListener("wallet-standard:app-ready", event => register((event as CustomEvent<Registration>).detail));
     window.dispatchEvent(new CustomEvent("wallet-standard:register-wallet", { detail: register }));
   }, { publicAddress: signer.address, keypair: keys });
+  return signer.address;
 }
+
+test("withdraws stale PREDICT approval while rechecking an unavailable source before signing", async ({ page }) => {
+  test.skip(Boolean(process.env.SETTLEMENT_E2E_URL), "Only run the mocked signer on a local application");
+  const key = generateKeyPairSync("ed25519").privateKey.export({ format: "jwk" });
+  const authority = await installTestWallet(page.context(), [...Buffer.from(key.d!, "base64url"), ...Buffer.from(key.x!, "base64url")]);
+  const [market] = await findMarketPda({ marketId: 1234n });
+  const name = "SD2 SLOT 1042 TX >= 16";
+  const endTime = 1_790_000_000;
+  const snapshot: MarketSnapshot = {
+    address: market, authority, id: "1234", name, endTime, phase: "expired", winningSide: null,
+    rule: parseRule(name, endTime), ruleDescription: "Slot 1042 contains at least 16 transactions.", reviewBlockedReason: null,
+  };
+  const evidence: BlockEvidence = {
+    witnessSlot: "1042", parentSlot: "1041", blockhash: "EfJvt1kgECbWKJJaLeQTM6S5q43tzkvaHnasVUdcDQQp", transactionCount: 15,
+  };
+  const approval: ReviewResult = {
+    decision: "ready", reason: "The rule, proposed outcome, and devnet simulation agree.", candidate: "NO", simulation: "passed",
+    observation: { evidence, outcome: "NO", description: "15 transactions", digest: evidenceDigest(evidence),
+      sourceUrl: "https://explorer.solana.com/block/1042?cluster=devnet" },
+    transaction: wireTransaction(buildSettlementTransaction(market, authority, "NO", evidence, {
+      blockhash: blockhash("11111111111111111111111111111111"), lastValidBlockHeight: 200n,
+    })),
+  };
+  const unavailable = "The finalized block witness is temporarily unavailable.";
+  const respondWithFailure = Promise.withResolvers<void>();
+  let reviews = 0;
+  const submissions: unknown[] = [];
+
+  await page.route(`**/api/markets/${market}`, route => route.fulfill({ json: snapshot }));
+  await page.route("**/api/review", async route => {
+    expect(route.request().postDataJSON()).toEqual({ market, candidate: "NO", wallet: authority });
+    if (++reviews === 2) {
+      await respondWithFailure.promise;
+      await route.fulfill({ status: 503, json: { error: unavailable } });
+    } else await route.fulfill({ json: approval });
+  });
+  await page.route("**/api/submit", route => {
+    const transaction = readWireTransaction(route.request().postDataJSON().transaction);
+    submissions.push(inspectSettlement(transaction.messageBytes));
+    return route.fulfill({ json: { signature: getSignatureFromTransaction(transaction) } });
+  });
+  await page.route("**/api/receipts/*", route => route.fulfill({ status: 409, json: { error: "Local test submission only." } }));
+
+  await page.goto("/");
+  await page.getByLabel("PREDICT market address or link").fill(market);
+  await page.getByRole("button", { name: "Import market" }).click();
+  await expect(page.getByRole("heading", { name })).toBeVisible();
+  await page.getByRole("button", { name: "Connect Settlement Test Wallet" }).click();
+  await expect(page.getByRole("button", { name: "Disconnect" })).toBeVisible();
+
+  const check = page.getByRole("button", { name: "Check proposed outcome" });
+  const side = page.getByRole("button", { name: "NO", exact: true });
+  const sign = page.getByRole("button", { name: "Sign and submit to devnet" });
+  const approved = page.getByRole("heading", { name: "Approved for signing" });
+  await side.click();
+  await check.click();
+  await expect(approved).toBeVisible();
+  let staleApproval = false;
+  try {
+    await sign.click();
+    await expect(page.getByRole("button", { name: "Checking source…" })).toBeDisabled();
+    await expect(page.getByRole("status").filter({ hasText: "Rechecking the published source and devnet simulation." })).toBeVisible();
+    staleApproval = await approved.isVisible();
+    expect(await page.evaluate(() => window.settlementTestSigns)).toBe(0);
+    expect(submissions).toHaveLength(0);
+  } finally {
+    respondWithFailure.resolve();
+  }
+  await expect(page.getByRole("alert").filter({ hasText: unavailable })).toBeVisible();
+  await expect(approved).toHaveCount(0);
+  await expect(sign).toHaveCount(0);
+  await expect(side).toHaveAttribute("aria-pressed", "true");
+  expect(await page.evaluate(() => window.settlementTestSigns)).toBe(0);
+  expect(submissions).toHaveLength(0);
+
+  await check.click();
+  await expect(approved).toBeVisible();
+  await sign.click();
+  await expect.poll(() => submissions).toEqual([{ market, authority, outcome: "NO", memo: evidenceMemo(evidence) }]);
+  expect(await page.evaluate(() => window.settlementTestSigns)).toBe(1);
+  expect(reviews).toBe(4);
+  expect(staleApproval, "Approval must be withdrawn while the app rechecks the source").toBe(false);
+});
 
 async function saveReport(path: string, report: Record<string, string>) {
   const temporaryPath = `${path}.${process.pid}.tmp`;
