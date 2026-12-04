@@ -504,8 +504,12 @@ async function suppliedPolygonReceipt(transaction: string) {
 }
 
 export async function replayPolymarket(pair: PolymarketPair, transaction?: string, reportTransaction?: string) {
-  const supplied = transaction === undefined ? undefined : await suppliedPolygonReceipt(transaction);
-  return replayPolymarketReceipt(pair, reportTransaction, supplied);
+  const payoutRead = transaction === undefined ? undefined : suppliedPolygonReceipt(transaction);
+  const reportRead = hasAbiWords(transaction, 1) && hasAbiWords(reportTransaction, 1)
+    ? polygonReceipt(reportTransaction.toLowerCase()) : undefined;
+  // Observe early rejection without taking priority over payout validation.
+  void reportRead?.catch(() => undefined);
+  return replayPolymarketReceipt(pair, { reportTransaction, supplied: await payoutRead, reportRead });
 }
 
 type PolygonWindow = Pick<PolymarketPair, "opensAt" | "closesAt">;
@@ -562,11 +566,14 @@ async function replayPinnedPolymarketEvidence(window: PolygonWindow, transaction
   }
   const payoutLog = polygonEvent(payout, polygonBinary, payoutTopic, condition);
   requireProof(payoutLog.transactionHash === payout.transactionHash, "The transaction does not contain a valid Polymarket condition.");
-  return { polymarket, evidence: await replayPolymarketReceipt({ ...window, polymarket }, undefined, payout, { report, question }) };
+  const evidence = await replayPolymarketReceipt({ ...window, polymarket }, { supplied: payout, pinned: { report, question } });
+  return { polymarket, evidence };
 }
 
-async function replayPolymarketReceipt(pair: PolymarketPair, reportTransaction?: string, supplied?: PolygonReceipt,
-  pinned?: { report: PolygonReceipt; question: string }) {
+async function replayPolymarketReceipt(pair: PolymarketPair, { reportTransaction, supplied, pinned, reportRead }: {
+  reportTransaction?: string; supplied?: PolygonReceipt; pinned?: { report: PolygonReceipt; question: string };
+  reportRead?: Promise<PolygonReceipt>;
+}) {
   const { polymarket } = pair;
   const { condition } = polymarket;
   if (supplied) polygonEvent(supplied, polygonBinary, payoutTopic, condition);
@@ -585,7 +592,7 @@ async function replayPolymarketReceipt(pair: PolymarketPair, reportTransaction?:
     verifyPolymarketWindow(pair),
     pinned?.question ?? polygonQuestion(pair),
   ]);
-  const report = pinned?.report ?? await polygonReceipt(reportId);
+  const report = pinned?.report ?? await (reportRead ?? polygonReceipt(reportId));
   const source = polygonEvent(report, polygonReporter, reportTopic, condition);
   requireProof(source.topics[2] === question, "The Polygon price report is for a different question.");
   const { open, close, outcome, up } = readPolymarketPriceReport(source);

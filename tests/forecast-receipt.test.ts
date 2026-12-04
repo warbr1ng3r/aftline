@@ -705,6 +705,50 @@ test("verifies the known Polygon report without querying indexed logs", async t 
   assert.equal(result?.outcome, "UP");
   assert.equal(result?.records[0].url, `https://polygonscan.com/tx/${reportTransaction}`);
   const readPinned = (window = pair) => replayPinnedPolymarket(window, settlementTransaction, reportTransaction);
+  await t.test("overlaps supplied payout and report reads without masking payout conflicts", async () => {
+    receiptReads.length = 0;
+    const release = Promise.withResolvers<void>();
+    beforeReceiptRead = async () => release.promise;
+    const comparison = replayPolymarket(pair, settlementTransaction, reportTransaction);
+    await setImmediate();
+    const earlyReads = [...receiptReads];
+    const pinned = readPinned();
+    await setImmediate();
+    release.resolve();
+    const [html, json] = await Promise.all([comparison, pinned]);
+    beforeReceiptRead = undefined;
+    assert.deepEqual(earlyReads, [settlementTransaction, reportTransaction]);
+    assert.deepEqual(receiptReads, earlyReads);
+    assert.deepEqual(html, result);
+    assert.deepEqual(json.evidence, result);
+
+    receiptReads.length = 0;
+    const releasePayout = Promise.withResolvers<void>();
+    beforeReceiptRead = async hash => { if (hash === settlementTransaction) await releasePayout.promise; };
+    unavailableReceipt = reportTransaction;
+    receiptOverride = { transaction: settlementTransaction, fields: { logs: [{
+      address: "0x1000008dd9001b968442c1000017eae6e0da00ba",
+      topics: ["0xe560c1a2847d4cf2e66de11fe592605556989449f38cc3ab96e2e287daa68caa", foreign.polymarket.condition],
+      transactionHash: settlementTransaction, data: encodeWords(32n, 2n, 1_000_000n, 0n),
+    }] } };
+    const rejected = assert.rejects(replayPolymarket(pair, settlementTransaction, reportTransaction), {
+      status: 422, message: "This transaction belongs to a different Polymarket condition.",
+    });
+    await setImmediate();
+    const readsBeforePayout = [...receiptReads];
+    releasePayout.resolve();
+    await rejected;
+    beforeReceiptRead = undefined;
+    receiptOverride = undefined;
+    assert.deepEqual(readsBeforePayout, [settlementTransaction, reportTransaction, reportTransaction]);
+
+    await assert.rejects(replayPolymarket(pair, settlementTransaction, reportTransaction), { status: 503 });
+    unavailableReceipt = undefined;
+    receiptReads.length = 0;
+    await assert.rejects(replayPolymarket(pair, settlementTransaction, "invalid"), { status: 422 });
+    assert.deepEqual(receiptReads, [settlementTransaction]);
+  });
+
   await t.test("shares only unfinished receipt reads while checking each window and canonical block", async () => {
     const started = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
