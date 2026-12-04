@@ -87,6 +87,70 @@ test("verifies known Jupiter transactions while market history is unavailable", 
   assert.equal(historyReads, 1);
 });
 
+test("retries incomplete finalized Jupiter transactions while keeping readable contradictions terminal", async t => {
+  const { openingTransaction, settlementTransaction, market } = row.jupiter;
+  const primary = "solana-rpc.publicnode.com", alternate = "api.mainnet-beta.solana.com";
+  const opening = jupiterTransaction(openingTransaction, market, true);
+  const closing = jupiterTransaction(settlementTransaction, market);
+  let fault: { signature: string; fields: Record<string, unknown>; both?: boolean } | undefined;
+  const reads: string[] = [];
+  t.mock.method(globalThis, "fetch", async (input: unknown, init?: RequestInit) => {
+    const host = new URL(String(input)).hostname;
+    const { id, method, params } = JSON.parse(String(init?.body));
+    assert.equal(params[1].commitment ?? "finalized", "finalized");
+    let result: unknown;
+    if (method === "getAccountInfo") result = { context: { slot: 12 }, value: jupiterAccount() };
+    else {
+      assert.equal(method, "getTransaction");
+      const signature = params[0];
+      result = signature === openingTransaction ? opening : closing;
+      if (fault && signature === fault.signature) {
+        reads.push(host);
+        if (fault.both || host === primary) result = { ...(signature === openingTransaction ? opening : closing), ...fault.fields };
+      }
+    }
+    return Response.json({ jsonrpc: "2.0", id, result });
+  });
+
+  const replay = () => replayJupiter(pair, undefined, row.jupiter);
+  const trusted = await replay();
+  assert.equal(trusted?.outcome, "UP");
+  for (const [signature, record] of [[openingTransaction, opening], [settlementTransaction, closing]] as const) {
+    for (const fields of [
+      { meta: null }, { meta: { ...record.meta, err: undefined } }, { blockTime: null },
+      { transaction: { ...record.transaction, message: null } }, { transaction: { ...record.transaction, signatures: [] } },
+      { transaction: { ...record.transaction, message: { instructions: [null] } } },
+      { meta: { ...record.meta, innerInstructions: null } }, { meta: { ...record.meta, logMessages: null } },
+      { meta: { ...record.meta, innerInstructions: [null] } }, { meta: { ...record.meta, logMessages: [null] } },
+    ]) {
+      fault = { signature, fields };
+      reads.length = 0;
+      assert.deepEqual(await replay(), trusted);
+      assert.deepEqual(reads, [primary, alternate]);
+    }
+  }
+  const returnPrefix = `Program return: ${verifier} `;
+  const wrongReport = Buffer.from(closing.meta.logMessages[0].slice(returnPrefix.length), "base64");
+  wrongReport[0] ^= 1;
+  for (const fields of [
+    { meta: { err: { InstructionError: [0, "InvalidArgument"] } }, blockTime: null },
+    { transaction: { signatures: [openingTransaction] }, meta: null },
+    { transaction: jupiterTransaction(settlementTransaction, market, true).transaction },
+    { transaction: jupiterTransaction(settlementTransaction, foreign.jupiter.market).transaction },
+    { meta: { ...closing.meta, innerInstructions: [] } },
+    { meta: { ...closing.meta, logMessages: [returnPrefix + wrongReport.toString("base64"), closing.meta.logMessages[1]] } },
+  ]) {
+    fault = { signature: settlementTransaction, fields };
+    reads.length = 0;
+    await assert.rejects(replay(), { status: 422 });
+    assert.deepEqual(reads, [primary]);
+  }
+  fault = { signature: settlementTransaction, fields: { meta: null }, both: true };
+  reads.length = 0;
+  await assert.rejects(replay(), { status: 503 });
+  assert.deepEqual(reads, [primary, alternate]);
+});
+
 test("tries the other Solana node when a finalized account or market history is stale", async t => {
   const { openingTransaction, settlementTransaction, market } = row.jupiter;
   const transactions = new Map([

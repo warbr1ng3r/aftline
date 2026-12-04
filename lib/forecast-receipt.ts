@@ -26,20 +26,33 @@ function marketOutcome(open: bigint, close: bigint) {
   return close >= open ? "UP" as const : "DOWN" as const;
 }
 
+function readableSolanaInstructions(instructions: unknown) {
+  return Array.isArray(instructions) && instructions.every(ix => typeof ix?.programId === "string");
+}
+
 async function solanaTransaction(id: string, expectedSlot?: bigint) {
   requireProof(isSignature(id), "Enter a valid Solana transaction signature.");
-  const tx = await fromRpc(solanaRpcs, async rpc => {
+  return fromRpc(solanaRpcs, async rpc => {
     const value = await rpc.getTransaction(signature(id), {
       commitment: "finalized", encoding: "jsonParsed", maxSupportedTransactionVersion: 0,
     }).send(rpcRequest());
-    if (!value || (expectedSlot !== undefined && value.slot !== expectedSlot)) {
+    if (!value || typeof value.slot !== "bigint" || (expectedSlot !== undefined && value.slot !== expectedSlot)) {
       throw new ReviewError(503, "The transaction is not available at the expected finalized slot.");
     }
-    return value;
+    const { meta, transaction, blockTime } = value;
+    const actualSignature = Array.isArray(transaction?.signatures) ? transaction.signatures[0] : undefined;
+    const hasSignature = typeof actualSignature === "string" && isSignature(actualSignature);
+    requireProof(meta?.err == null && (!hasSignature || actualSignature === id),
+      "The Solana transaction did not finalize successfully.");
+    if (actualSignature !== id || !meta || meta.err !== null || typeof blockTime !== "bigint" ||
+        !readableSolanaInstructions(transaction?.message?.instructions) ||
+        !Array.isArray(meta.innerInstructions) || meta.innerInstructions.some(group =>
+          typeof group?.index !== "number" || !readableSolanaInstructions(group.instructions)) ||
+        !Array.isArray(meta.logMessages) || meta.logMessages.some(line => typeof line !== "string")) {
+      throw new ReviewError(503, "The finalized Solana transaction data is incomplete.");
+    }
+    return { ...value, meta };
   }, "Solana");
-  requireProof(tx.meta && tx.meta.err === null && tx.transaction.signatures[0] === id,
-    "The Solana transaction did not finalize successfully.");
-  return { ...tx, meta: tx.meta };
 }
 
 type SolanaTransaction = Awaited<ReturnType<typeof solanaTransaction>>;
