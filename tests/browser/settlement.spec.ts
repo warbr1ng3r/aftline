@@ -410,7 +410,7 @@ async function mockPendingSubmission(
   });
   return {
     submissions,
-    async start() {
+    async start(signWithKeyboard = false) {
       await page.goto("/");
       await page.getByLabel("PREDICT market address or link").fill(market);
       await page.getByRole("button", { name: "Import market" }).click();
@@ -418,57 +418,113 @@ async function mockPendingSubmission(
       await page.getByRole("button", { name: "Connect Settlement Test Wallet" }).click();
       await page.getByRole("button", { name: "NO", exact: true }).click();
       await page.getByRole("button", { name: "Check proposed outcome" }).click();
-      await page.getByRole("button", { name: "Sign and submit to devnet" }).click();
+      const sign = page.getByRole("button", { name: "Sign and submit to devnet" });
+      if (signWithKeyboard) {
+        await expect(sign).toBeEnabled();
+        await page.getByRole("button", { name: "Disconnect" }).focus();
+        await page.keyboard.press("Tab");
+        await expect(sign).toBeFocused();
+        await page.keyboard.press("Enter");
+      } else {
+        await sign.click();
+      }
     },
   };
 }
 
 const isReceiptRead = (url: string) => new URL(url).pathname.startsWith("/api/receipts/");
 
-test("reopens review for an expired settlement without changing the selected side or losing its receipt link", async ({ page }) => {
+test("reopens review for an expired settlement on the first keyboard submission", async ({ page }) => {
   test.skip(Boolean(process.env.SETTLEMENT_E2E_URL), "Only run the mocked signer on a local application");
-  const other = {
-    market: "ATCfJeK27Tnq859u5X2svhHruTHM96d9PgfZ8UTsRR2j",
-    signature: "4nSiPn8Yvf2rkknFAKsL8mVDtY7TbCempPuaypUzi2mnDrgujZ7Bvth8PpHjeoKGQoKknb55x8LZ5PWpeQHCyaHN",
-  };
-  const pendingKey = "settlement-check:pending-settlements";
-  await page.addInitScript(({ pendingKey, other }) => sessionStorage.setItem(pendingKey, JSON.stringify([other])), { pendingKey, other });
+  await page.setViewportSize({ width: 320, height: 568 });
   await page.route("**/api/receipts/*", route => route.fulfill({ status: 202, json: { status: "pending" } }));
-  const { start, submissions } = await mockPendingSubmission(page, (route, signature) => {
-    const unavailable = { code: "SETTLEMENT_BLOCKHASH_UNAVAILABLE", signature, finalizedBlockHeight: "201" };
-    const replies = [
-      { status: 503, json: { error: "Coinbase temporarily unavailable." } },
-      { status: 409, json: { error: "Review the updated evidence." } },
-      { status: 409, json: { ...unavailable, signature: other.signature, error: "The response names a different signature." } },
-      { status: 409, json: { ...unavailable, finalizedBlockHeight: "200", error: "The finalized height has not passed the deadline." } },
-      { status: 409, json: { ...unavailable, error: "Solana could not validate the transaction blockhash." } },
-    ];
-    return route.fulfill(replies[submissions.length - 1]);
-  });
-  await start();
+  const { start, submissions } = await mockPendingSubmission(page, (route, signature) => route.fulfill({
+    status: 409, json: { code: "SETTLEMENT_BLOCKHASH_UNAVAILABLE", signature, finalizedBlockHeight: "201" },
+  }));
+  await start(true);
 
   const check = page.getByRole("button", { name: "Check proposed outcome" });
-  const retry = page.getByRole("button", { name: "Retry submission" });
-  for (const message of ["Coinbase temporarily unavailable.", "Review the updated evidence.",
-    "The response names a different signature.", "The finalized height has not passed the deadline."]) {
-    await expect(page.getByText(message, { exact: true })).toBeVisible();
-    await expect(check).toBeDisabled();
-    await retry.click();
-  }
-  await expect(check).toBeEnabled({ timeout: 3_000 });
-  await expect(page.getByRole("button", { name: "NO", exact: true })).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByRole("alert").filter({ hasText: /transaction expired/i })).toBeVisible();
-  await expect(retry).toHaveCount(0);
-  await expect(page.getByRole("heading", { name: "Approved for signing" })).toHaveCount(0);
+  await expect(check).toBeFocused();
+  await expect(page.getByRole("button", { name: "NO", exact: true })).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByRole("link", { name: "Open my latest receipt" })).toHaveAttribute("href", `/receipts/${submissions[0]}`);
-  expect(await page.evaluate(pendingKey => JSON.parse(sessionStorage.getItem(pendingKey)!), pendingKey)).toEqual([other]);
-  expect(submissions).toEqual(Array(5).fill(submissions[0]));
-
-  await check.click();
+  await page.keyboard.press("Enter");
   await expect(page.getByRole("heading", { name: "Approved for signing" })).toBeVisible();
   expect(await page.evaluate(() => window.settlementTestSigns)).toBe(1);
-  expect(submissions).toHaveLength(5);
+  expect(submissions).toHaveLength(1);
 });
+
+for (const moveFocus of [false, true]) {
+  test(`reopens review for an expired settlement without changing the selected side or receipt link (${moveFocus ? "focus moved" : "keyboard retry"})`, async ({ page }) => {
+    test.skip(Boolean(process.env.SETTLEMENT_E2E_URL), "Only run the mocked signer on a local application");
+    await page.setViewportSize({ width: 320, height: 568 });
+    const other = {
+      market: "ATCfJeK27Tnq859u5X2svhHruTHM96d9PgfZ8UTsRR2j",
+      signature: "4nSiPn8Yvf2rkknFAKsL8mVDtY7TbCempPuaypUzi2mnDrgujZ7Bvth8PpHjeoKGQoKknb55x8LZ5PWpeQHCyaHN",
+    };
+    const pendingKey = "settlement-check:pending-settlements";
+    await page.addInitScript(({ pendingKey, other }) => sessionStorage.setItem(pendingKey, JSON.stringify([other])), { pendingKey, other });
+    await page.route("**/api/receipts/*", route => route.fulfill({ status: 202, json: { status: "pending" } }));
+    const expiryRequested = Promise.withResolvers<void>();
+    const releaseExpiry = Promise.withResolvers<void>();
+    const { start, submissions } = await mockPendingSubmission(page, async (route, signature) => {
+      const unavailable = { code: "SETTLEMENT_BLOCKHASH_UNAVAILABLE", signature, finalizedBlockHeight: "201" };
+      const replies = [
+        { status: 503, json: { error: "Coinbase temporarily unavailable." } },
+        { status: 409, json: { error: "Review the updated evidence." } },
+        { status: 409, json: { ...unavailable, signature: other.signature, error: "The response names a different signature." } },
+        { status: 409, json: { ...unavailable, finalizedBlockHeight: "200", error: "The finalized height has not passed the deadline." } },
+        { status: 409, json: { ...unavailable, error: "Solana could not validate the transaction blockhash." } },
+      ];
+      if (submissions.length === replies.length) {
+        expiryRequested.resolve();
+        await releaseExpiry.promise;
+      }
+      return route.fulfill(replies[submissions.length - 1]);
+    });
+    await start();
+
+    const check = page.getByRole("button", { name: "Check proposed outcome" });
+    const retry = page.getByRole("button", { name: "Retry submission" });
+    for (const message of ["Coinbase temporarily unavailable.", "Review the updated evidence.",
+      "The response names a different signature."]) {
+      await expect(page.getByText(message, { exact: true })).toBeVisible();
+      await expect(check).toBeDisabled();
+      await retry.click();
+    }
+    await expect(page.getByText("The finalized height has not passed the deadline.", { exact: true })).toBeVisible();
+    await expect(check).toBeDisabled();
+    await page.getByRole("link", { name: "View transaction" }).focus();
+    await page.keyboard.press("Tab");
+    await expect(retry).toBeFocused();
+    await page.keyboard.press("Enter");
+    const lookup = page.getByLabel("Settlement transaction signature or devnet link from Solana Explorer or Solscan");
+    try {
+      await expiryRequested.promise;
+      if (moveFocus) {
+        await page.keyboard.press("Tab");
+        await expect(lookup).toBeFocused();
+      }
+    } finally {
+      releaseExpiry.resolve();
+    }
+    await expect(check).toBeEnabled({ timeout: 3_000 });
+    await expect(moveFocus ? lookup : check).toBeFocused();
+    await expect(page.getByRole("button", { name: "NO", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByRole("alert").filter({ hasText: /transaction expired/i })).toBeVisible();
+    await expect(retry).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "Approved for signing" })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "Open my latest receipt" })).toHaveAttribute("href", `/receipts/${submissions[0]}`);
+    expect(await page.evaluate(pendingKey => JSON.parse(sessionStorage.getItem(pendingKey)!), pendingKey)).toEqual([other]);
+    expect(submissions).toEqual(Array(5).fill(submissions[0]));
+
+    if (moveFocus) await check.click();
+    else await page.keyboard.press("Enter");
+    await expect(page.getByRole("heading", { name: "Approved for signing" })).toBeVisible();
+    expect(await page.evaluate(() => window.settlementTestSigns)).toBe(1);
+    expect(submissions).toHaveLength(5);
+  });
+}
 
 for (const primaryStorageWrites of [true, false]) {
   test(`recovers the exact pending receipt after a lost response and reload (${primaryStorageWrites ? "saved in local storage" : "session fallback"})`, async ({ page }) => {

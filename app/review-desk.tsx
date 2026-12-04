@@ -3,7 +3,7 @@
 import { isAddress, isSignature, isTransactionModifyingSigner, signature as parseSignature } from "@solana/kit";
 import { useConnectedWallet, useWallets } from "@solana/kit-plugin-wallet/react";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import type { Outcome } from "@/lib/evidence";
 import type { MarketSnapshot } from "@/lib/markets";
 import { invalidReceiptInputMessage, maxReceiptInputLength, parseReceiptInput } from "@/lib/receipt-input";
@@ -92,6 +92,8 @@ export default function ReviewDesk({ example, initialMarket, initialAddress }: {
   const [submissionStatus, setSubmissionStatus] = useState<{ signature: string; text: string } | null>(null);
   const pendingNow = useRef<PendingSettlement[]>([]);
   const walletRevision = useRef(0);
+  const checkButton = useRef<HTMLButtonElement>(null);
+  const focusCheckAfterExpiry = useRef(false);
   const review = recordedReview?.result.decision === "ready" && recordedReview.walletRevision !== walletRevision.current
     ? null
     : recordedReview?.result ?? null;
@@ -110,6 +112,12 @@ export default function ReviewDesk({ example, initialMarket, initialAddress }: {
 
   const marketAddress = market?.address;
   const pending = pendingSettlements.find(record => record.market === marketAddress);
+
+  useLayoutEffect(() => {
+    if (!focusCheckAfterExpiry.current || status || pending) return;
+    focusCheckAfterExpiry.current = false;
+    if (document.activeElement === document.body) checkButton.current?.focus();
+  }, [status, pending]);
 
   const rememberPending = useCallback((records: PendingSettlement[]) => {
     pendingNow.current = records;
@@ -278,7 +286,15 @@ export default function ReviewDesk({ example, initialMarket, initialAddress }: {
     }
   }
 
-  async function sendSigned(signed: PendingSettlement) {
+  function runSettlement(trigger: HTMLButtonElement, action: (shouldRestoreFocus: () => boolean) => Promise<void>) {
+    let restoreFocus = document.activeElement === trigger;
+    const focusMoved = () => { restoreFocus = false; };
+    // Disabling the trigger can blur it before the response.
+    if (restoreFocus) document.addEventListener("focusin", focusMoved, { once: true });
+    void action(() => restoreFocus).finally(() => document.removeEventListener("focusin", focusMoved));
+  }
+
+  async function sendSigned(signed: PendingSettlement, shouldRestoreFocus: () => boolean) {
     if (!signed.wire) return;
     setStatus("submit");
     setSubmissionStatus(null);
@@ -307,6 +323,7 @@ export default function ReviewDesk({ example, initialMarket, initialAddress }: {
       if (error instanceof RequestError && error.status === 409 && error.code === "SETTLEMENT_BLOCKHASH_UNAVAILABLE" &&
           error.signature === signed.signature && error.finalizedBlockHeight !== undefined &&
           signed.lastValidBlockHeight !== undefined && error.finalizedBlockHeight > signed.lastValidBlockHeight) {
+        focusCheckAfterExpiry.current = shouldRestoreFocus();
         forgetPending(signed.signature);
         setReview(null);
         setError("The transaction expired. Check the proposed outcome again to prepare a new transaction.");
@@ -318,7 +335,7 @@ export default function ReviewDesk({ example, initialMarket, initialAddress }: {
     }
   }
 
-  async function signApproved() {
+  async function signApproved(shouldRestoreFocus: () => boolean) {
     if (!market || !candidate || review?.decision !== "ready" || pending ||
         recordedReview?.walletRevision !== walletRevision.current) return;
     const session = client.wallet.getState().connected;
@@ -352,7 +369,9 @@ export default function ReviewDesk({ example, initialMarket, initialAddress }: {
       }
       setStatus("sign");
       const signed = await signExactTransaction(session.signer, current.transaction);
-      await sendSigned({ ...signed, market: market.address, lastValidBlockHeight: readBlockHeight(current.lastValidBlockHeight) });
+      await sendSigned({
+        ...signed, market: market.address, lastValidBlockHeight: readBlockHeight(current.lastValidBlockHeight),
+      }, shouldRestoreFocus);
     } catch (error) {
       setError(message(error));
     } finally {
@@ -444,7 +463,7 @@ export default function ReviewDesk({ example, initialMarket, initialAddress }: {
                 ))}
               </div>
             </fieldset>
-            <button type="button" className="primary" disabled={busy || !candidate || Boolean(pending)} onClick={() => void reviewCandidate()}>{status === "review" ? "Checking…" : "Check proposed outcome"}</button>
+            <button type="button" className="primary" ref={checkButton} disabled={busy || !candidate || Boolean(pending)} onClick={() => void reviewCandidate()}>{status === "review" ? "Checking…" : "Check proposed outcome"}</button>
             <details className="private-draft">
               <summary>Private draft</summary>
               <label>Review note
@@ -479,7 +498,7 @@ export default function ReviewDesk({ example, initialMarket, initialAddress }: {
                 {wallets.length === 0 && <p>Connect a Wallet Standard wallet when ready to sign.</p>}
               </div>}
               {review?.decision === "ready" && connected?.account.address === market.authority && !pending &&
-                <button className="primary" type="button" disabled={busy} onClick={() => void signApproved()}>
+                <button className="primary" type="button" disabled={busy} onClick={event => runSettlement(event.currentTarget, signApproved)}>
                   {status === "refresh" ? "Checking source…" : status === "sign" ? "Waiting for wallet…" : "Sign and submit to devnet"}
                 </button>}
             </div>
@@ -495,7 +514,10 @@ export default function ReviewDesk({ example, initialMarket, initialAddress }: {
             <div className="wallet-options">
               <a href={`/receipts/${pending.signature}`}>Open receipt ↗</a>
               <a href={txExplorer(pending.signature)} target="_blank" rel="noreferrer">View transaction ↗</a>
-              {pending.wire && <button className="text-button" type="button" disabled={busy} onClick={() => void sendSigned(pending)}>Retry submission</button>}
+              {pending.wire && <button className="text-button" type="button" disabled={busy}
+                onClick={event => runSettlement(event.currentTarget, shouldRestoreFocus => sendSigned(pending, shouldRestoreFocus))}>
+                Retry submission
+              </button>}
               <button className="text-button" type="button" disabled={busy} onClick={() => { forgetPending(pending.signature); setReview(null); }}>Clear pending transaction</button>
             </div>
           </div>}
