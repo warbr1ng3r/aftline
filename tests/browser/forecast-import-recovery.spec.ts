@@ -318,39 +318,42 @@ test("honors Gamma's retry hint for automatic imports and keeps the manual link 
   expect(new URL(page.url()).searchParams.get("side")).toBe("UP");
 });
 
-test("rechecks the live Polymarket rule after its RPC recovers and before either venue settles", async ({ page, importServer }) => {
-  const { base, published } = importServer;
-  const url = `${base}/compare?${new URLSearchParams({ market, side: "UP" })}`;
-  const start = Date.parse("2026-12-03T19:16:00Z");
-  await writeFile(published, "rule-throttled");
-  await page.clock.install({ time: new Date(start) });
-  await page.clock.pauseAt(new Date(start + 200));
-  let rechecks = 0;
-  page.on("request", request => { if (isImportRefresh(request, market)) rechecks++; });
-  await page.goto(url);
+for (const [failure, delay] of [["rule-throttled", 24], ["rule-unreachable", 60]] as const) {
+  test(`rechecks the live Polymarket rule after ${failure} and before either venue settles`, async ({ page, importServer }) => {
+    const { base, published } = importServer;
+    const url = `${base}/compare?${new URLSearchParams({ market, side: "UP" })}`;
+    const start = Date.parse("2026-12-03T19:16:00Z");
+    await writeFile(published, failure);
+    await page.clock.install({ time: new Date(start) });
+    await page.clock.pauseAt(new Date(start + 200));
+    let rechecks = 0;
+    page.on("request", request => { if (isImportRefresh(request, market)) rechecks++; });
+    await page.goto(url);
 
-  const matched = page.getByRole("region", { name: "Matched UTC window" });
-  const ruleSource = page.getByRole("region", { name: "Settlement rules" }).locator("[aria-live=polite]");
-  await expect(matched).toContainText("Live window");
-  await expect(ruleSource).toContainText("Polymarket rule shown from the market listing. Try again in 24 seconds.");
-  await page.clock.runFor(1_000);
-  await page.clock.runFor(22_000);
-  expect(rechecks).toBe(0);
+    const matched = page.getByRole("region", { name: "Matched UTC window" });
+    const ruleSource = page.getByRole("region", { name: "Settlement rules" }).locator("[aria-live=polite]");
+    await expect(matched).toContainText("Live window");
+    await expect(ruleSource).toContainText("Polymarket rule shown from the market listing.");
+    const notice = await ruleSource.textContent();
+    await page.clock.runFor((delay - 1) * 1_000);
+    expect(rechecks).toBe(0);
 
-  await writeFile(published, "rule-recovered");
-  await Promise.all([
-    page.waitForResponse(response => isImportRefresh(response.request(), market), { timeout: 4_000 }),
-    page.clock.runFor(2_000),
-  ]);
-  await expect(ruleSource).toContainText("Both windows confirmed on-chain.");
-  await expect(ruleSource).not.toContainText("Try again in");
-  await expect(matched).toContainText("Live window");
-  await expect(page.getByRole("link", { name: "Open receipt JSON" })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Jupiter UP" })).toHaveAttribute("aria-pressed", "true");
-  expect(page.url()).toBe(url);
-  await page.clock.runFor(30_000);
-  expect(rechecks).toBe(1);
-});
+    await writeFile(published, "rule-recovered");
+    await Promise.all([
+      page.waitForResponse(response => isImportRefresh(response.request(), market), { timeout: 4_000 }),
+      page.clock.runFor(2_000),
+    ]);
+    expect(notice).toContain(`Try again in ${delay} seconds.`);
+    await expect(ruleSource).toContainText("Both windows confirmed on-chain.");
+    await expect(ruleSource).not.toContainText("Try again in");
+    await expect(matched).toContainText("Live window");
+    await expect(page.getByRole("link", { name: "Open receipt JSON" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Jupiter UP" })).toHaveAttribute("aria-pressed", "true");
+    expect(page.url()).toBe(url);
+    await page.clock.runFor(70_000);
+    expect(rechecks).toBe(1);
+  });
+}
 
 test("offers a native recheck of the same selected market after a live rule conflict", async ({ browser, importServer }) => {
   const { base, published } = importServer;

@@ -58,6 +58,7 @@ function positionProof(status: Status): PositionProof {
 
 // Keep a verified match across refreshes. Prices and payouts still come from live chain reads.
 const cachedForecastPair = unstable_cache(importForecastPair, ["forecast-pair-v1"], { revalidate: 3_600 });
+const liveRuleRetrySeconds = 60;
 
 function canonicalImportUrl(input: ReturnType<typeof parseForecastLink>) {
   return "market" in input
@@ -272,7 +273,7 @@ export default async function ComparePage({ searchParams }: {
       .catch(error => error instanceof ReviewError && error.status < 500
         ? { source: error.message, conflict: true }
         : { source: "Jupiter window confirmed on Solana. Polymarket rule shown from the market listing.",
-          retryAfter: error instanceof ReviewError ? error.retryAfter : undefined })
+          retryAfter: (error instanceof ReviewError ? error.retryAfter : undefined) ?? liveRuleRetrySeconds })
     : undefined;
   const readJupiter = scope && (() => recoveredJupiter && query.jupiter === undefined ? { evidence: recoveredJupiter } :
     check(() => replayJupiter(scope, Array.isArray(query.jupiter) ? "" : jupiter, sharedReceipt?.jupiter ?? journalEntry?.jupiter)));
