@@ -22,6 +22,42 @@ test("keeps all primary navigation links in view at the supported minimum width"
   }
 });
 
+test("keeps landing actions and navigation in view at 200% browser text size", async ({ browser, browserName }) => {
+  test.skip(browserName !== "chromium", "Uses Chromium's native text-size setting.");
+  const context = await browser.newContext({ javaScriptEnabled: false, viewport: { width: 320, height: 568 } });
+  try {
+    const page = await context.newPage();
+    const cdp = await context.newCDPSession(page);
+    await cdp.send("Page.setFontSizes", { fontSizes: { standard: 32 } });
+    await page.goto("/");
+    const header = page.getByRole("banner");
+    const hero = page.getByRole("region", { name: "Compare BTC settlement rules" });
+    const links = [
+      ...["Aftline", "Compare", "PREDICT", "Audit", "Receipts"].map(name => header.getByRole("link", { name, exact: true })),
+      ...["Open live BTC window", "Compare BTC settlements · $0 + $0", "Review opposing outcomes", "Watch proof walkthrough"]
+        .map(name => hero.getByRole("link", { name, exact: true })),
+    ];
+    expect(await page.evaluate(() => getComputedStyle(document.documentElement).fontSize)).toBe("32px");
+    for (const link of links) {
+      await page.keyboard.press("Tab");
+      await expect(link).toBeFocused();
+      expect(await link.evaluate(element => {
+        const bounds = element.getBoundingClientRect();
+        const { outlineStyle, outlineWidth, outlineOffset } = getComputedStyle(element);
+        const outline = parseFloat(outlineWidth) + parseFloat(outlineOffset);
+        return outlineStyle === "solid" && bounds.left - outline >= 0
+          && bounds.right + outline <= document.documentElement.clientWidth;
+      })).toBe(true);
+    }
+    await page.keyboard.press("Tab");
+    await expect(hero.getByRole("textbox", { name: "Market link" })).toBeFocused();
+    expect(await page.evaluate(() => scrollX === 0 && document.documentElement.scrollWidth <= document.documentElement.clientWidth))
+      .toBe(true);
+  } finally {
+    await context.close();
+  }
+});
+
 test("opens live and verified BTC evidence directly from the landing with a keyboard", async ({ page, request }) => {
   await page.goto("/");
   const hero = page.getByRole("region", { name: "Compare BTC settlement rules" });

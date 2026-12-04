@@ -414,7 +414,10 @@ legend { font-size: .87rem; font-weight: 650; margin-bottom: .45rem; }
   .topbar-inner { flex-wrap: wrap; padding-top: .55rem; gap: .55rem; }
   .topbar nav { display: flex; flex-wrap: wrap; order: 3; width: 100%; padding: .35rem 0 .60rem; gap: .5rem clamp(.55rem, 4vw, 1.1rem); }
   .terminal-intro, .workspace-heading { align-items: flex-start; flex-direction: column; }
-  .home-terminal, .terminal-rules { grid-template-columns: 1fr; }
+  .home-terminal { grid-template-columns: minmax(0, 1fr); }
+  .home-terminal h1 { hyphens: auto; overflow-wrap: anywhere; }
+  .home-reference-row { flex-wrap: wrap; }
+  .terminal-rules { grid-template-columns: 1fr; }
   .terminal-import .input-row { align-items: stretch; }
   .market-strip { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: .65rem; }
   .market-identity { grid-column: 1 / -1; }
