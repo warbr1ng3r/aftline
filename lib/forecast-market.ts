@@ -232,7 +232,11 @@ async function findJupiterMarket(opensAt: number) {
       if (error instanceof ReviewError && error.status < 500) throw error;
     }
   }
-  if (completed < sources.length) throw new ReviewError(503, "Jupiter Forecast market lookup is temporarily unavailable.");
+  if (completed < sources.length) {
+    const guidance = completed === 0 && now >= opensAt + 900
+      ? " Paste the Jupiter Forecast market link for the same window." : "";
+    throw new ReviewError(503, `Jupiter Forecast market lookup is temporarily unavailable.${guidance}`);
+  }
   throw new ReviewError(missingMarketStatus(opensAt), "Jupiter Forecast has no finalized BTC 15-minute market for this window yet.");
 }
 

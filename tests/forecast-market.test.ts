@@ -340,17 +340,20 @@ test("falls back from empty and stale Jupiter indexes, and rejects ambiguous or 
   let firstIndex: string[] = [];
   let secondIndex = [market];
   let otherAccount = jupiterAccount(opensAt - 900);
+  let firstAvailable = true;
   let secondAvailable = true;
+  let now = opensAt + 1_200;
   const indexReads: string[] = [];
-  t.mock.method(Date, "now", () => (opensAt + 1_200) * 1_000);
+  t.mock.method(Date, "now", () => now * 1_000);
   t.mock.method(globalThis, "fetch", async (input: string, init?: RequestInit) => {
     const host = new URL(input).hostname;
     if (host === "gamma-api.polymarket.com") return catalogResponse();
+    if (host === "lite-api.jup.ag") return new Response(null, { status: 503 });
     const { id, method, params } = JSON.parse(String(init?.body));
     if (method === "getProgramAccounts") {
       indexReads.push(host);
       const primary = host === "api.mainnet-beta.solana.com";
-      if (!primary && !secondAvailable) return new Response(null, { status: 503 });
+      if (primary ? !firstAvailable : !secondAvailable) return new Response(null, { status: 503 });
       const result = (primary ? firstIndex : secondIndex).map(pubkey => ({ pubkey, account: jupiterAccount(opensAt) }));
       return Response.json({ jsonrpc: "2.0", id, result });
     }
@@ -384,7 +387,16 @@ test("falls back from empty and stale Jupiter indexes, and rejects ambiguous or 
   await assert.rejects(importForecastPair(link), { status: 404 });
 
   secondAvailable = false;
-  await assert.rejects(importForecastPair(link), { status: 503 });
+  const unavailable = "Jupiter Forecast market lookup is temporarily unavailable.";
+  await assert.rejects(importForecastPair(link), { status: 503, message: unavailable });
+
+  firstAvailable = false;
+  await assert.rejects(importForecastPair(link), {
+    status: 503, message: `${unavailable} Paste the Jupiter Forecast market link for the same window.`,
+  });
+
+  now = opensAt + 899;
+  await assert.rejects(importForecastPair(link), { status: 503, message: unavailable });
 });
 
 test("uses the live or upcoming Jupiter catalog for hints when the primary index is empty", async t => {
