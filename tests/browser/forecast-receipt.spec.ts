@@ -17,9 +17,20 @@ test("resolves the live market when the link is opened", async ({ page, request 
 });
 
 test("remembers a position across reloads for its own market", async ({ page }) => {
-  await page.goto("/compare");
-  await page.getByText("Check opposing positions", { exact: true }).click();
-  await page.getByRole("button", { name: "Jupiter UP", exact: true }).click();
+  const scripts = Promise.withResolvers<void>();
+  await page.route("**/_next/static/**/*.js", async route => {
+    await scripts.promise;
+    await route.continue();
+  });
+  const position = page.getByRole("button", { name: "Jupiter UP", exact: true });
+  try {
+    await page.goto("/compare", { waitUntil: "commit" });
+    await page.getByText("Check opposing positions", { exact: true }).click();
+    await expect(position).toBeDisabled({ timeout: 3_000 });
+  } finally {
+    scripts.resolve();
+  }
+  await position.click();
   await expect(page.getByText("2 of 2 positions pay out")).toBeVisible();
 
   await page.reload();
