@@ -9,11 +9,14 @@ import {
   getResolveMarketInstructionDataDecoder, RESOLVE_MARKET_DISCRIMINATOR,
 } from "./predict-generated/instructions/resolveMarket";
 import { Side } from "./predict-generated/types/side";
+import { ReviewError } from "./review-error";
 import { sameBytes } from "./transaction";
 
+type UnavailableCheck = { status: "unavailable"; retryAfter?: number };
 type SourceCheck =
   | { status: "matches" | "differs"; outcome: Outcome; description: string; url: string; digest: string }
-  | { status: "unavailable" | "unsupported" };
+  | { status: "unsupported" }
+  | UnavailableCheck;
 
 type ResolutionTransaction = {
   signature: Signature;
@@ -22,17 +25,23 @@ type ResolutionTransaction = {
 };
 type TransactionCheck =
   | { status: "found"; transaction: ResolutionTransaction }
-  | { status: "not-found" | "unavailable" };
+  | { status: "not-found" }
+  | UnavailableCheck;
 
 const encodeBase58 = getBase58Encoder();
 const resolveDecoder = getResolveMarketInstructionDataDecoder();
+
+function unavailableCheck(error?: unknown): UnavailableCheck {
+  const retryAfter = error instanceof ReviewError ? error.retryAfter : undefined;
+  return retryAfter === undefined ? { status: "unavailable" } : { status: "unavailable", retryAfter };
+}
 
 export async function auditMarket(address: Address) {
   const market = await readMarket(address);
   if (market.phase !== "resolved" || !market.winningSide) return { market, audit: null };
   const [source, transaction] = await Promise.all([
     checkSource(market, market.winningSide),
-    findResolution(market, market.winningSide).catch((): TransactionCheck => ({ status: "unavailable" })),
+    findResolution(market, market.winningSide).catch(unavailableCheck),
   ]);
   return { market, audit: { source, transaction } };
 }
@@ -43,8 +52,8 @@ async function checkSource(market: MarketSnapshot, recordedSide: Outcome): Promi
   let evidence: Evidence;
   try {
     evidence = await fetchEvidence(rule);
-  } catch {
-    return { status: "unavailable" };
+  } catch (error) {
+    return unavailableCheck(error);
   }
   const outcome = calculateOutcome(rule, evidence);
   return {
@@ -63,7 +72,7 @@ async function findResolution(market: MarketSnapshot, recordedSide: Outcome): Pr
   const candidates = history.filter(entry => entry.err === null).slice(0, 8);
   const memoCandidate = history.find(entry => entry.err === null && entry.memo && isEvidenceMemo(entry.memo));
   if (memoCandidate && !candidates.includes(memoCandidate)) candidates.push(memoCandidate);
-  let incompleteHistory = false;
+  let incompleteHistory: UnavailableCheck | undefined;
   for (let offset = 0; offset < candidates.length; offset += 3) {
     const batch = candidates.slice(offset, offset + 3);
     const results = await Promise.allSettled(batch.map(entry => read(rpc.getTransaction(entry.signature, {
@@ -73,7 +82,10 @@ async function findResolution(market: MarketSnapshot, recordedSide: Outcome): Pr
       const { signature, slot } = batch[index];
       const result = candidate.status === "fulfilled" ? candidate.value : null;
       if (!result?.meta || result.transaction?.signatures?.[0] !== signature || result.slot !== slot) {
-        incompleteHistory = true;
+        const unavailable = unavailableCheck(candidate.status === "rejected" ? candidate.reason : undefined);
+        if (!incompleteHistory || (unavailable.retryAfter ?? -1) > (incompleteHistory.retryAfter ?? -1)) {
+          incompleteHistory = unavailable;
+        }
         continue;
       }
       if (result.meta.err !== null) continue;
@@ -104,7 +116,7 @@ async function findResolution(market: MarketSnapshot, recordedSide: Outcome): Pr
       };
     }
   }
-  return { status: incompleteHistory ? "unavailable" : "not-found" };
+  return incompleteHistory ?? { status: "not-found" };
 }
 
 function isEvidenceMemo(text: string) {

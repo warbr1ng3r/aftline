@@ -82,6 +82,30 @@ test("keeps audit results independent and lets readers recheck only when evidenc
     await expect(retry).toHaveAttribute("href", path);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 
+    for (const [mode, sourceSeconds, transactionSeconds] of [
+      ["source-throttled", 42, undefined],
+      ["history-throttled", undefined, 61],
+      ["transaction-throttled", undefined, 47],
+      ["both-throttled", 42, 61],
+    ] as const) {
+      await writeFile(outage, mode);
+      await retry.focus();
+      await page.keyboard.press("Enter");
+      await expect(page.getByText("Finalized account on Solana")).toBeVisible();
+      if (sourceSeconds) {
+        await expect(source.getByText(`Source data is temporarily unavailable. Try again in ${sourceSeconds} seconds.`)).toBeVisible();
+      } else {
+        await expect(source.getByText("Outcome matches the source")).toBeVisible();
+      }
+      if (transactionSeconds) {
+        await expect(transaction.getByText(`Resolve transaction data is temporarily unavailable. Try again in ${transactionSeconds} seconds.`)).toBeVisible();
+        await expect(resolve).toHaveCount(0);
+      } else {
+        await expect(resolve).toHaveAttribute("href", `https://explorer.solana.com/tx/${signature}?cluster=devnet`);
+      }
+      await expect(retry).toHaveAttribute("href", path);
+    }
+
     await writeFile(outage, "empty");
     await retry.focus();
     await page.keyboard.press("Enter");

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { auditMarket } from "@/lib/market-audit";
 import { explorerUrl } from "@/lib/devnet";
 import { marketAddress } from "@/lib/markets";
+import { retryMessage } from "@/lib/retry-after";
 import { ReviewError } from "@/lib/review-error";
 
 export const dynamic = "force-dynamic";
@@ -97,7 +98,7 @@ export default async function MarketAuditPage({ searchParams }: {
             ) : (
               <p className="notice subtle">{audit.source.status === "unsupported"
                 ? "This market’s rule cannot be recalculated here."
-                : "Source data is temporarily unavailable."}</p>
+                : retryMessage("Source data is temporarily unavailable.", audit.source.retryAfter)}</p>
             )}
           </section>
           <section className="panel" aria-labelledby="audit-transaction">
@@ -112,7 +113,7 @@ export default async function MarketAuditPage({ searchParams }: {
               </>
             ) : (
               <p className="notice subtle">{audit.transaction.status === "unavailable"
-                ? "Resolve transaction data is temporarily unavailable."
+                ? retryMessage("Resolve transaction data is temporarily unavailable.", audit.transaction.retryAfter)
                 : "No matching resolve transaction was found in the recent market history."}</p>
             )}
           </section>
