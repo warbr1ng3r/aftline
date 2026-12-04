@@ -104,17 +104,26 @@ export function PositionCheck({ market, proofs, sharedSide, comparisonPath }: {
   const polymarket = jupiter === "UP" ? "DOWN" : "UP";
   const wins = Number(jupiterProof === jupiter) + Number(polymarketProof === polymarket);
   const sharePath = comparisonPath && `${comparisonPath}${comparisonPath.includes("?") ? "&" : "?"}side=${jupiter}`;
+  const [comparisonRoute, comparisonQuery] = comparisonPath?.split("?") ?? [];
+  const nativeAction = comparisonRoute && `${comparisonRoute}#opposing-positions`;
 
   return <details ref={details} className="position-check" open={expanded} suppressHydrationWarning
     onToggle={event => setExpanded(event.currentTarget.open)}>
-    <summary>Check opposing positions</summary>
-    <div className="choices" role="group" aria-label="Select your Jupiter Forecast side">
-      {(["UP", "DOWN"] as const).map(side => <button key={side}
-        type="button" className={side === jupiter ? "choice selected" : "choice"} disabled={!ready}
-        aria-pressed={side === jupiter} onClick={() => choose(side)}>
-        Jupiter {side}
-      </button>)}
-    </div>
+    <summary id="opposing-positions">Check opposing positions</summary>
+    <form action={nativeAction} method="get">
+      {[...new URLSearchParams(comparisonQuery)].map(([name, value]) => <input key={name} type="hidden" name={name} value={value} />)}
+      <div className="choices" role="group" aria-label="Select your Jupiter Forecast side">
+        {(["UP", "DOWN"] as const).map(side => <button key={side}
+          type="submit" name="side" value={side} className={side === jupiter ? "choice selected" : "choice"}
+          disabled={!ready && !nativeAction} aria-pressed={side === jupiter} onClick={event => {
+            if (!ready) return;
+            event.preventDefault();
+            choose(side);
+          }}>
+          Jupiter {side}
+        </button>)}
+      </div>
+    </form>
     <div aria-live="polite">
       <p>Your other position is <strong>Polymarket {polymarket}</strong>.</p>
       <p>Both pay zero if Jupiter settles <strong>{polymarket}</strong> and Polymarket settles <strong>{jupiter}</strong>.</p>

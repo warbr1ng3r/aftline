@@ -115,6 +115,34 @@ test("reuses an archived match without reusing its payout proofs during discover
   }
 });
 
+test("chooses a position without JavaScript and keeps the original receipt pins", async ({ browser, importServer }) => {
+  const { base, published } = importServer;
+  const exact = new URL(archive.path, base).searchParams;
+  const query = new URLSearchParams({ market: exact.get("market")!, recheck: "1", receipt: exact.get("receipt")!, side: "DOWN" });
+  const path = `/compare?${query}`;
+  const reader = await browser.newContext({ javaScriptEnabled: false, viewport: { width: 320, height: 800 } });
+  try {
+    await writeFile(published, "archive-healthy");
+    const page = await reader.newPage();
+    await page.goto(`${base}${path}`);
+    const choice = page.getByRole("button", { name: "Jupiter UP", exact: true });
+    await expect(page.getByRole("button", { name: "Jupiter DOWN", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await expect(choice).toBeEnabled({ timeout: 1_500 });
+    await choice.focus();
+    query.set("side", "UP");
+    const target = `${base}/compare?${query}#opposing-positions`;
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(target);
+    await expect(page.locator("#opposing-positions")).toBeInViewport();
+    await expect(choice).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByLabel("Hypothetical position payouts").locator("dt").nth(0)).toHaveText("Jupiter Forecast UP");
+    await expect(page.getByLabel("Hypothetical position payouts").locator("dt").nth(1)).toHaveText("Polymarket DOWN");
+    await expect(page.getByRole("link", { name: "Open receipt JSON" })).toHaveAttribute("href", archive.path);
+  } finally {
+    await reader.close();
+  }
+});
+
 test("retries the same market, pins and side from a native link without JavaScript", async ({ browser, importServer }) => {
   const { base, published } = importServer;
   const context = await browser.newContext({ javaScriptEnabled: false, viewport: { width: 320, height: 800 } });

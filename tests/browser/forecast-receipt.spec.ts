@@ -26,12 +26,15 @@ test("remembers a position across reloads for its own market", async ({ page }) 
   try {
     await page.goto("/compare", { waitUntil: "commit" });
     await page.getByText("Check opposing positions", { exact: true }).click();
-    await expect(position).toBeDisabled({ timeout: 3_000 });
+    await expect(position).toBeEnabled({ timeout: 3_000 });
+    await expect(page.locator(".position-check form")).toHaveAttribute("action", "/compare#opposing-positions");
   } finally {
     scripts.resolve();
   }
+  await expect(page.getByRole("button", { name: "Copy receipt link", exact: true })).toBeVisible();
   await position.click();
   await expect(page.getByText("2 of 2 positions pay out")).toBeVisible();
+  await expect(page).toHaveURL(url => !url.searchParams.has("side"));
 
   await page.reload();
   await expect(page.getByText("2 of 2 positions pay out")).toBeVisible({ timeout: 3_000 });
