@@ -14,6 +14,7 @@ const storageKey = "settlement-check:latest-signature";
 const pendingKey = "settlement-check:pending-settlements";
 const receiptPollInterval = 3_000;
 const maxTimerDelay = 2 ** 31 - 1;
+const walletChanged = "The connected wallet changed. Review and approve again.";
 const draftKey = (market: string) => `settlement-check:draft:${market}`;
 const marketExplorer = (address: string) => `https://explorer.solana.com/address/${address}?cluster=devnet`;
 const txExplorer = (signature: string) => `https://explorer.solana.com/tx/${signature}?cluster=devnet`;
@@ -58,7 +59,7 @@ export default function ReviewDesk({ example, initialMarket, initialAddress }: {
   const [candidate, setCandidate] = useState<Outcome | null>(null);
   const [draftNote, setDraftNote] = useState("");
   const [draftStatus, setDraftStatus] = useState("");
-  const [review, setReview] = useState<ReviewResult | null>(null);
+  const [recordedReview, setReview] = useState<{ result: ReviewResult; walletRevision: number } | null>(null);
   const [status, setStatus] = useState<"import" | "review" | "wallet" | "refresh" | "sign" | "submit" | "lookup" | null>(null);
   const [error, setError] = useState("");
   const [receiptError, setReceiptError] = useState("");
@@ -67,8 +68,22 @@ export default function ReviewDesk({ example, initialMarket, initialAddress }: {
   const [pendingSettlements, setPendingSettlements] = useState<PendingSettlement[]>([]);
   const [submissionStatus, setSubmissionStatus] = useState<{ signature: string; text: string } | null>(null);
   const pendingNow = useRef<PendingSettlement[]>([]);
-  const walletNow = useRef(connected);
-  walletNow.current = connected;
+  const walletRevision = useRef(0);
+  const review = recordedReview?.result.decision === "ready" && recordedReview.walletRevision !== walletRevision.current
+    ? null
+    : recordedReview?.result ?? null;
+
+  useEffect(() => {
+    let previous = client.wallet.getState().connected;
+    // Observe every wallet transition even when React batches the return to an earlier account.
+    return client.wallet.subscribe(() => {
+      const current = client.wallet.getState().connected;
+      if (previous?.wallet === current?.wallet && previous?.account.address === current?.account.address) return;
+      previous = current;
+      walletRevision.current += 1;
+      setReview(record => record?.result.decision === "ready" ? null : record);
+    });
+  }, []);
 
   const marketAddress = market?.address;
   const pending = pendingSettlements.find(record => record.market === marketAddress);
@@ -202,15 +217,27 @@ export default function ReviewDesk({ example, initialMarket, initialAddress }: {
     }
   }
 
+  function recordReview(result: ReviewResult, revision: number) {
+    if (result.decision === "ready" && walletRevision.current !== revision) {
+      setError(walletChanged);
+      return false;
+    }
+    setReview({ result, walletRevision: revision });
+    return true;
+  }
+
   async function reviewCandidate() {
     if (!market || !candidate) return;
+    const wallet = client.wallet.getState().connected;
+    const revision = walletRevision.current;
     setError("");
     setReview(null);
     setStatus("review");
     try {
-      setReview(await request<ReviewResult>("/api/review", {
-        market: market.address, candidate, wallet: connected?.account.address ?? null,
-      }));
+      const result = await request<ReviewResult>("/api/review", {
+        market: market.address, candidate, wallet: wallet?.account.address ?? null,
+      });
+      recordReview(result, revision);
     } catch (error) {
       setError(message(error));
     } finally {
@@ -262,8 +289,10 @@ export default function ReviewDesk({ example, initialMarket, initialAddress }: {
   }
 
   async function signApproved() {
-    if (!market || !candidate || review?.decision !== "ready" || pending) return;
-    const session = walletNow.current;
+    if (!market || !candidate || review?.decision !== "ready" || pending ||
+        recordedReview?.walletRevision !== walletRevision.current) return;
+    const session = client.wallet.getState().connected;
+    const revision = walletRevision.current;
     if (session?.account.address !== market.authority || !session.signer ||
         !isTransactionModifyingSigner(session.signer) || !session.supportedTransactionVersions.has("legacy")) {
       setError("Connect the market authority with a wallet that can sign legacy Solana transactions.");
@@ -280,15 +309,15 @@ export default function ReviewDesk({ example, initialMarket, initialAddress }: {
         setError(message(error));
         return null;
       });
-      if (!current) return;
-      setReview(current);
+      if (!current || !recordReview(current, revision)) return;
       if (current.decision !== "ready" || !current.transaction) return;
       if (current.observation.digest !== review.observation.digest) {
         setError("The evidence changed. Review the updated evidence before signing.");
         return;
       }
-      if (walletNow.current?.account.address !== market.authority || walletNow.current.wallet !== session.wallet) {
-        setError("The connected wallet changed. Review and approve again.");
+      const activeWallet = client.wallet.getState().connected;
+      if (activeWallet?.account.address !== market.authority || activeWallet.wallet !== session.wallet) {
+        setError(walletChanged);
         return;
       }
       setStatus("sign");

@@ -2,7 +2,7 @@ import { generateKeyPairSync } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
-import { address, blockhash, createKeyPairSignerFromBytes, getSignatureFromTransaction, signature as parseSignature } from "@solana/kit";
+import { address, blockhash, createKeyPairSignerFromBytes, getAddressEncoder, getSignatureFromTransaction, signature as parseSignature, type Address } from "@solana/kit";
 import { DEVNET_RPC_URL, explorerUrl, getDevnetRpc, rpcRequest } from "../../lib/devnet";
 import { evidenceDigest, evidenceMemo, parseRule, type BlockEvidence } from "../../lib/evidence";
 import type { MarketSnapshot } from "../../lib/markets";
@@ -59,6 +59,7 @@ declare global {
   interface Window {
     settlementTestSigns: number;
     settlementTestChangeNextMessage: boolean;
+    settlementTestSelectAccount: (index: number) => void;
   }
 }
 
@@ -118,9 +119,12 @@ async function installTestWallet(context: BrowserContext, keypair: string | numb
   return signer.address;
 }
 
-async function mockReviewableMarket(page: Page) {
-  const key = generateKeyPairSync("ed25519").privateKey.export({ format: "jwk" });
-  const authority = await installTestWallet(page.context(), [...Buffer.from(key.d!, "base64url"), ...Buffer.from(key.x!, "base64url")]);
+async function mockReviewableMarket(page: Page, walletAuthority?: Address) {
+  let authority = walletAuthority;
+  if (!authority) {
+    const key = generateKeyPairSync("ed25519").privateKey.export({ format: "jwk" });
+    authority = await installTestWallet(page.context(), [...Buffer.from(key.d!, "base64url"), ...Buffer.from(key.x!, "base64url")]);
+  }
   const [market] = await findMarketPda({ marketId: 1234n });
   const name = "SD2 SLOT 1042 TX >= 16";
   const endTime = 1_790_000_000;
@@ -248,6 +252,122 @@ test("withdraws stale PREDICT approval while rechecking an unavailable source be
   expect(await page.evaluate(() => window.settlementTestSigns)).toBe(1);
   expect(reviews).toBe(4);
   expect(staleApproval, "Approval must be withdrawn while the app rechecks the source").toBe(false);
+});
+
+test("requires a fresh PREDICT approval after the wallet account changes", async ({ page }) => {
+  test.skip(Boolean(process.env.SETTLEMENT_E2E_URL), "Only run the mocked wallet on a local application");
+  const addresses = [
+    address("GSfAML4DamiTRmmtZPLNJ1cvtfVSeDoeLdRhqNSbDWMx"),
+    address("4E4gA7dobgKvneKRiTYJE2WobiLAQENxhZLr3qPMUTdA"),
+  ];
+  const { market, name, authority, approval } = await mockReviewableMarket(page, addresses[0]);
+  await page.context().addInitScript(({ accounts }) => {
+    window.settlementTestSigns = 0;
+    const chain = "solana:devnet";
+    const sign = "solana:signTransaction";
+    const available = accounts.map(({ address, publicKey }) => ({
+      address, publicKey: new Uint8Array(publicKey), chains: [chain], features: [sign],
+    }));
+    let active = [available[0]];
+    type AccountListener = (change: { accounts: typeof active }) => void;
+    const listeners = new Set<AccountListener>();
+    window.settlementTestSelectAccount = index => {
+      active = [available[index]];
+      for (const listener of listeners) listener({ accounts: active });
+    };
+    const register = (api: Registration) => api.register({
+      version: "1.0.0",
+      name: "Read-only Test Wallet",
+      icon: "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciPjwvc3ZnPg==",
+      chains: [chain],
+      get accounts() { return active; },
+      features: {
+        "standard:connect": { version: "1.0.0", connect: async () => ({ accounts: active }) },
+        "standard:events": { version: "1.0.0", on(event: string, listener: AccountListener) {
+          if (event === "change") listeners.add(listener);
+          return () => { listeners.delete(listener); };
+        } },
+        [sign]: { version: "1.0.0", supportedTransactionVersions: ["legacy"], async signTransaction() {
+          window.settlementTestSigns += 1;
+          throw new Error("This test wallet cannot sign.");
+        } },
+      },
+    });
+    window.addEventListener("wallet-standard:app-ready", event => register((event as CustomEvent<Registration>).detail));
+    window.dispatchEvent(new CustomEvent("wallet-standard:register-wallet", { detail: register }));
+  }, { accounts: addresses.map(address => ({ address, publicKey: [...getAddressEncoder().encode(address)] })) });
+
+  const releaseReview = Promise.withResolvers<void>();
+  const releaseRefresh = Promise.withResolvers<void>();
+  const requestedWallets: string[] = [];
+  let submits = 0;
+  await page.route("**/api/review", async route => {
+    const proposed = route.request().postDataJSON();
+    expect(proposed).toMatchObject({ market, candidate: "NO" });
+    requestedWallets.push(proposed.wallet);
+    if (requestedWallets.length === 1) await releaseReview.promise;
+    if (requestedWallets.length === 4) await releaseRefresh.promise;
+    if (proposed.wallet !== authority) {
+      return route.fulfill({ json: { ...approval, decision: "needs-authority", transaction: undefined } });
+    }
+    await route.fulfill({ json: approval });
+  });
+  await page.route("**/api/submit", route => {
+    submits += 1;
+    return route.abort();
+  });
+
+  await page.goto("/");
+  await page.getByLabel("PREDICT market address or link").fill(market);
+  await page.getByRole("button", { name: "Import market" }).click();
+  await expect(page.getByRole("heading", { name })).toBeVisible();
+  await page.getByRole("button", { name: "Connect Read-only Test Wallet" }).click();
+  await page.getByRole("button", { name: "NO", exact: true }).click();
+  const wallet = page.locator(".wallet-row strong");
+  const check = page.getByRole("button", { name: "Check proposed outcome" });
+  const sign = page.getByRole("button", { name: "Sign and submit to devnet" });
+  const approved = page.getByRole("heading", { name: "Approved for signing" });
+  const selectAccount = async (index: number) => {
+    await page.evaluate(index => window.settlementTestSelectAccount(index), index);
+    await expect(wallet).toHaveText(new RegExp(`^${addresses[index].slice(0, 8)}`));
+  };
+
+  try {
+    await check.click();
+    await expect.poll(() => requestedWallets).toEqual([authority]);
+    await selectAccount(1);
+  } finally { releaseReview.resolve(); }
+  await expect(check).toBeEnabled();
+  await expect(approved).toHaveCount(0);
+  await expect(sign).toHaveCount(0);
+  await expect(page.getByRole("alert").filter({ hasText: "The connected wallet changed. Review and approve again." })).toBeVisible();
+  await selectAccount(0);
+  await expect(approved).toHaveCount(0);
+  await expect(sign).toHaveCount(0);
+  expect(requestedWallets).toEqual([authority]);
+
+  await selectAccount(1);
+  await check.click();
+  await expect(page.getByRole("heading", { name: "Rule agrees" })).toBeVisible();
+  await expect(sign).toHaveCount(0);
+  await selectAccount(0);
+  await expect(sign).toHaveCount(0);
+  await check.click();
+  await expect(sign).toBeEnabled();
+
+  try {
+    await sign.click();
+    await expect.poll(() => requestedWallets).toEqual([authority, addresses[1], authority, authority]);
+    await page.evaluate(() => {
+      window.settlementTestSelectAccount(1);
+      window.settlementTestSelectAccount(0);
+    });
+  } finally { releaseRefresh.resolve(); }
+  await expect(check).toBeEnabled();
+  await expect(approved).toHaveCount(0);
+  await expect(sign).toHaveCount(0);
+  expect(await page.evaluate(() => window.settlementTestSigns)).toBe(0);
+  expect(submits).toBe(0);
 });
 
 async function mockPendingSubmission(page: Page, lostResponse = false) {
