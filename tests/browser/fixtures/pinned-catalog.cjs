@@ -28,10 +28,11 @@ globalThis.fetch = async (input, options) => {
     if (mode === "truncated") {
       return new Response('{"slug":', { headers: { "content-type": "application/json" } });
     }
-    if (["conflict", "corrupt", "mixed-conflict", "foreign-condition"].includes(mode) && pathname === `/markets/slug/${slug}`) {
+    if (["conflict", "corrupt", "mixed-conflict", "foreign-condition", "payout-unavailable-foreign-condition"].includes(mode) &&
+        pathname === `/markets/slug/${slug}`) {
       const wrongTime = mode === "conflict" || mode === "mixed-conflict";
       return Response.json({
-        slug, conditionId: mode === "foreign-condition" ? `0x${"a".repeat(64)}` : condition,
+        slug, conditionId: mode.endsWith("foreign-condition") ? `0x${"a".repeat(64)}` : condition,
         eventStartTime: wrongTime ? "2026-12-04T04:30:01Z" : "2026-12-04T04:30:00Z",
         endDate: "2026-12-04T04:45:00Z",
         resolutionSource: "https://data.chain.link/streams/btc-usd-twap-60s-streams",
@@ -42,9 +43,21 @@ globalThis.fetch = async (input, options) => {
   }
   if (hostname === "data-api.polymarket.com") return new Response(null, { status: 503 });
   if (!polygonHosts.has(hostname)) return checkout(input, options);
-  const { method, params } = JSON.parse(String(options?.body));
+  const { id, method, params } = JSON.parse(String(options?.body));
   if (method === "eth_getLogs") return new Response(null, { status: 503 });
+  if (mode.startsWith("payout-unavailable") && method === "eth_getTransactionReceipt" && params[0] === payout) {
+    return new Response(null, { status: 503 });
+  }
+  if (mode === "payout-unavailable-unfinalized-report" && method === "eth_getBlockByNumber" && params[0] === "finalized") {
+    return Response.json({ jsonrpc: "2.0", id, result: { number: "0x5de03b1" } });
+  }
   const response = await checkout(input, options);
+  if (mode === "payout-unavailable-noncanonical-report" && method === "eth_getBlockByNumber" &&
+      params[0] === "0x5de03b2" && response.ok) {
+    const body = await response.json();
+    if (body.result) body.result.transactions = [];
+    return Response.json(body);
+  }
   if (mode !== "ambiguous" || method !== "eth_getTransactionReceipt" || params[0] !== payout || !response.ok) return response;
   const body = await response.json();
   const event = body.result?.logs.find(log => log.address.toLowerCase() === polygonBinary && log.topics[0] === payoutTopic &&

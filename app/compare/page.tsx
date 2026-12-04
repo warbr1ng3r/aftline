@@ -4,7 +4,7 @@ import { unstable_cache } from "next/cache";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { importForecastPair, parseForecastLink, PolymarketCatalogUnavailable, requireProof, type ForecastPair } from "@/lib/forecast-market";
-import { foreignExamples, replayJupiter, replayPinnedPolymarket, replayPolymarket, verifyPolymarketWindow } from "@/lib/forecast-receipt";
+import { foreignExamples, replayJupiter, replayPinnedPolymarketForCompare, replayPolymarket, verifyPolymarketWindow } from "@/lib/forecast-receipt";
 import { forecastReference, reverseForecastReference } from "@/lib/forecast-reference";
 import { readSharedReceipt } from "@/lib/forecast-share";
 import { ReviewError } from "@/lib/review-error";
@@ -183,10 +183,12 @@ export default async function ComparePage({ searchParams }: {
       const { opensAt } = failure;
       const closesAt = opensAt + 900;
       if (now < closesAt) throw failure;
-      const { polymarket, evidence } = await replayPinnedPolymarket({ opensAt, closesAt }, sharedReceipt.payout, sharedReceipt.report);
+      const { polymarket, evidence } = await replayPinnedPolymarketForCompare(
+        { opensAt, closesAt }, sharedReceipt.payout, sharedReceipt.report);
       requireProof(failure.condition === undefined || failure.condition === polymarket.condition,
         "This transaction belongs to a different Polymarket condition.");
-      if (query.polymarket === undefined) recoveredPolymarket = { evidence: evidence ?? undefined };
+      if (query.polymarket === undefined) recoveredPolymarket = evidence ? { evidence } :
+        { message: "The finalized Polymarket payout is temporarily unavailable." };
       return { opensAt, closesAt, jupiter: { market: input.market }, polymarket };
     });
   } catch (failure) {
@@ -232,8 +234,9 @@ export default async function ComparePage({ searchParams }: {
   const receiptJsonHref = canonicalMarket && verifiedReceipt
     ? `/api/forecast/receipt?${new URLSearchParams({ market: canonicalMarket, receipt: verifiedReceipt })}` : undefined;
   const importedMarket = link === undefined ? undefined : canonicalMarket;
-  const importedReceipt = importedMarket ? verifiedReceipt : undefined;
-  const copySubject = outcomes && !testing ? "receipt" : "market";
+  const pendingReceipt = closed && waiting && recoveredPolymarket?.message ? sharedReceipt?.token : undefined;
+  const importedReceipt = importedMarket ? verifiedReceipt ?? pendingReceipt : undefined;
+  const copySubject = outcomes && !testing ? "receipt" : pendingReceipt ? "comparison" : "market";
   const copyPath = shareUrl(importedMarket, { reverse, recheck, receipt: importedReceipt });
   const comparisonPath = testing || !scope ? undefined : shareUrl(
     importedMarket,

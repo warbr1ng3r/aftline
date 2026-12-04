@@ -56,6 +56,66 @@ const test = browserTest.extend<{ pinnedServer: { base: string; mode: string } }
 
 test.skip(Boolean(process.env.SETTLEMENT_E2E_URL), "Requires an isolated catalog failure fixture");
 
+test("keeps the verified Jupiter result while the pinned Polygon payout RPC is unavailable", async ({ page, pinnedServer }) => {
+  const { base, mode } = pinnedServer;
+  const link = (token = receipt) => `${base}/compare?${new URLSearchParams({ market, receipt: token })}`;
+  const window = page.getByRole("region", { name: "Matched UTC window" });
+  const jupiter = page.getByRole("region", { name: "Jupiter Forecast" });
+  const polymarket = page.getByRole("region", { name: "Polymarket" });
+
+  await writeFile(mode, "payout-unavailable");
+  await page.goto(link());
+  await expect(window).toContainText("04:30–04:45");
+  await expect(window).toContainText("Awaiting proof");
+  await expect(jupiter.getByText("Matches finalized payout")).toBeVisible();
+  await expect(polymarket.getByText("Proof temporarily unavailable")).toBeVisible();
+  await expect(polymarket.getByText("Matches finalized payout")).toHaveCount(0);
+  await expect(polymarket.getByText("Opening observation")).toHaveCount(0);
+  await expect(polymarket.getByText("Closing observation")).toHaveCount(0);
+  await expect(polymarket.getByText("Recalculated outcome")).toHaveCount(0);
+  await expect(page.getByTestId("combined-payout")).toHaveCount(0);
+  await expect(page.getByText(/of 2 positions pay out/)).toHaveCount(0);
+  await expect(page.getByRole("link", { name: /Open receipt JSON/ })).toHaveCount(0);
+  const retryHref = await window.getByRole("link", { name: /Refresh finalized proofs/ }).getAttribute("href");
+  expect(new URL(retryHref!, base).searchParams.get("receipt")).toBe(receipt);
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await window.getByRole("button", { name: "Copy comparison link" }).click();
+  await expect(window.getByRole("button", { name: "Link copied" })).toBeVisible();
+  const copied = new URL(await page.evaluate(() => navigator.clipboard.readText()));
+  expect(copied.searchParams.get("market")).toBe(market);
+  expect(copied.searchParams.get("receipt")).toBe(receipt);
+  await expect(window.getByRole("button", { name: "Copy receipt link" })).toHaveCount(0);
+  const json = await page.request.get(`${base}/api/forecast/receipt?${new URLSearchParams({ market, receipt })}`);
+  expect(json.status()).toBe(503);
+  expect(await json.json()).toEqual({ error: expect.any(String) });
+
+  await writeFile(mode, "outage");
+  await page.goto(new URL(retryHref!, base).href);
+  await expect(window).toContainText("Payouts verified");
+  await expect(page.getByText("Matches finalized payout", { exact: true })).toHaveCount(2);
+  await expect(page.getByRole("link", { name: /Open receipt JSON/ })).toBeVisible();
+
+  await writeFile(mode, "payout-unavailable");
+  await page.goto(link([opening, closing, foreignReport, payout].join(",")));
+  await expect(page.getByText("The Polygon price report is for a different question.")).toBeVisible();
+  await expect(window).toHaveCount(0);
+  await page.goto(link([opening, closing, report, foreignPayout].join(",")));
+  await expect(page.getByText("This transaction belongs to a different Polymarket condition.")).toBeVisible();
+  await expect(window).toHaveCount(0);
+
+  await writeFile(mode, "payout-unavailable-foreign-condition");
+  await page.goto(link());
+  await expect(page.getByText("This transaction belongs to a different Polymarket condition.")).toBeVisible();
+  await expect(window).toHaveCount(0);
+
+  for (const invalidReport of ["payout-unavailable-noncanonical-report", "payout-unavailable-unfinalized-report"]) {
+    await writeFile(mode, invalidReport);
+    await page.goto(link());
+    await expect(page.getByText("The Polygon RPCs have not confirmed the canonical transaction blocks.")).toBeVisible();
+    await expect(window).toHaveCount(0);
+  }
+});
+
 test("serves only verified pinned settlements as JSON through RPC and catalog outages", async ({ request, pinnedServer }) => {
   const { base, mode } = pinnedServer;
   const receiptUrl = new URL("/api/forecast/receipt", base);

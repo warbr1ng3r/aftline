@@ -306,18 +306,18 @@ async function finalizedPolygonHead(minimumBlock = 0n) {
   return head;
 }
 
-async function verifyPolygonReceiptBlocks(payout: PolygonReceipt, report: PolygonReceipt, head: PolygonFinality) {
-  const payoutHeight = BigInt(payout.blockNumber);
-  const reportHeight = BigInt(report.blockNumber);
+async function verifyPolygonReceiptBlocks(receipt: PolygonReceipt, head: PolygonFinality, other = receipt) {
+  const receiptHeight = BigInt(receipt.blockNumber);
+  const otherHeight = BigInt(other.blockNumber);
   const providers = [head.url, ...polygonRpcs.filter(url => url !== head.url)];
   const verified = await fromRpc(providers, async url => {
     const finalized = url === head.url ? head : await finalizedPolygonHeadAt(url);
-    if (finalized.height < payoutHeight) return false;
-    const payoutLookup = polygonBlockAt(url, payoutHeight);
-    const [payoutBlock, reportBlock] = await Promise.all([
-      payoutLookup, reportHeight === payoutHeight ? payoutLookup : polygonBlockAt(url, reportHeight),
+    if (finalized.height < receiptHeight || finalized.height < otherHeight) return false;
+    const receiptLookup = polygonBlockAt(url, receiptHeight);
+    const [receiptBlock, otherBlock] = await Promise.all([
+      receiptLookup, otherHeight === receiptHeight ? receiptLookup : polygonBlockAt(url, otherHeight),
     ]);
-    return matchesPolygonBlock(payout, payoutHeight, payoutBlock) && matchesPolygonBlock(report, reportHeight, reportBlock);
+    return matchesPolygonBlock(receipt, receiptHeight, receiptBlock) && matchesPolygonBlock(other, otherHeight, otherBlock);
   }, "Polygon", canonical => !canonical);
   if (!verified) throw new ReviewError(503, "The Polygon RPCs have not confirmed the canonical transaction blocks.");
 }
@@ -479,21 +479,53 @@ function polygonQuestion({ opensAt, closesAt }: PolygonWindow) {
     `0xefbcb9d5${polygonAsset}${(closesAt - opensAt).toString(16).padStart(64, "0")}${opensAt.toString(16).padStart(64, "0")}`, 1);
 }
 
-export async function replayPinnedPolymarket(window: PolygonWindow,
-  transaction: string, reportTransaction: string) {
+function readPolymarketPriceReport(source: PolygonLog) {
+  const [open, close, reportedPayout] = words(source.data, 3);
+  const outcome = marketOutcome(open, close);
+  const up = outcome === "UP" ? 1_000_000n : 0n;
+  requireProof(open > 0n && close > 0n && open < (1n << 191n) && close < (1n << 191n) && reportedPayout === up,
+    "The finalized Polymarket payout does not match the reporter observations.");
+  return { open, close, outcome, up };
+}
+
+export function replayPinnedPolymarket(window: PolygonWindow, transaction: string, reportTransaction: string) {
+  return replayPinnedPolymarketEvidence(window, transaction, reportTransaction, false);
+}
+
+export function replayPinnedPolymarketForCompare(window: PolygonWindow, transaction: string, reportTransaction: string) {
+  return replayPinnedPolymarketEvidence(window, transaction, reportTransaction, true);
+}
+
+async function replayPinnedPolymarketEvidence(window: PolygonWindow, transaction: string, reportTransaction: string,
+  allowUnavailablePayout: boolean) {
+  const payoutRead = suppliedPolygonReceipt(transaction);
   const [payout, report, question] = await Promise.all([
-    suppliedPolygonReceipt(transaction), suppliedPolygonReceipt(reportTransaction), polygonQuestion(window),
+    allowUnavailablePayout ? payoutRead.catch(error => {
+      if (error instanceof ReviewError && error.status === 503) return null;
+      throw error;
+    }) : payoutRead,
+    suppliedPolygonReceipt(reportTransaction),
+    polygonQuestion(window),
   ]);
   // Both transactions can batch unrelated markets. Bind the report to this exact Chainlink question first.
   const reports = polygonEvents(report, polygonReporter, reportTopic).filter(log => log.topics[2] === question);
   requireProof(reports.length > 0, "The Polygon price report is for a different question.");
   requireProof(reports.length === 1, "The Polymarket event could not be identified unambiguously.");
-  const condition = reports[0].topics[1];
-  const payoutLog = polygonEvent(payout, polygonBinary, payoutTopic, condition);
-  requireProof(/^0x01[0-9a-f]{32}0{30}$/.test(condition) && reports[0].transactionHash === report.transactionHash &&
-    payoutLog.transactionHash === payout.transactionHash,
+  const source = reports[0];
+  const condition = source.topics[1];
+  requireProof(/^0x01[0-9a-f]{32}0{30}$/.test(condition) && source.transactionHash === report.transactionHash,
     "The transaction does not contain a valid Polymarket condition.");
   const polymarket = { condition, slug: `btc-updown-15m-${window.opensAt}` };
+  if (!payout) {
+    readPolymarketPriceReport(source);
+    await Promise.all([
+      verifyPolymarketWindow({ ...window, polymarket }),
+      finalizedPolygonHead().then(head => verifyPolygonReceiptBlocks(report, head)),
+    ]);
+    return { polymarket, evidence: null };
+  }
+  const payoutLog = polygonEvent(payout, polygonBinary, payoutTopic, condition);
+  requireProof(payoutLog.transactionHash === payout.transactionHash, "The transaction does not contain a valid Polymarket condition.");
   return { polymarket, evidence: await replayPolymarketReceipt({ ...window, polymarket }, undefined, payout, { report, question }) };
 }
 
@@ -520,16 +552,13 @@ async function replayPolymarketReceipt(pair: PolymarketPair, reportTransaction?:
   const report = pinned?.report ?? await polygonReceipt(reportId);
   const source = polygonEvent(report, polygonReporter, reportTopic, condition);
   requireProof(source.topics[2] === question, "The Polygon price report is for a different question.");
-  const [open, close, reportedPayout] = words(source.data, 3);
-  const outcome = marketOutcome(open, close);
-  const up = outcome === "UP" ? 1_000_000n : 0n;
+  const { open, close, outcome, up } = readPolymarketPriceReport(source);
   const reportBlock = BigInt(report.blockNumber);
   const [offset, count, actualUp, actualDown] = words(payoutLog.data, 4);
-  requireProof(reportBlock >= payoutBlock - 128n && reportBlock <= payoutBlock && open > 0n && close > 0n &&
-    open < (1n << 191n) && close < (1n << 191n) && reportedPayout === up &&
+  requireProof(reportBlock >= payoutBlock - 128n && reportBlock <= payoutBlock &&
     offset === 32n && count === 2n && actualUp === up && actualDown === 1_000_000n - up,
   "The finalized Polymarket payout does not match the reporter observations.");
-  await verifyPolygonReceiptBlocks(payout, report, head);
+  await verifyPolygonReceiptBlocks(payout, head, report);
   return {
     outcome, open, close,
     records: [
