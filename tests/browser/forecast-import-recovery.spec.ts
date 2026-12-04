@@ -229,20 +229,30 @@ test("reuses an archived match without reusing its payout proofs during discover
   const { base, published } = importServer;
   const { jupiter, polymarket } = archive.receipt;
   const link = `https://polymarket.com/event/${polymarket.slug}`;
-  const path = `/compare?${new URLSearchParams({ market: link, side: "UP" })}`;
-  const sender = await browser.newContext({ javaScriptEnabled: false });
+  const query = new URLSearchParams({ market: link, side: "UP" });
+  const path = `/compare?${query}`;
+  const positionPath = `${path}#opposing-positions`;
+  const retryPath = `/compare/refresh?${query}`;
+  const sender = await browser.newContext({ javaScriptEnabled: false, viewport: { width: 320, height: 568 } });
   try {
     await writeFile(published, "archive-cold");
     const page = await sender.newPage();
-    await page.goto(`${base}${path}`);
+    await page.goto(`${base}${positionPath}`);
     await expect(page.getByRole("alert")).toContainText("temporarily unavailable");
     await expect(page.getByRole("region", { name: "Matched UTC window" })).toHaveCount(0);
     await expect(page.getByRole("link", { name: "Open receipt JSON" })).toHaveCount(0);
     const retry = page.getByRole("link", { name: "Retry market import" });
-    await expect(retry).toHaveAttribute("href", path);
+    await expect(retry).toHaveAttribute("href", retryPath, { timeout: 1_500 });
     await writeFile(published, "archive-healthy");
     await retry.focus();
+    const redirect = page.waitForResponse(response => response.url() === `${base}${retryPath}`);
     await page.keyboard.press("Enter");
+    expect((await redirect).status()).toBe(303);
+    await expect(page).toHaveURL(`${base}${positionPath}`);
+    const positions = page.locator("#opposing-positions");
+    await expect(positions).toBeInViewport();
+    await expect(positions).toBeFocused();
+    await expect(page.getByRole("button", { name: "Jupiter UP" })).toHaveAttribute("aria-pressed", "true");
     await expect(page.getByText("Matches finalized payout")).toHaveCount(2);
   } finally {
     await sender.close();
@@ -617,7 +627,7 @@ test("keeps manual import available when the one late automatic attempt fails", 
     retry.click({ modifiers: ["ControlOrMeta"] }),
   ]);
   try {
-    await expect(newTab).toHaveURL(initialUrl);
+    await expect(newTab).toHaveURL(`${initialUrl}#opposing-positions`);
     await expect(newTab.getByRole("link", { name: "Retry market import" })).toBeVisible();
   } finally {
     await newTab.close();

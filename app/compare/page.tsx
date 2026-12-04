@@ -339,7 +339,7 @@ export default async function ComparePage({ searchParams }: {
   const retryReceipt = testing || !(sol.rejected || poly.rejected) ? sharedReceipt?.token : undefined;
   const retryLink = shareUrl(link, { reverse, recheck, receipt: retryReceipt });
   const retryImportLink = shareUrl(link, { reverse, recheck, jupiter, polymarket, receipt: sharedReceipt?.token });
-  const retryImportAction = side && sharedReceipt ? retryImportLink.replace("/compare", "/compare/refresh") : retryImportLink;
+  const retryImportAction = side ? retryImportLink.replace("/compare", "/compare/refresh") : retryImportLink;
   const windowRefreshLink = closed ? retryLink : retryImportLink;
   const waiting = !outcomes && (!closed || !testing) && !rule.conflict && !sol.rejected && !poly.rejected;
   const verifiedReceipt = closed && !testing && sol.evidence && poly.evidence
