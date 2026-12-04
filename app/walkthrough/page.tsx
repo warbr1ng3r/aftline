@@ -35,7 +35,11 @@ export default function WalkthroughPage() {
     <main className="shell receipt-shell">
       <div className="intro">
         <h1>From live window to verified payout</h1>
-        <p>Check opposing positions before a BTC window closes. Follow the same tab through finalization, then see the mainnet round where both opposing positions would have paid zero.</p>
+        <p>Follow a live BTC window through finalization or open a verified receipt where both opposing positions would pay $0.</p>
+      </div>
+      <div className="home-actions">
+        <a className="primary action-link" href="/compare?live=1">Open live BTC window</a>
+        <Link className="secondary action-link" href="/compare">Open the $0 + $0 receipt</Link>
       </div>
       <video
         className="walkthrough-video"
@@ -50,8 +54,6 @@ export default function WalkthroughPage() {
         <a href="/walkthrough.mp4">Open the walkthrough video</a>
       </video>
       <div className="home-actions">
-        <a className="primary action-link" href="/compare?live=1">Open live BTC window</a>
-        <Link className="secondary action-link" href="/compare">Open the $0 + $0 receipt</Link>
         <Link className="secondary action-link" href={recordedWindow}>Open the recorded live window</Link>
         <Link className="secondary action-link" href="/evidence">Open all 48 verified windows</Link>
       </div>

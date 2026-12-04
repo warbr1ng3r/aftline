@@ -3,16 +3,38 @@ import windows from "../../app/evidence/btc-windows.json" with { type: "json" };
 
 test.use({ javaScriptEnabled: false, viewport: { width: 320, height: 800 } });
 
+test("keeps live and saved proof on the first screen when the video is unavailable", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.route("**/walkthrough.mp4", route => route.fulfill({ status: 503 }));
+  await page.goto("/walkthrough");
+  const video = page.getByLabel("Aftline product walkthrough");
+  await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.networkState)).toBe(3);
+
+  const live = page.getByRole("link", { name: "Open live BTC window", exact: true });
+  const saved = page.getByRole("link", { name: "Open the $0 + $0 receipt", exact: true });
+  await expect(live).toBeInViewport({ ratio: 1 });
+  await expect(saved).toBeInViewport({ ratio: 1 });
+  await page.getByRole("navigation", { name: "Primary" }).getByRole("link", { name: "Receipts" }).focus();
+  await page.keyboard.press("Tab");
+  await expect(live).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(saved).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/compare$/);
+  await expect(page.getByTestId("combined-payout")).toContainText("$0 + $0");
+  await expect(page.getByText("Matches finalized payout", { exact: true })).toHaveCount(2);
+});
+
 test("opens the current BTC comparison from the walkthrough by keyboard", async ({ page }) => {
   await page.goto("/walkthrough");
   const live = page.getByRole("link", { name: "Open live BTC window", exact: true });
   await expect(live).toHaveAttribute("href", "/compare?live=1", { timeout: 3_000 });
   await live.focus();
   await expect(live).toBeInViewport({ ratio: 1 });
-  for (const name of ["Open the $0 + $0 receipt", "Open the recorded live window", "Open all 48 verified windows"]) {
-    await page.keyboard.press("Tab");
-    await expect(page.getByRole("link", { name, exact: true })).toBeFocused();
-  }
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("link", { name: "Open the $0 + $0 receipt", exact: true })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(page.getByLabel("Aftline product walkthrough")).toBeFocused();
 
   await live.focus();
   await expect(live).toBeFocused();
