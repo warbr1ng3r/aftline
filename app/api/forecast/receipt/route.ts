@@ -1,4 +1,4 @@
-import { isAddress } from "@solana/kit";
+import { isAddress, type Address } from "@solana/kit";
 import { readJupiterMarket } from "@/lib/forecast-market";
 import { replayJupiter, replayPinnedPolymarket } from "@/lib/forecast-receipt";
 import { readSharedReceipt } from "@/lib/forecast-share";
@@ -7,6 +7,7 @@ import { ReviewError } from "@/lib/review-error";
 
 const marketPrefix = "https://jup.ag/prediction/BISON-";
 const headers = { "Cache-Control": "no-store" };
+const inFlightReceipts = new Map<string, ReturnType<typeof verifyReceipt>>();
 
 function decimalUsd(amount: bigint) {
   const scale = 10n ** 18n;
@@ -24,6 +25,18 @@ function venueReceipt(evidence: NonNullable<Awaited<ReturnType<typeof replayJupi
   };
 }
 
+async function verifyReceipt(market: Address, receipt: NonNullable<ReturnType<typeof readSharedReceipt>>) {
+  const { opensAt, closesAt, settledSlot } = await readJupiterMarket(market, { preferSettled: true });
+  if (Date.now() < closesAt * 1_000 || settledSlot === 0n) return null;
+  const window = { opensAt, closesAt };
+  const [jupiter, { evidence: polymarket }] = await Promise.all([
+    replayJupiter({ ...window, jupiter: { market } }, undefined, receipt.jupiter),
+    replayPinnedPolymarket(window, receipt.payout, receipt.report),
+  ]);
+  if (!jupiter || !polymarket) return null;
+  return { window, jupiter: venueReceipt(jupiter), polymarket: venueReceipt(polymarket) };
+}
+
 export async function GET(req: Request) {
   try {
     const query = new URL(req.url).searchParams;
@@ -38,17 +51,14 @@ export async function GET(req: Request) {
       throw new ReviewError(400, "Provide the canonical Jupiter Forecast market link.");
     }
     const receipt = readSharedReceipt(receipts[0])!;
-    const { opensAt, closesAt, settledSlot } = await readJupiterMarket(market, { preferSettled: true });
-    const window = { opensAt, closesAt };
-    if (Date.now() < closesAt * 1_000 || settledSlot === 0n) {
-      return Response.json({ status: "pending" }, { status: 202, headers });
+    const key = `${market}:${receipt.token}`;
+    let active = inFlightReceipts.get(key);
+    if (!active) {
+      active = verifyReceipt(market, receipt).finally(() => { inFlightReceipts.delete(key); });
+      inFlightReceipts.set(key, active);
     }
-    const [jupiter, { evidence: polymarket }] = await Promise.all([
-      replayJupiter({ ...window, jupiter: { market } }, undefined, receipt.jupiter),
-      replayPinnedPolymarket(window, receipt.payout, receipt.report),
-    ]);
-    if (!jupiter || !polymarket) return Response.json({ status: "pending" }, { status: 202, headers });
-    return Response.json({ window, jupiter: venueReceipt(jupiter), polymarket: venueReceipt(polymarket) }, { headers });
+    const verified = await active;
+    return verified ? Response.json(verified, { headers }) : Response.json({ status: "pending" }, { status: 202, headers });
   } catch (error) {
     const response = responseError(error);
     response.headers.set("Cache-Control", headers["Cache-Control"]);
