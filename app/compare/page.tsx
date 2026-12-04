@@ -267,7 +267,7 @@ export default async function ComparePage({ searchParams }: {
         <div className="strip-tools">
           <WindowClock opensAt={scope.opensAt} closesAt={scope.closesAt} serverTime={now}
             waiting={waiting} manualRetryHref={closed && waiting ? retryLink : undefined} />
-          <CopyLink key={`${copySubject}:${copyPath}`} path={copyPath} subject={copySubject} />
+          <CopyLink path={copyPath} subject={copySubject} />
         </div>
       </section>
       {showingReference && <p className="reference-note">

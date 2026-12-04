@@ -164,6 +164,68 @@ test("keeps a position changed after opening a shared link through a manual proo
   expect(page.url()).toBe(`${base}/compare?recheck=1&side=UP`);
 });
 
+test("keeps copy-button focus and clears obsolete feedback when the receipt is verified", async ({ page, settlementServer }) => {
+  const { base, outage } = settlementServer;
+  await page.setViewportSize({ width: 320, height: 800 });
+  await page.clock.install({ time: new Date("2026-12-03T16:30:01Z") });
+  await page.addInitScript(() => Object.defineProperty(navigator, "clipboard", {
+    value: { writeText: async (target: string) => {
+      const params = new URL(target).searchParams;
+      if (!params.has("side")) throw new Error("Clipboard blocked");
+      if (params.get("side") === "DOWN" && params.has("receipt")) {
+        await new Promise<void>((_, reject) => {
+          window.addEventListener("reject-delayed-copy", () => reject(new Error("Clipboard blocked")), { once: true });
+        });
+      }
+    } },
+  }));
+  const entry = windows.find(window => window.opensAt === 1796314500)!;
+  const market = `https://jup.ag/prediction/BISON-${entry.jupiter.market}`;
+  await page.goto(`${base}/compare?${new URLSearchParams({ market, recheck: "1", side: "DOWN" })}`);
+
+  const matchedWindow = page.getByRole("region", { name: "Matched UTC window" });
+  await expect(matchedWindow).toContainText("Awaiting proof");
+  const positions = page.locator(".position-check");
+  const comparisonCopy = positions.getByRole("button", { name: "Copy comparison link" });
+  await comparisonCopy.click();
+  await expect(positions.getByRole("button", { name: "Link copied" })).toBeVisible();
+
+  const copy = matchedWindow.getByRole("button", { name: "Copy market link" });
+  await copy.focus();
+  await page.keyboard.press("Enter");
+  await expect(copy).toBeFocused();
+  const originalButton = await copy.elementHandle();
+  const marketFallback = matchedWindow.getByRole("textbox", { name: "Copy this market URL" });
+  await expect(marketFallback).toBeVisible();
+  expect(new URL(await marketFallback.inputValue()).searchParams.has("receipt")).toBe(false);
+
+  await rm(outage);
+  await page.clock.runFor(12_000);
+  await expect(matchedWindow).toContainText("Payouts verified", { timeout: 35_000 });
+  const receiptCopy = matchedWindow.getByRole("button", { name: "Copy receipt link" });
+  await expect(receiptCopy).toBeFocused({ timeout: 3_000 });
+  expect(await receiptCopy.evaluate((button, previous) => button === previous, originalButton)).toBe(true);
+  await expect(marketFallback).toHaveCount(0);
+  await expect(comparisonCopy).toBeVisible();
+
+  await page.keyboard.press("Enter");
+  const receiptFallback = matchedWindow.getByRole("textbox", { name: "Copy this receipt URL" });
+  await expect(receiptFallback).toBeVisible();
+  const pinned = new URL(await receiptFallback.inputValue());
+  expect(pinned.searchParams.get("receipt")?.split(",")).toHaveLength(4);
+  expect(pinned.searchParams.get("market")).toBe(market);
+  expect(pinned.searchParams.has("side")).toBe(false);
+
+  await comparisonCopy.click();
+  await positions.getByRole("button", { name: "Jupiter UP", exact: true }).click();
+  await comparisonCopy.click();
+  await expect(positions.getByRole("button", { name: "Link copied" })).toBeVisible();
+  await page.evaluate(() => window.dispatchEvent(new Event("reject-delayed-copy")));
+  await page.clock.runFor(64);
+  await expect(positions.getByRole("button", { name: "Link copied" })).toBeVisible();
+  await expect(positions.getByRole("textbox", { name: "Copy this comparison URL" })).toHaveCount(0);
+});
+
 test("rechecks a journal window through finalized records while market and history indexes are unavailable", async ({ page, settlementServer }) => {
   const { base, outage } = settlementServer;
   await writeFile(`${outage}.indexes`, "");

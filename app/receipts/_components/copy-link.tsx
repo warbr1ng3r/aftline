@@ -2,24 +2,29 @@
 
 import { useState } from "react";
 
-export function CopyLink({ path, subject = "receipt" }: { path?: string; subject?: "receipt" | "comparison" | "market" } = {}) {
-  const [copied, setCopied] = useState(false);
-  const [manualLink, setManualLink] = useState("");
+type CopySubject = "receipt" | "comparison" | "market";
+type CopyState = { path?: string; subject: CopySubject; copied?: boolean; manualLink?: string };
+
+export function CopyLink({ path, subject = "receipt" }: { path?: string; subject?: CopySubject } = {}) {
+  const [feedback, setFeedback] = useState<CopyState>({ path, subject });
+  // Reset feedback without remounting the focused button.
+  if (feedback.path !== path || feedback.subject !== subject) setFeedback({ path, subject });
+
   return <>
     <button className="secondary" type="button" onClick={async () => {
+      const attempt = { path, subject };
+      setFeedback(attempt);
       const link = path ? new URL(path, window.location.origin).href : window.location.href;
       try {
         await navigator.clipboard.writeText(link);
-        setCopied(true);
-        setManualLink("");
+        setFeedback(current => current === attempt ? { ...attempt, copied: true } : current);
       } catch {
-        setCopied(false);
-        setManualLink(link);
+        setFeedback(current => current === attempt ? { ...attempt, manualLink: link } : current);
       }
-    }}>{copied ? "Link copied" : `Copy ${subject} link`}</button>
-    {manualLink && <label className="copy-fallback">
+    }}>{feedback.copied ? "Link copied" : `Copy ${subject} link`}</button>
+    {feedback.manualLink && <label className="copy-fallback">
       <span>Copy this {subject} URL</span>
-      <input value={manualLink} readOnly onFocus={event => event.currentTarget.select()} />
+      <input value={feedback.manualLink} readOnly onFocus={event => event.currentTarget.select()} />
     </label>}
   </>;
 }

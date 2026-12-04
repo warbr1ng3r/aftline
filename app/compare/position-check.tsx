@@ -79,7 +79,7 @@ export function PositionCheck({ market, outcomes, sharedSide, comparisonPath }: 
       </>}
     </div>
     {sharePath && ready && <div className="receipt-share">
-      <CopyLink key={sharePath} path={sharePath} subject="comparison" />
+      <CopyLink path={sharePath} subject="comparison" />
     </div>}
   </details>;
 }
