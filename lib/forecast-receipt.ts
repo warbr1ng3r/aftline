@@ -8,6 +8,7 @@ import {
   requireProof, solanaRpcs, spotFeed, type ForecastPair,
 } from "./forecast-market";
 import { ReviewError } from "./review-error";
+import { retryAfterSeconds } from "./retry-after";
 
 export const foreignExamples = {
   jupiter: "qnB7o5479UkwTkX9zT44J5QJtPoVpKHeT5vcyuWH9WfXxo12S2LU7YSBFRW3gSMgQmLiWYVwcygYxpRfKnLydZo",
@@ -257,7 +258,11 @@ async function polygonRequest<T>(url: string, method: string, params: unknown[],
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
   });
-  if (!response.ok) throw new Error("Polygon RPC refused the request.");
+  if (!response.ok) {
+    const retryAfter = response.status === 429 ? retryAfterSeconds(response.headers.get("Retry-After")) : undefined;
+    if (retryAfter !== undefined) throw new ReviewError(503, "Polygon RPC refused the request.", retryAfter);
+    throw new Error("Polygon RPC refused the request.");
+  }
   const { result } = await response.json() as { result?: T };
   if (result == null) throw new Error("Polygon RPC did not return finalized evidence.");
   return result;
@@ -544,9 +549,13 @@ export function replayPinnedPolymarketForCompare(window: PolygonWindow, transact
 async function replayPinnedPolymarketEvidence(window: PolygonWindow, transaction: string, reportTransaction: string,
   allowUnavailablePayout: boolean) {
   const payoutRead = suppliedPolygonReceipt(transaction);
+  let retryAfter: number | undefined;
   const [payout, report, question] = await Promise.all([
     allowUnavailablePayout ? payoutRead.catch(error => {
-      if (error instanceof ReviewError && error.status === 503) return null;
+      if (error instanceof ReviewError && error.status === 503) {
+        retryAfter = error.retryAfter;
+        return null;
+      }
       throw error;
     }) : payoutRead,
     suppliedPolygonReceipt(reportTransaction),
@@ -567,7 +576,7 @@ async function replayPinnedPolymarketEvidence(window: PolygonWindow, transaction
       verifyPolymarketWindow({ ...window, polymarket }),
       finalizedPolygonHead().then(head => verifyPolygonReceiptBlocks(report, head)),
     ]);
-    return { polymarket, evidence: null };
+    return { polymarket, evidence: null, retryAfter };
   }
   const payoutLog = polygonEvent(payout, polygonBinary, payoutTopic, condition);
   requireProof(payoutLog.transactionHash === payout.transactionHash, "The transaction does not contain a valid Polymarket condition.");

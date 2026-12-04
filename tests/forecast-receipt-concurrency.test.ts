@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { setImmediate } from "node:timers/promises";
 import test from "node:test";
 import { GET } from "../app/api/forecast/receipt/route";
+import { replayPinnedPolymarketForCompare } from "../lib/forecast-receipt";
 import fixture from "./fixtures/forecast-receipt-concurrency.json" with { type: "json" };
 
 // Finalized records from the December 4 06:30–06:45 UTC live check, limited to verifier fields.
@@ -86,4 +87,49 @@ test("shares identical in-flight receipt verification and independently checks a
   assert.equal(trusted.status, 200);
   assert.equal(rejectedPins.status, 422);
   assert.equal(rejectedMarket.status, 422);
+});
+
+test("preserves Polygon retry hints on an unavailable receipt and report-only recovery", async t => {
+  t.mock.method(Date, "now", () => (fixture.receipt.window.closesAt + 120) * 1_000);
+  const [,, report, payout] = pins;
+  const primary = "polygon.drpc.org", alternate = "polygon-bor-rpc.publicnode.com";
+  const limits = new Map<string, string>([[primary, "23"], [alternate, "61"]]);
+  let payoutOnly = false;
+  t.mock.method(globalThis, "fetch", async (input: string | URL | Request, options?: RequestInit) => {
+    const { hostname } = new URL(input instanceof Request ? input.url : input);
+    const { id, method, params } = JSON.parse(String(options?.body));
+    const hint = limits.get(hostname);
+    if (hint !== undefined && (!payoutOnly || method === "eth_getTransactionReceipt" && params[0] === payout)) {
+      return new Response(null, { status: 429, headers: { "Retry-After": hint } });
+    }
+    const result = records.get(captureKey(method, params[0]));
+    assert.notEqual(result, undefined, `Unexpected ${method} read`);
+    return Response.json({ jsonrpc: "2.0", id, result });
+  });
+
+  for (const [first, second, expected] of [["23", "61", "61"], ["-1", "0", "0"], ["-1", "invalid", null]] as const) {
+    limits.set(primary, first);
+    limits.set(alternate, second);
+    const response = await GET(new Request(url));
+    assert.equal(response.status, 503);
+    assert.equal(response.headers.get("Cache-Control"), "no-store");
+    assert.equal(response.headers.get("Retry-After"), expected);
+    assert.deepEqual(Object.keys(await response.json()), ["error"]);
+  }
+
+  payoutOnly = true;
+  limits.set(primary, "23");
+  limits.set(alternate, "61");
+  const partial = await replayPinnedPolymarketForCompare(fixture.receipt.window, payout, report);
+  assert.equal(partial.polymarket.condition, fixture.receipt.polymarket.condition);
+  assert.equal(partial.evidence, null);
+  assert.equal(partial.retryAfter, 61);
+
+  limits.delete(alternate);
+  payoutOnly = false;
+  const recovered = await GET(new Request(url));
+  assert.equal(recovered.status, 200);
+  assert.equal(recovered.headers.get("Cache-Control"), "no-store");
+  assert.equal(recovered.headers.get("Retry-After"), null);
+  assert.deepEqual(await recovered.json(), fixture.receipt);
 });

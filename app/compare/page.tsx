@@ -216,12 +216,12 @@ export default async function ComparePage({ searchParams }: {
       const { opensAt } = failure;
       const closesAt = opensAt + 900;
       if (importStartedAt < closesAt) throw failure;
-      const { polymarket, evidence } = await replayPinnedPolymarketForCompare(
+      const { polymarket, evidence, retryAfter } = await replayPinnedPolymarketForCompare(
         { opensAt, closesAt }, sharedReceipt.payout, sharedReceipt.report);
       requireProof(failure.condition === undefined || failure.condition === polymarket.condition,
         "This transaction belongs to a different Polymarket condition.");
       if (query.polymarket === undefined) recoveredPolymarket = evidence ? { evidence } :
-        { message: "The finalized Polymarket payout is temporarily unavailable." };
+        { message: "The finalized Polymarket payout is temporarily unavailable.", retryAfter };
       return { opensAt, closesAt, jupiter: { market: input.market }, polymarket };
     });
   } catch (failure) {
