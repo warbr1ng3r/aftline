@@ -93,7 +93,7 @@ export default function WalkthroughPage() {
           <a href={explorer(tradeSignature)} target="_blank" rel="noreferrer">PREDICT trade ↗</a>
           <Link href={`/receipts/${settlementSignature}`}>Settlement receipt ↗</Link>
           <a href={explorer(payoutSignature)} target="_blank" rel="noreferrer">PREDICT payout ↗</a>
-          <Link href="/try">Try the PREDICT devnet workflow ↗</Link>
+          <Link href="/try">Replay a PREDICT before-sign check ↗</Link>
         </div>
       </section>
     </main>
