@@ -67,12 +67,14 @@ export type Receipt = {
 
 type PythProof = Awaited<ReturnType<typeof readPythReceipt>>;
 type PublicProof = Receipt | PythProof;
+// Route bundles can have distinct ReviewError classes even though they share these reads.
+type ReceiptReadResult = { receipt: PublicProof | null } | { error: Pick<ReviewError, "status" | "message" | "retryAfter"> };
 const globalReceiptCache = globalThis as typeof globalThis & {
   settlementVerifiedProofs?: Map<Signature, { receipt: PublicProof; expiresAt: number }>;
-  settlementInFlightReceiptReads?: Map<Signature, Promise<PublicProof | null>>;
+  settlementInFlightReceiptResults?: Map<Signature, Promise<ReceiptReadResult>>;
 };
 const recentProofs = globalReceiptCache.settlementVerifiedProofs ??= new Map();
-const inFlightReceiptReads = globalReceiptCache.settlementInFlightReceiptReads ??= new Map();
+const inFlightReceiptReads = globalReceiptCache.settlementInFlightReceiptResults ??= new Map();
 
 function getRecentProof(id: Signature) {
   const cached = recentProofs.get(id);
@@ -245,14 +247,21 @@ export async function getReceipt(input: string): Promise<PublicProof | null> {
   const cached = getRecentProof(id);
   if (cached) return cached;
 
-  const active = inFlightReceiptReads.get(id);
-  if (active) return active;
+  let pending = inFlightReceiptReads.get(id);
+  if (!pending) {
+    pending = readFinalizedReceipt(id).then(receipt => ({ receipt }), (failure: unknown) => {
+      const error = devnetRateLimit(failure)?.error ?? failure;
+      if (!(error instanceof ReviewError)) throw error;
+      const { status, message, retryAfter } = error;
+      return { error: { status, message, retryAfter } };
+    }).finally(() => { inFlightReceiptReads.delete(id); });
+    inFlightReceiptReads.set(id, pending);
+  }
 
-  const pending = readFinalizedReceipt(id)
-    .catch(error => { throw devnetRateLimit(error)?.error ?? error; })
-    .finally(() => { inFlightReceiptReads.delete(id); });
-  inFlightReceiptReads.set(id, pending);
-  return pending;
+  const result = await pending;
+  if ("receipt" in result) return result.receipt;
+  const { status, message, retryAfter } = result.error;
+  throw new ReviewError(status, message, retryAfter);
 }
 
 async function readFinalizedReceipt(id: Signature): Promise<PublicProof | null> {
