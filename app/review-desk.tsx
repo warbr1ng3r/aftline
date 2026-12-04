@@ -1,9 +1,9 @@
 "use client";
 
-import { isTransactionModifyingSigner, signature as parseSignature } from "@solana/kit";
+import { isAddress, isSignature, isTransactionModifyingSigner, signature as parseSignature } from "@solana/kit";
 import { useConnectedWallet, useWallets } from "@solana/kit-plugin-wallet/react";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import type { Outcome } from "@/lib/evidence";
 import type { MarketSnapshot } from "@/lib/markets";
 import type { ReviewResult } from "@/lib/settlement";
@@ -11,6 +11,7 @@ import MarketQueue from "./market-queue";
 import { signExactTransaction, walletClient as client } from "./wallet-client";
 
 const storageKey = "settlement-check:latest-signature";
+const pendingKey = "settlement-check:pending-settlements";
 const receiptPollInterval = 3_000;
 const maxTimerDelay = 2 ** 31 - 1;
 const draftKey = (market: string) => `settlement-check:draft:${market}`;
@@ -18,6 +19,8 @@ const marketExplorer = (address: string) => `https://explorer.solana.com/address
 const txExplorer = (signature: string) => `https://explorer.solana.com/tx/${signature}?cluster=devnet`;
 const dateTime = (seconds: number) => new Date(seconds * 1_000).toISOString().replace("T", " ").slice(0, 19) + " UTC";
 const short = (value: string) => `${value.slice(0, 8)}…${value.slice(-6)}`;
+
+type PendingSettlement = { market: string; signature: string; wire?: string };
 
 async function request<T>(url: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   const response = await fetch(url, {
@@ -57,12 +60,30 @@ export default function ReviewDesk({ example, initialMarket, initialAddress }: {
   const [receiptError, setReceiptError] = useState("");
   const [lookup, setLookup] = useState("");
   const [latestSignature, setLatestSignature] = useState<string | null>(null);
-  const [pending, setPending] = useState<{ signature: string; wire: string } | null>(null);
-  const [submissionStatus, setSubmissionStatus] = useState("");
+  const [pendingSettlements, setPendingSettlements] = useState<PendingSettlement[]>([]);
+  const [submissionStatus, setSubmissionStatus] = useState<{ signature: string; text: string } | null>(null);
+  const pendingNow = useRef<PendingSettlement[]>([]);
   const walletNow = useRef(connected);
   walletNow.current = connected;
 
   const marketAddress = market?.address;
+  const pending = pendingSettlements.find(record => record.market === marketAddress);
+
+  const rememberPending = useCallback((records: PendingSettlement[]) => {
+    pendingNow.current = records;
+    setPendingSettlements(records);
+    try {
+      if (records.length) {
+        sessionStorage.setItem(pendingKey, JSON.stringify(records.map(({ market, signature }) => ({ market, signature }))));
+      } else sessionStorage.removeItem(pendingKey);
+    } catch {
+      // The pending records still apply for this page while storage is unavailable.
+    }
+  }, []);
+  const forgetPending = useCallback((id: string) => {
+    rememberPending(pendingNow.current.filter(record => record.signature !== id));
+  }, [rememberPending]);
+
   useEffect(() => {
     setDraftStatus("");
     setDraftNote("");
@@ -76,6 +97,21 @@ export default function ReviewDesk({ example, initialMarket, initialAddress }: {
       setDraftStatus("Could not read the draft from this browser.");
     }
   }, [marketAddress]);
+
+  useEffect(() => {
+    try {
+      const saved: unknown = JSON.parse(sessionStorage.getItem(pendingKey) ?? "null");
+      if (!Array.isArray(saved)) return;
+      const records: PendingSettlement[] = saved.flatMap(record =>
+        typeof record?.market === "string" && isAddress(record.market) &&
+        typeof record.signature === "string" && isSignature(record.signature)
+          ? [{ market: record.market, signature: record.signature }] : []);
+      pendingNow.current = records;
+      setPendingSettlements(records);
+    } catch {
+      // A receipt can still be opened by its signature.
+    }
+  }, []);
 
   useEffect(() => {
     for (const storage of ["sessionStorage", "localStorage"] as const) {
@@ -103,11 +139,19 @@ export default function ReviewDesk({ example, initialMarket, initialAddress }: {
         const response = await fetch(`/api/receipts/${id}`, { signal: controller.signal, cache: "no-store" });
         if (controller.signal.aborted) return;
         if (response.status === 200) {
+          forgetPending(id);
           router.push(`/receipts/${id}`);
           return;
         }
         if ([400, 409, 422].includes(response.status)) {
-          setSubmissionStatus((await response.json()).error);
+          const { error } = await response.json();
+          if (controller.signal.aborted) return;
+          if (response.status === 422 && error === "The transaction failed on Solana.") {
+            forgetPending(id);
+            setError(error);
+          } else {
+            setSubmissionStatus({ signature: id, text: error ?? "The original settlement could not be verified." });
+          }
           return;
         }
         if (response.status === 503) {
@@ -120,11 +164,11 @@ export default function ReviewDesk({ example, initialMarket, initialAddress }: {
       if (controller.signal.aborted) return;
       attempts += 1;
       if (attempts < 18 && delay <= maxTimerDelay) timer = setTimeout(check, delay);
-      else setSubmissionStatus("Finalization is taking longer than expected. You can reopen this receipt by signature.");
+      else setSubmissionStatus({ signature: id, text: "Finalization is taking longer than expected. You can reopen this receipt by signature." });
     }
     void check();
     return () => { controller.abort(); clearTimeout(timer); };
-  }, [pending, router]);
+  }, [forgetPending, pending, router]);
 
   async function importMarket(value: string) {
     setStatus("import");
@@ -180,10 +224,11 @@ export default function ReviewDesk({ example, initialMarket, initialAddress }: {
     }
   }
 
-  async function sendSigned(signed: { signature: string; wire: string }) {
+  async function sendSigned(signed: PendingSettlement) {
+    if (!signed.wire) return;
     setStatus("submit");
-    setSubmissionStatus("Waiting for Solana finalization…");
-    setPending(signed);
+    setSubmissionStatus(null);
+    rememberPending([...pendingNow.current.filter(record => record.market !== signed.market), signed]);
     setLatestSignature(signed.signature);
     for (const storage of ["localStorage", "sessionStorage"] as const) {
       try {
@@ -204,14 +249,16 @@ export default function ReviewDesk({ example, initialMarket, initialAddress }: {
       const result = await request<{ signature: string }>("/api/submit", { transaction: signed.wire });
       if (result.signature !== signed.signature) throw new Error("Devnet returned a different transaction signature.");
     } catch (error) {
-      setSubmissionStatus(message(error));
+      if (pendingNow.current.some(record => record.signature === signed.signature)) {
+        setSubmissionStatus({ signature: signed.signature, text: message(error) });
+      }
     } finally {
       setStatus(null);
     }
   }
 
   async function signApproved() {
-    if (!market || !candidate || review?.decision !== "ready") return;
+    if (!market || !candidate || review?.decision !== "ready" || pending) return;
     const session = walletNow.current;
     if (session?.account.address !== market.authority || !session.signer ||
         !isTransactionModifyingSigner(session.signer) || !session.supportedTransactionVersions.has("legacy")) {
@@ -241,7 +288,8 @@ export default function ReviewDesk({ example, initialMarket, initialAddress }: {
         return;
       }
       setStatus("sign");
-      await sendSigned(await signExactTransaction(session.signer, current.transaction));
+      const signed = await signExactTransaction(session.signer, current.transaction);
+      await sendSigned({ ...signed, market: market.address });
     } catch (error) {
       setError(message(error));
     } finally {
@@ -292,7 +340,7 @@ export default function ReviewDesk({ example, initialMarket, initialAddress }: {
       </section>
 
       {error && !market && <p className="notice error" role="alert">{error}</p>}
-      <MarketQueue current={market} disabled={busy || Boolean(pending)} onOpen={address => {
+      <MarketQueue current={market} disabled={busy} onOpen={address => {
         setInput(address);
         void importMarket(address);
       }} />
@@ -382,12 +430,12 @@ export default function ReviewDesk({ example, initialMarket, initialAddress }: {
           </div> : <p className="empty">Choose YES or NO when a market with a supported rule is imported.</p>}
           {error && market && <p className="notice error" role="alert">{error}</p>}
           {pending && <div className="notice subtle" aria-live="polite">
-            <p>{submissionStatus}</p>
+            <p>{submissionStatus?.signature === pending.signature ? submissionStatus.text : "Waiting for Solana finalization…"}</p>
             <div className="wallet-options">
               <a href={`/receipts/${pending.signature}`}>Open receipt ↗</a>
               <a href={txExplorer(pending.signature)} target="_blank" rel="noreferrer">View transaction ↗</a>
-              <button className="text-button" type="button" disabled={busy} onClick={() => void sendSigned(pending)}>Retry submission</button>
-              <button className="text-button" type="button" disabled={busy} onClick={() => { setPending(null); setReview(null); }}>Clear pending transaction</button>
+              {pending.wire && <button className="text-button" type="button" disabled={busy} onClick={() => void sendSigned(pending)}>Retry submission</button>}
+              <button className="text-button" type="button" disabled={busy} onClick={() => { forgetPending(pending.signature); setReview(null); }}>Clear pending transaction</button>
             </div>
           </div>}
         </section>

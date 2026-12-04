@@ -140,7 +140,7 @@ async function mockReviewableMarket(page: Page) {
     })),
   };
   await page.route(`**/api/markets/${market}`, route => route.fulfill({ json: snapshot }));
-  return { market, name, authority, approval, evidence };
+  return { market, name, authority, approval, evidence, snapshot };
 }
 
 test("withdraws stale PREDICT approval while rechecking an unavailable source before signing", async ({ page }) => {
@@ -290,6 +290,110 @@ for (const primaryStorageWrites of [true, false]) {
     expect(reads.every(read => read === `/api${path}`)).toBe(true);
     expect(await page.evaluate(() => window.settlementTestSigns)).toBe(0);
     expect(submissions).toHaveLength(1);
+  });
+}
+
+for (const outcome of ["pending", "failed", "finalized"] as const) {
+  test(`restores a ${outcome} PREDICT submission only for the reimported market`, async ({ page }) => {
+    test.skip(Boolean(process.env.SETTLEMENT_E2E_URL), "Only run the mocked signer on a local application");
+    const { market, name, authority, approval, evidence, snapshot } = await mockReviewableMarket(page);
+    const [other] = await findMarketPda({ marketId: 1235n });
+    const otherMarket = { ...snapshot, address: other, id: "1235", name: "Another PREDICT market" };
+    await page.route(`**/api/markets/${other}`, route => route.fulfill({ json: otherMarket }));
+    await page.route("**/api/review", route => {
+      if (route.request().postDataJSON().market === market) return route.fulfill({ json: approval });
+      const transaction = wireTransaction(buildSettlementTransaction(other, authority, "NO", evidence, {
+        blockhash: blockhash("11111111111111111111111111111111"), lastValidBlockHeight: 200n,
+      }));
+      return route.fulfill({ json: { ...approval, transaction } });
+    });
+    const posts: string[] = [];
+    await page.route("**/api/submit", route => {
+      const wire = readWireTransaction(route.request().postDataJSON().transaction);
+      posts.push(getSignatureFromTransaction(wire));
+      return route.abort("connectionreset");
+    });
+    let receiptStatus = 202;
+    let receiptError = "The transaction failed on Solana.";
+    const receiptReads: string[] = [];
+    await page.route("**/api/receipts/*", route => {
+      receiptReads.push(new URL(route.request().url()).pathname);
+      return route.fulfill({ status: receiptStatus, ...(receiptStatus === 503 ? { headers: { "Retry-After": "30" } } : {}),
+        json: receiptStatus === 422 ? { error: receiptError } : {} });
+    });
+    await page.route(url => url.pathname.startsWith("/receipts/"), route => route.fulfill({
+      contentType: "text/html", body: "<!doctype html><h1>Local test finalized receipt</h1>",
+    }));
+    const sign = page.getByRole("button", { name: "Sign and submit to devnet" });
+    const no = page.getByRole("button", { name: "NO", exact: true });
+    const check = page.getByRole("button", { name: "Check proposed outcome" });
+    const clear = page.getByRole("button", { name: "Clear pending transaction" });
+    const retry = page.getByRole("button", { name: "Retry submission" });
+    const latest = page.getByRole("link", { name: "Open my latest receipt" });
+    async function importMarket(address: string, label?: string) {
+      await page.getByLabel("PREDICT market address or link").fill(address);
+      await page.getByRole("button", { name: "Import market" }).click();
+      if (label) await expect(page.getByRole("heading", { name: label })).toBeVisible();
+    }
+
+    await page.goto("/");
+    await importMarket(market, name);
+    await page.getByRole("button", { name: "Connect Settlement Test Wallet" }).click();
+    await no.click();
+    await check.click();
+    const submitted = page.waitForEvent("requestfailed", request => new URL(request.url()).pathname === "/api/submit");
+    await sign.click();
+    await submitted;
+    const path = `/receipts/${posts[0]}`;
+    await expect(retry).toBeEnabled();
+    await expect.poll(() => receiptReads).toContain(`/api${path}`);
+    const readsBeforeReload = receiptReads.length;
+    await page.reload();
+    await expect(latest).toHaveAttribute("href", path);
+    await expect(clear).toHaveCount(0);
+    expect(receiptReads).toHaveLength(readsBeforeReload);
+    const restored = await page.evaluate(() => JSON.parse(sessionStorage.getItem("settlement-check:pending-settlements") ?? "null"));
+
+    receiptStatus = outcome === "failed" ? 422 : outcome === "finalized" ? 200 : 202;
+    const checked = page.waitForResponse(response => new URL(response.url()).pathname === `/api${path}` && response.status() === receiptStatus,
+      { timeout: 8_000 });
+    await importMarket(market, outcome === "finalized" ? undefined : name);
+    await checked;
+    if (outcome === "pending") {
+      await expect(no).toBeDisabled();
+      await expect(sign).toHaveCount(0);
+      await expect(page.getByRole("link", { name: "Open receipt ↗", exact: true })).toHaveAttribute("href", path);
+      await expect(retry).toHaveCount(0);
+      await importMarket(other, otherMarket.name);
+      await expect(clear).toHaveCount(0);
+      await page.getByRole("button", { name: "Connect Settlement Test Wallet" }).click();
+      await no.click();
+      await check.click();
+      await expect(sign).toBeEnabled();
+      receiptStatus = 503;
+      const unavailable = page.waitForResponse(response => new URL(response.url()).pathname === `/api${path}` && response.status() === 503);
+      await importMarket(market, name);
+      await unavailable;
+      await expect(no).toBeDisabled();
+      receiptStatus = 422;
+      receiptError = "The transaction does not match the requested signature.";
+      await importMarket(market, name);
+      await expect(page.getByText(receiptError, { exact: true })).toBeVisible();
+      await expect(no).toBeDisabled({ timeout: 3_000 });
+      await clear.click();
+      await expect(no).toBeEnabled();
+    } else if (outcome === "failed") {
+      await expect(page.getByRole("alert").filter({ hasText: "The transaction failed on Solana." })).toBeVisible();
+      await expect(no).toBeEnabled();
+    } else {
+      await expect(page).toHaveURL(url => url.pathname === path);
+      await expect(page.getByRole("heading", { name: "Local test finalized receipt" })).toBeVisible();
+    }
+    expect(restored).toEqual([{ signature: posts[0], market }]);
+    expect(await page.evaluate(() => sessionStorage.getItem("settlement-check:pending-settlements"))).toBeNull();
+    expect(await page.evaluate(() => window.settlementTestSigns)).toBe(0);
+    expect(posts).toHaveLength(1);
+    expect(receiptReads.every(read => read === `/api${path}`)).toBe(true);
   });
 }
 
