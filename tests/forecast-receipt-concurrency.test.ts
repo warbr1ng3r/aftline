@@ -90,7 +90,7 @@ test("shares identical in-flight receipt verification and independently checks a
   assert.equal(rejectedMarket.status, 422);
 });
 
-test("reuses a finalized Jupiter snapshot only if it covers the pinned closing slot", async t => {
+test("reuses a finalized Jupiter snapshot only if it includes the pinned settlement", async t => {
   const close = records.get(captureKey("getTransaction", closing));
   assert(close && typeof close === "object" && "slot" in close && typeof close.slot === "number");
   const closeSlot = close.slot;
@@ -99,10 +99,12 @@ test("reuses a finalized Jupiter snapshot only if it covers the pinned closing s
   const { context, value } = account;
   assert(context.slot > closeSlot);
   const bytes = Buffer.from(value.data[0], "base64");
-  bytes.writeBigUInt64LE(0n, 594);
+  bytes.fill(0, 86, 102);
+  bytes.fill(0, 592, 602);
   const unsettled = { ...value, data: [bytes.toString("base64"), "base64"] };
   let now = fixture.receipt.window.closesAt + 120;
-  let settled = true;
+  let unboundedSettled = true;
+  let boundedSettled = true;
   let observedSlot: number | undefined = context.slot;
   let boundedSlot = context.slot;
   const requests: { method: string; minContextSlot?: number }[] = [];
@@ -111,8 +113,10 @@ test("reuses a finalized Jupiter snapshot only if it covers the pinned closing s
     const { id, method, params } = JSON.parse(String(options?.body));
     const minContextSlot = method === "getAccountInfo" ? params[1]?.minContextSlot : undefined;
     requests.push({ method, minContextSlot });
+    const preflight = minContextSlot === undefined;
     const result = method === "getAccountInfo"
-      ? { context: { slot: minContextSlot === undefined ? observedSlot : boundedSlot }, value: settled ? value : unsettled }
+      ? { context: { slot: preflight ? observedSlot : boundedSlot },
+        value: (preflight ? unboundedSettled : boundedSettled) ? value : unsettled }
       : records.get(captureKey(method, params[0]));
     assert.notEqual(result, undefined, `Unexpected ${method} read`);
     return Response.json({ jsonrpc: "2.0", id, result });
@@ -149,12 +153,19 @@ test("reuses a finalized Jupiter snapshot only if it covers the pinned closing s
   assert.deepEqual(requests.map(({ method }) => method), ["getAccountInfo"]);
 
   now = fixture.receipt.window.closesAt + 120;
-  settled = false;
+  boundedSlot = context.slot;
+  unboundedSettled = false;
+  for (const slot of [closeSlot - 1, closeSlot, context.slot]) {
+    observedSlot = slot;
+    await verify([undefined, undefined, closeSlot]);
+  }
+
+  boundedSettled = false;
   requests.length = 0;
   const unpublished = await GET(new Request(url));
   assert.equal(unpublished.status, 202);
   assert.deepEqual(await unpublished.json(), { status: "pending" });
-  assert.deepEqual(requests.map(({ method }) => method), ["getAccountInfo", "getAccountInfo"]);
+  assert.deepEqual(accountMinimums(), [undefined, undefined, closeSlot, closeSlot]);
 });
 
 test("keeps Jupiter settlement backoff only on an exhausted closed-window read", async t => {
@@ -169,6 +180,7 @@ test("keeps Jupiter settlement backoff only on an exhausted closed-window read",
   const primary = "solana-rpc.publicnode.com", reserve = "api.mainnet-beta.solana.com";
   const requests: string[] = [];
   let backup: "pending" | "settled" | 429 | 503 = 429;
+  let bounded: { provider: "settled" | 429; retryAfter?: string } | undefined;
   let hint = "45";
   let now = window.closesAt + 120;
   t.mock.method(Date, "now", () => now * 1_000);
@@ -179,9 +191,12 @@ test("keeps Jupiter settlement backoff only on an exhausted closed-window read",
     const reply = (result: unknown) => Response.json({ jsonrpc: "2.0", id, result });
     if (method === "getAccountInfo") {
       assert.equal(params[0], jupiter.market);
-      if (hostname === primary || backup === "pending") return reply(pending);
-      if (backup === "settled") return reply(account);
-      return new Response(null, { status: backup, headers: { "Retry-After": hint } });
+      const minimum = params[1]?.minContextSlot;
+      const reserveResponse = minimum === undefined ? undefined : bounded;
+      const provider = reserveResponse?.provider ?? backup;
+      if (hostname === primary || provider === "pending") return reply(pending);
+      if (provider === "settled") return reply(account);
+      return new Response(null, { status: provider, headers: { "Retry-After": reserveResponse?.retryAfter ?? hint } });
     }
     const result = records.get(captureKey(method, params[0]));
     assert.notEqual(result, undefined, `Unexpected ${method} read`);
@@ -207,8 +222,32 @@ test("keeps Jupiter settlement backoff only on an exhausted closed-window read",
       assert.equal(response.status, 503);
       assert.equal(response.headers.get("Retry-After"), "45");
       assert.deepEqual(Object.keys(await response.json()), ["error"]);
-      assert.deepEqual(requests, accountReads);
+      assert.deepEqual(requests.filter(request => request.startsWith("getAccountInfo")), [...accountReads, ...accountReads]);
     }
+  });
+
+  await t.test("uses the bootstrap hint only if bounded settlement verification also fails", async () => {
+    backup = 429;
+    hint = "73";
+    bounded = { provider: 429, retryAfter: "12" };
+    now = window.closesAt - 1;
+    requests.length = 0;
+    const pending = await verify();
+    assert.equal(pending.status, 202);
+    assert.equal(pending.headers.get("Retry-After"), null);
+    assert.deepEqual(requests, accountReads);
+
+    now = window.closesAt + 120;
+    const unavailable = await verify();
+    assert.equal(unavailable.status, 503);
+    assert.equal(unavailable.headers.get("Retry-After"), "73");
+
+    bounded = { provider: "settled" };
+    const recovered = await verify();
+    assert.equal(recovered.status, 200);
+    assert.equal(recovered.headers.get("Retry-After"), null);
+    assert.deepEqual(await recovered.json(), fixture.receipt);
+    bounded = undefined;
   });
 
   for (const [time, status, header] of [
@@ -223,7 +262,8 @@ test("keeps Jupiter settlement backoff only on an exhausted closed-window read",
     assert.equal(response.status, 202);
     assert.equal(response.headers.get("Retry-After"), null);
     assert.deepEqual(await response.json(), { status: "pending" });
-    assert.deepEqual(requests, [...accountReads, ...accountReads]);
+    const accountPasses = time < window.closesAt ? 2 : 3;
+    assert.equal(requests.filter(request => request.startsWith("getAccountInfo")).length, accountReads.length * accountPasses);
   }
 
   backup = "settled";

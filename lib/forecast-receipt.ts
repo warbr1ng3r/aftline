@@ -317,9 +317,9 @@ export async function replayJupiter(pair: JupiterPair, settlement?: string, jour
   const knownSettlement = settlement ?? journal?.settlementTransaction;
   const supplied = knownSettlement === undefined ? undefined : await solanaTransaction(knownSettlement);
   if (supplied) oraclePrice(supplied, jupiter.market, closesAt, closeInstruction);
-  const coversClosingSlot = supplied && snapshot?.market === jupiter.market &&
+  const settledSnapshot = supplied && snapshot?.market === jupiter.market && snapshot.settledSlot !== 0n &&
     typeof snapshot.contextSlot === "bigint" && snapshot.contextSlot >= supplied.slot;
-  const marketRead = coversClosingSlot ? snapshot :
+  const marketRead = settledSnapshot ? snapshot :
     readJupiterMarket(jupiter.market, { minContextSlot: supplied?.slot, preferSettled: true });
   const pinnedOpening = settlement === undefined && journal && supplied
     ? solanaTransaction(journal.openingTransaction, { preferredRpc: supplied.rpc }) : undefined;

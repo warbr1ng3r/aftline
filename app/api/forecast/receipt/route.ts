@@ -1,6 +1,6 @@
 import { isAddress, type Address } from "@solana/kit";
 import { readJupiterMarket } from "@/lib/forecast-market";
-import { checkJupiterSettlement, replayJupiter, replayPinnedPolymarket } from "@/lib/forecast-receipt";
+import { replayJupiter, replayPinnedPolymarket } from "@/lib/forecast-receipt";
 import { readSharedReceipt } from "@/lib/forecast-share";
 import { responseError } from "@/lib/http";
 import { ReviewError } from "@/lib/review-error";
@@ -28,7 +28,7 @@ function venueReceipt(evidence: NonNullable<Awaited<ReturnType<typeof replayJupi
 async function verifyReceipt(market: Address, receipt: NonNullable<ReturnType<typeof readSharedReceipt>>) {
   const snapshot = await readJupiterMarket(market, { preferSettled: true });
   const { opensAt, closesAt } = snapshot;
-  if (Date.now() < closesAt * 1_000 || !checkJupiterSettlement(snapshot)) return null;
+  if (Date.now() < closesAt * 1_000) return null;
   const window = { opensAt, closesAt };
   let unavailable: { error: unknown; retryAfter: number } | undefined;
   function recordUnavailable(error: unknown) {
@@ -41,6 +41,9 @@ async function verifyReceipt(market: Address, receipt: NonNullable<ReturnType<ty
     replayJupiter({ ...window, jupiter: { market } }, undefined, receipt.jupiter, snapshot).catch(recordUnavailable),
     replayPinnedPolymarket(window, receipt.payout, receipt.report).catch(recordUnavailable),
   ]);
+  if (!jupiter && snapshot.settledSlot === 0n && snapshot.settlementRetryAfter !== undefined) {
+    recordUnavailable(new ReviewError(503, "The finalized Jupiter Forecast payout is temporarily unavailable.", snapshot.settlementRetryAfter));
+  }
   if (unavailable) throw unavailable.error;
   if (!polygon) return null;
   const { polymarket: { condition, slug }, evidence: polymarket } = polygon;
