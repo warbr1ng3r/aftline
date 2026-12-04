@@ -55,6 +55,7 @@ async function setup(t: TestContext) {
     finalized: false,
     settlementSlot: context.slot,
     contextLag: false,
+    accountContextSlot: context.slot,
     failed: false,
     sendResponseLost: false,
     historyThrottle: [] as string[],
@@ -133,7 +134,7 @@ async function setup(t: TestContext) {
             code: -32_016, message: "Minimum context slot has not been reached", data: { contextSlot: context.slot - 1 },
           } });
         }
-        result = { context, value: [params[0][0] === market ? account() : null, {
+        result = { context: { slot: state.accountContextSlot }, value: [params[0][0] === market ? account() : null, {
           ...account(),
           data: [Buffer.from(getSysvarClockEncoder().encode({
             slot: 1_234n, epochStartTimestamp: unixTimestamp(0n), epoch: 0n, leaderScheduleEpoch: 0n, unixTimestamp: unixTimestamp(BigInt(state.now)),
@@ -383,6 +384,9 @@ test("recovers a lost send response and verifies the finalized receipt on repeat
   state.contextLag = false;
   state.resolved = true;
   state.winningSide = 2;
+  state.accountContextSlot = context.slot - 1;
+  await assert.rejects(getReceipt(state.transactionId), { status: 503, message: /market snapshot.*settlement slot/i });
+  state.accountContextSlot = context.slot;
   assert.equal(await submitSettlement(valid), state.transactionId);
   assert.equal(state.sendCount, 1);
   const receipt = await getReceipt(state.transactionId);

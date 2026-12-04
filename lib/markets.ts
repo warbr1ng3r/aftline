@@ -57,7 +57,10 @@ async function loadMarketAccounts(markets: Address[], minimumSlot?: bigint, retr
     minContextSlot: minimumSlot,
   });
   const response = retryRateLimit ? devnetReader(10_000)(request) : request.send(rpcRequest());
-  const { value } = await response.catch(error => { throw devnetRateLimit(error)?.error ?? error; });
+  const { context, value } = await response.catch(error => { throw devnetRateLimit(error)?.error ?? error; });
+  if (minimumSlot !== undefined && (typeof context?.slot !== "bigint" || context.slot < minimumSlot)) {
+    throw new ReviewError(503, "The finalized market snapshot is unavailable at the settlement slot.");
+  }
 
   const accounts = value.slice(0, -1);
   const clockAccount = value.at(-1);
