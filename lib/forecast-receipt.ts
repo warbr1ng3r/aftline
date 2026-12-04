@@ -250,8 +250,10 @@ async function replayClosedJupiterHistory(pair: JupiterPair, snapshot: ClosedJup
   const opensAt = BigInt(pair.opensAt);
   const openTag = anchorTag(openInstruction);
   const closeTag = anchorTag(closeInstruction);
-  const unavailable = () => new ReviewError(503, "The original Jupiter Forecast transactions are unavailable for this closed market.");
+  const unavailable = (retryAfter?: number) =>
+    new ReviewError(503, "The original Jupiter Forecast transactions are unavailable for this closed market.", retryAfter);
   const finalized = new Map<string, SolanaTransaction>();
+  const throttled = new Map<string, ReviewError>();
 
   return fromRpc(solanaRpcs, async rpc => {
     const history = await jupiterHistoryThroughOpening(rpc, market, compactedSlot, opensAt);
@@ -267,14 +269,25 @@ async function replayClosedJupiterHistory(pair: JupiterPair, snapshot: ClosedJup
     if (candidates.length > 8) throw unavailable();
 
     try {
-      const transactions = await Promise.all(candidates.map(async row => {
+      const attempts = await Promise.all(candidates.map(async row => {
         const key = `${row.signature}:${row.slot}`;
-        const earlier = finalized.get(key);
+        const earlier = finalized.get(key) ?? throttled.get(key);
         if (earlier) return earlier;
-        const transaction = await solanaTransaction(row.signature, { expectedSlot: row.slot, preferredRpc: rpc });
-        finalized.set(key, transaction);
-        return transaction;
+        try {
+          const transaction = await solanaTransaction(row.signature, { expectedSlot: row.slot, preferredRpc: rpc });
+          finalized.set(key, transaction);
+          return transaction;
+        } catch (error) {
+          if (!(error instanceof ReviewError) || error.status !== 503) throw error;
+          if (error.retryAfter !== undefined) throttled.set(key, error);
+          return error;
+        }
       }));
+      const transactions = attempts.filter((attempt): attempt is SolanaTransaction => !(attempt instanceof ReviewError));
+      if (transactions.length !== attempts.length) {
+        const hints = attempts.flatMap(attempt => attempt instanceof ReviewError && attempt.retryAfter !== undefined ? [attempt.retryAfter] : []);
+        throw unavailable(hints.length ? Math.max(...hints) : undefined);
+      }
       const openings = transactions.filter(tx => hasJupiterInstruction(tx, market, openTag));
       const closings = transactions.filter(tx => hasJupiterInstruction(tx, market, closeTag));
       const [opening] = openings;

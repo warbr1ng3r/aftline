@@ -64,7 +64,8 @@ test("discovers exact unpinned ClosedMarket transactions only from covered final
   const alternate = "api.mainnet-beta.solana.com";
   let primaryHistory = actual;
   let alternateHistory = actual;
-  let missingAuxiliary = false;
+  let auxiliaryFailure: "limited" | "unavailable" | undefined;
+  let closingThrottled = false;
   const reads: { host: string; method: string; value: string }[] = [];
   t.mock.method(globalThis, "fetch", async (input: unknown, init?: RequestInit) => {
     const host = new URL(String(input)).hostname;
@@ -83,8 +84,13 @@ test("discovers exact unpinned ClosedMarket transactions only from covered final
       result = host === primary ? primaryHistory : alternateHistory;
     } else {
       assert.equal(method, "getTransaction");
-      if (value === auxiliary && missingAuxiliary) {
-        return new Response(null, { status: 429, headers: { "Retry-After": "47" } });
+      if (value === auxiliary && auxiliaryFailure) {
+        return auxiliaryFailure === "limited" ? new Response(null, { status: 429, headers: { "Retry-After": "47" } }) :
+          new Response(null, { status: 503 });
+      }
+      if (value === settlementTransaction && closingThrottled) {
+        await setImmediate();
+        return new Response(null, { status: 429, headers: { "Retry-After": host === primary ? "23" : "61" } });
       }
       result = value === openingTransaction ? closedMarket.opening : value === settlementTransaction ? closedMarket.settlement :
         value === auxiliary ? closedMarket.auxiliary : value === duplicate ? {
@@ -127,9 +133,26 @@ test("discovers exact unpinned ClosedMarket transactions only from covered final
   await assert.rejects(replay(), { status: 503 });
 
   primaryHistory = alternateHistory = actual;
-  missingAuxiliary = true;
+  auxiliaryFailure = "limited";
   await assert.rejects(replay(), { status: 503, retryAfter: 47 });
-  missingAuxiliary = false;
+
+  auxiliaryFailure = "unavailable";
+  closingThrottled = true;
+  reads.length = 0;
+  try {
+    await assert.rejects(replay(), { status: 503, retryAfter: 61 });
+    const transactions = reads.filter(read => read.method === "getTransaction");
+    assert.equal(transactions.filter(read => read.value === settlementTransaction).length, 2);
+    assert.equal(transactions.filter(read => read.value === auxiliary).length, 4);
+    assert.equal(transactions.filter(read => read.value === openingTransaction).length, 1);
+    assert.deepEqual(reads.filter(read => read.method === "getSignaturesForAddress").map(read => read.host), [primary, alternate]);
+  } finally {
+    // Drain both providers' queued fixture replies before restoring fetch if replay fails early.
+    for (let turn = 0; turn < 3; turn++) await setImmediate();
+  }
+
+  closingThrottled = false;
+  auxiliaryFailure = undefined;
   assert.deepEqual(await replay(), proof);
 });
 
