@@ -315,7 +315,7 @@ export default async function ComparePage({ searchParams }: {
         <div className="strip-data"><span>Window · UTC</span>
           <strong>{new Date(scope.opensAt * 1_000).toISOString().slice(0, 10)} · {time(scope.opensAt)}–{time(scope.closesAt)}</strong></div>
         <div className="strip-data"><span>Settlement</span>
-          <strong className={["Payouts verified", "Live window"].includes(mode) ? "live-status" : "pending-status"}>{mode}</strong></div>
+          <strong role="status" className={["Payouts verified", "Live window"].includes(mode) ? "live-status" : "pending-status"}>{mode}</strong></div>
         <div className="strip-tools">
           <WindowClock opensAt={scope.opensAt} closesAt={scope.closesAt} serverTime={now}
             waiting={waiting} retryAfter={Math.max(sol.retryAfter ?? 0, poly.retryAfter ?? 0)}

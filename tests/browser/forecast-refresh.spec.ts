@@ -64,7 +64,9 @@ test("holds one refresh during a slow settlement read and recovers with position
     await page.goto(`${base}/compare?recheck=1`);
 
     const matchedWindow = page.getByRole("region", { name: "Matched UTC window" });
-    await expect(matchedWindow).toContainText("Awaiting proof");
+    const status = matchedWindow.getByRole("status");
+    await expect(status).toHaveText("Awaiting proof", { timeout: 3_000 });
+    const liveRegion = await status.elementHandle();
     await expect(page.getByText("Proof temporarily unavailable")).toHaveCount(2);
     await expect(page.getByTestId("combined-payout")).toHaveCount(0);
     const position = page.getByRole("button", { name: "Jupiter UP", exact: true });
@@ -79,7 +81,8 @@ test("holds one refresh during a slow settlement read and recovers with position
     await rm(outage);
     slowRead.resolve();
     // Let the pending read report its result through the real app and mainnet RPCs.
-    await expect(matchedWindow).toContainText("Payouts verified", { timeout: 35_000 });
+    await expect(status).toHaveText("Payouts verified", { timeout: 35_000 });
+    expect(await liveRegion.textContent()).toBe("Payouts verified");
     await expect(page.getByText("Matches finalized payout")).toHaveCount(2);
     await expect(position).toHaveAttribute("aria-pressed", "true");
   } finally {
