@@ -309,6 +309,32 @@ test.describe("market closing during import", () => {
 test.describe("market closing during Polygon rule verification", () => {
   test.use({ javaScriptEnabled: false });
 
+  test("opens finalized proofs from the live window without JavaScript", async ({ page, pinnedServer }) => {
+    const { base, mode } = pinnedServer;
+    const path = `/compare?${new URLSearchParams({ market, receipt, side: "UP" })}`;
+    const window = page.getByRole("region", { name: "Matched UTC window" });
+    const verified = page.getByText("Matches finalized payout", { exact: true });
+
+    await writeFile(mode, "reporter-live");
+    await page.goto(`${base}${path}`);
+    await expect(window).toContainText("Live window");
+    await expect(verified).toHaveCount(0);
+    const refresh = window.getByRole("link", { name: "Refresh window status" });
+    await expect(refresh).toHaveAttribute("href", path, { timeout: 3_000 });
+
+    await writeFile(mode, "outage");
+    await refresh.focus();
+    await expect(refresh).toBeFocused();
+    const request = page.waitForRequest(request => request.isNavigationRequest() && request.url() === `${base}${path}`);
+    await page.keyboard.press("Enter");
+    expect((await request).method()).toBe("GET");
+    await expect(window).toContainText("Payouts verified");
+    await expect(verified).toHaveCount(2);
+    await expect(page.getByRole("button", { name: "Jupiter UP" })).toHaveAttribute("aria-pressed", "true");
+    const json = await window.getByRole("link", { name: /Open receipt JSON/ }).getAttribute("href");
+    expect(new URL(json!, base).searchParams.get("receipt")).toBe(receipt);
+  });
+
   test("starts payout verification if the reserve RPC returns after close", async ({ page, pinnedServer }) => {
     const { base, mode } = pinnedServer;
     const url = `${base}/compare?${new URLSearchParams({ market, receipt, side: "UP" })}`;

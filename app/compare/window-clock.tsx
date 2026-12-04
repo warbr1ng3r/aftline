@@ -81,5 +81,10 @@ export function WindowClock({ opensAt, closesAt, serverTime, waiting, retryAfter
       refresh();
     }}>Refresh finalized proofs ↗</PositionProofLink>}
   </>;
-  return <span className="window-clock">{now < opensAt ? "Opens in" : "Closes in"} <strong>{countdown}</strong></span>;
+  return <>
+    <span className="window-clock">{now < opensAt ? "Opens in" : "Closes in"} <strong>{countdown}</strong></span>
+    {manualRetryHref && <noscript>
+      <PositionProofLink className="text-button" href={manualRetryHref}>Refresh window status ↗</PositionProofLink>
+    </noscript>}
+  </>;
 }
