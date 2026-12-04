@@ -45,6 +45,11 @@ async function capturedProofReply(mode, url, options) {
     appendFileSync(`${modeFile}.${mode}`, `${url.hostname} ${params[0]} ${params[1]}\n`);
     await delay(80);
   }
+  if (mode.startsWith("captured-proof-reporter-count-") && method === "eth_call" && params[0].data.startsWith("0x310e8bae")) {
+    appendFileSync(`${modeFile}.${mode}`, `${url.hostname} ${params[1]}\n`);
+    await delay(150);
+    if (mode.endsWith("limited")) return limited(url.hostname === "polygon.drpc.org" ? 29 : 67);
+  }
   if (mode.startsWith("captured-proof-shared-")) {
     const mark = event => `${modeFile}.${mode}.${event}`;
     if (method === "eth_call" && params[0].data.startsWith("0xefbcb9d5")) writeFileSync(mark("question"), "");

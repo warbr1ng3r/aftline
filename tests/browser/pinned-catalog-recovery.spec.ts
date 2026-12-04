@@ -355,6 +355,34 @@ test("shares unfinished Polygon block reads across comparison and receipt reques
   }
 });
 
+test("shares a finalized reporter read across receipt routes and retries it after a rate limit", async ({ request, pinnedServer }) => {
+  const { base, mode } = pinnedServer;
+  const jsonUrl = new URL(capture.path, base);
+  const htmlUrl = new URL(`/compare${jsonUrl.search}`, base);
+  await writeFile(mode, "captured-proof-healthy");
+  expect((await request.get(htmlUrl.href)).status()).toBe(200);
+  expect((await request.get(jsonUrl.href)).status()).toBe(200);
+
+  for (const phase of ["first", "limited", "recovered"] as const) {
+    const scenario = `captured-proof-reporter-count-${phase}`;
+    await writeFile(mode, scenario);
+    const [html, json] = await Promise.all([request.get(htmlUrl.href), request.get(jsonUrl.href)]);
+    expect(html.status()).toBe(200);
+    const reads = (await readFile(`${mode}.${scenario}`, "utf8")).trim().split("\n");
+    if (phase === "limited") {
+      expect(await html.text()).toContain("Try again in 67 seconds.");
+      expect(json.status()).toBe(503);
+      expect(json.headers()["retry-after"]).toBe("67");
+      expect(reads).toEqual(["polygon.drpc.org finalized", "polygon-bor-rpc.publicnode.com finalized"]);
+    } else {
+      expect(await html.text()).toContain("Payouts verified");
+      expect(json.status()).toBe(200);
+      expect(await json.json()).toEqual(capture.receipt);
+      expect(reads).toEqual(["polygon.drpc.org finalized"]);
+    }
+  }
+});
+
 test.describe("proof retries without JavaScript", () => {
   test.use({ javaScriptEnabled: false });
 

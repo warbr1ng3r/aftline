@@ -408,41 +408,53 @@ function readablePolygonReceiptLog(log: PolygonLog) {
     hasAbiWords(log.transactionHash, 1) && (log.removed === undefined || typeof log.removed === "boolean");
 }
 
-type PolygonReceiptRead = { receipt: PolygonReceipt } |
+type PolygonRead<T> = { value: T } |
   { error: Pick<ReviewError, "status" | "message" | "retryAfter"> };
 
 // The comparison page and receipt API can load separate ReviewError classes.
 const globalPolygonReads = globalThis as typeof globalThis & {
-  aftlineInFlightPolygonReceiptResults?: Map<string, Promise<PolygonReceiptRead>>;
+  aftlineInFlightPolygonProofReads?: {
+    receipts: Map<string, Promise<PolygonRead<PolygonReceipt>>>;
+    blocks: Map<string, Promise<PolygonRead<PolygonBlock>>>;
+    reporter: Map<string, Promise<PolygonRead<string>>>;
+  };
 };
-const inFlightPolygonReceiptReads = globalPolygonReads.aftlineInFlightPolygonReceiptResults ??= new Map();
+const inFlightPolygonReads = globalPolygonReads.aftlineInFlightPolygonProofReads ??= {
+  receipts: new Map(),
+  blocks: new Map(),
+  reporter: new Map(),
+};
 
-async function polygonReceipt(id: string) {
-  let pending = inFlightPolygonReceiptReads.get(id);
+async function sharePolygonRead<T>(reads: Map<string, Promise<PolygonRead<T>>>, key: string, read: () => Promise<T>) {
+  let pending = reads.get(key);
   if (!pending) {
-    pending = fromRpc(polygonRpcs, async url => {
-      const receipt = await polygonRequest<PolygonReceipt>(url, "eth_getTransactionReceipt", [id]);
-      const hasHash = hasAbiWords(receipt.transactionHash, 1);
-      requireProof((!hasHash || receipt.transactionHash === id) && receipt.status !== "0x0",
-        "The Polygon transaction did not succeed.");
-      if (!hasHash || receipt.status !== "0x1" || !hasAbiWords(receipt.blockHash, 1) ||
-          typeof receipt.blockNumber !== "string" || !/^0x[0-9a-f]+$/i.test(receipt.blockNumber) ||
-          !Array.isArray(receipt.logs) || !receipt.logs.every(readablePolygonReceiptLog)) {
-        throw new ReviewError(503, "The Polygon transaction receipt is temporarily unavailable.");
-      }
-      return receipt;
-    }, "Polygon").then(receipt => ({ receipt }), (error: unknown) => {
+    pending = read().then(value => ({ value }), (error: unknown) => {
       if (!(error instanceof ReviewError)) throw error;
       const { status, message, retryAfter } = error;
       return { error: { status, message, retryAfter } };
-    }).finally(() => { inFlightPolygonReceiptReads.delete(id); });
-    inFlightPolygonReceiptReads.set(id, pending);
+    }).finally(() => { reads.delete(key); });
+    reads.set(key, pending);
   }
 
   const result = await pending;
-  if ("receipt" in result) return result.receipt;
+  if ("value" in result) return result.value;
   const { status, message, retryAfter } = result.error;
   throw new ReviewError(status, message, retryAfter);
+}
+
+function polygonReceipt(id: string) {
+  return sharePolygonRead(inFlightPolygonReads.receipts, id, () => fromRpc(polygonRpcs, async url => {
+    const receipt = await polygonRequest<PolygonReceipt>(url, "eth_getTransactionReceipt", [id]);
+    const hasHash = hasAbiWords(receipt.transactionHash, 1);
+    requireProof((!hasHash || receipt.transactionHash === id) && receipt.status !== "0x0",
+      "The Polygon transaction did not succeed.");
+    if (!hasHash || receipt.status !== "0x1" || !hasAbiWords(receipt.blockHash, 1) ||
+        typeof receipt.blockNumber !== "string" || !/^0x[0-9a-f]+$/i.test(receipt.blockNumber) ||
+        !Array.isArray(receipt.logs) || !receipt.logs.every(readablePolygonReceiptLog)) {
+      throw new ReviewError(503, "The Polygon transaction receipt is temporarily unavailable.");
+    }
+    return receipt;
+  }, "Polygon"));
 }
 
 function polygonEvents(receipt: PolygonReceipt, contract: string, event: string) {
@@ -471,33 +483,11 @@ function hexBlock(value: bigint) {
   return `0x${(value > 0n ? value : 0n).toString(16)}`;
 }
 
-type PolygonBlockRead = { block: PolygonBlock } |
-  { error: Pick<ReviewError, "status" | "message" | "retryAfter"> };
-
-const globalPolygonBlocks = globalThis as typeof globalThis & {
-  aftlineInFlightPolygonBlockReads?: Map<string, Promise<PolygonBlockRead>>;
-};
-const inFlightPolygonBlockReads = globalPolygonBlocks.aftlineInFlightPolygonBlockReads ??= new Map();
-
-async function polygonBlockAt(url: string, height: bigint | "finalized") {
+function polygonBlockAt(url: string, height: bigint | "finalized") {
   const params = [height === "finalized" ? height : hexBlock(height), false];
   const key = JSON.stringify([url, ...params]);
-  let pending = inFlightPolygonBlockReads.get(key);
-  if (!pending) {
-    pending = polygonRequest<PolygonBlock>(url, "eth_getBlockByNumber", params)
-      .then(block => ({ block }), (error: unknown) => {
-        if (!(error instanceof ReviewError)) throw error;
-        const { status, message, retryAfter } = error;
-        return { error: { status, message, retryAfter } };
-      })
-      .finally(() => { inFlightPolygonBlockReads.delete(key); });
-    inFlightPolygonBlockReads.set(key, pending);
-  }
-
-  const result = await pending;
-  if ("block" in result) return result.block;
-  const { status, message, retryAfter } = result.error;
-  throw new ReviewError(status, message, retryAfter);
+  return sharePolygonRead(inFlightPolygonReads.blocks, key,
+    () => polygonRequest<PolygonBlock>(url, "eth_getBlockByNumber", params));
 }
 
 function matchesPolygonBlock(receipt: PolygonReceipt, height: bigint, block: PolygonBlock) {
@@ -706,9 +696,9 @@ async function polygonPayout(condition: string, head: bigint) {
 }
 
 function polygonReporterCall(data: string, length: number) {
-  return requirePolygonFinality(polygonRpcs,
+  return sharePolygonRead(inFlightPolygonReads.reporter, `${length}:${data}`, () => requirePolygonFinality(polygonRpcs,
     url => polygonRequest<string>(url, "eth_call", [{ to: polygonReporter, data }, "finalized"]),
-    value => !hasAbiWords(value, length), "The Polygon reporter evidence is temporarily unavailable.");
+    value => !hasAbiWords(value, length), "The Polygon reporter evidence is temporarily unavailable."));
 }
 
 export async function verifyPolymarketWindow(pair: PolymarketPair) {

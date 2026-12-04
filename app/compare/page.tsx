@@ -60,16 +60,6 @@ function positionProof(status: Status): PositionProof {
 const cachedForecastPair = unstable_cache(importForecastPair, ["forecast-pair-v1"], { revalidate: 3_600 });
 const pendingForecastPairs = new Map<string, Promise<ForecastPair>>();
 const liveRuleRetrySeconds = 60;
-const pendingLiveRules = new Map<string, Promise<void>>();
-
-function readLivePolymarketWindow(pair: ForecastPair) {
-  const key = `${pair.polymarket.condition}:${pair.opensAt}:${pair.closesAt}`;
-  const pending = pendingLiveRules.get(key);
-  if (pending) return pending;
-  const verification = verifyPolymarketWindow(pair).finally(() => pendingLiveRules.delete(key));
-  pendingLiveRules.set(key, verification);
-  return verification;
-}
 
 function readForecastPair(link: string) {
   const pending = pendingForecastPairs.get(link);
@@ -287,7 +277,7 @@ export default async function ComparePage({ searchParams }: {
   const polygonProof = Array.isArray(query.polymarket) ? "" : polymarket ?? knownPayout;
   const isReference = link === undefined && !testing;
   const liveRuleCheck = scope && Date.now() < scope.closesAt * 1_000
-    ? readLivePolymarketWindow(scope)
+    ? verifyPolymarketWindow(scope)
       .then(() => ({ source: "Both windows confirmed on-chain. Polymarket publishes the TWAP rule for this condition." }))
       .catch(error => error instanceof ReviewError && error.status < 500
         ? { source: error.message, conflict: true }
