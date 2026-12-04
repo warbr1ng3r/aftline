@@ -97,7 +97,7 @@ async function latestSuccessfulUse(account: Address, before: Signature) {
     before, limit: 6, commitment: "finalized",
   }).send(rpcRequest());
   const previous = prior.find(record => record.err === null);
-  requireProof(previous, "The resolution refers to a rule or observation that the RPC could not find.");
+  if (!previous) throw new ReviewError(503, "The resolution refers to a rule or observation that the RPC could not find.");
   return previous.signature;
 }
 

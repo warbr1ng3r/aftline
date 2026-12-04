@@ -1,12 +1,19 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { address, getBase58Decoder, type Base58EncodedBytes, type CompiledTransactionMessage } from "@solana/kit";
+import { GET as getPublicReceipt } from "../app/api/receipts/[signature]/route";
 import fixture from "./fixtures/pyth-finalized-no.json";
 import { PREDICT_PROGRAM } from "../lib/devnet";
 import { getResolveBetVaultInstructionDataEncoder } from "../lib/predict-generated/instructions/resolveBetVault";
 import { Side } from "../lib/predict-generated/types/side";
 import { inspectPythResolution, pythExampleSignature, PYTH_RESOLVER_PROGRAM } from "../lib/pyth-receipt";
 import { getReceipt } from "../lib/settlement";
+
+function recordedResult(method: string, params: unknown) {
+  const response = fixture.find(item => item.method === method && JSON.stringify(item.params) === JSON.stringify(params ?? []));
+  assert(response, `Unexpected ${method}: ${JSON.stringify(params)}`);
+  return response.result;
+}
 
 test("verifies a finalized Pyth payout for overlapping readers with one resolving transaction read", async t => {
   // Recorded devnet responses for the actual NO receipt, without a second copy of the resolving transaction.
@@ -20,9 +27,7 @@ test("verifies a finalized Pyth payout for overlapping readers with one resolvin
       started.resolve();
       await release.promise;
     }
-    const response = fixture.find(item => item.method === method && JSON.stringify(item.params) === JSON.stringify(params ?? []));
-    assert(response, `Unexpected ${method}: ${JSON.stringify(params)}`);
-    return Response.json({ jsonrpc: "2.0", id, result: response.result });
+    return Response.json({ jsonrpc: "2.0", id, result: recordedResult(method, params) });
   });
 
   const first = getReceipt(pythExampleSignature);
@@ -37,6 +42,65 @@ test("verifies a finalized Pyth payout for overlapping readers with one resolvin
   assert.equal(receipt.transactions.at(-1)?.slot, "519688026");
   assert.deepEqual(shared, receipt);
   assert.deepEqual(settlementReads, ["base64"]);
+});
+
+test("the public Pyth receipt can recover from incomplete finalized history", async t => {
+  // Expire the verified proof from the overlapping-read case before injecting an RPC failure.
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 60_001 });
+  const config = "2aNAZHshF4wFLx13q1EVHw4RNWVSnRv5CbWE6cf3sXX3";
+  const price = "EB3n63CCtgyETv3gQHESZXFj9mFvAJfxbvSpJju1kb4H";
+  let fault: "missing-rule" | "failed-updates" | "wrong-owner" | undefined;
+  const historyReads: string[] = [];
+  const transactionReads: string[] = [];
+  t.mock.method(globalThis, "fetch", async (_input: unknown, init?: RequestInit) => {
+    const { id, method, params } = JSON.parse(String(init?.body));
+    const recorded = recordedResult(method, params);
+    let result: unknown = recorded;
+    if (method === "getSignaturesForAddress") {
+      assert(Array.isArray(recorded));
+      historyReads.push(params[0]);
+      if (fault === "missing-rule" && params[0] === config) result = [];
+      if (fault === "failed-updates" && params[0] === price) {
+        result = recorded.map(record => ({ ...record, err: "AccountNotFound" }));
+      }
+    } else if (method === "getTransaction") {
+      transactionReads.push(params[0]);
+    } else if (fault === "wrong-owner" && method === "getMultipleAccounts" && params[0][0] === config) {
+      assert(typeof recorded === "object" && recorded && !Array.isArray(recorded) && "value" in recorded);
+      assert(Array.isArray(recorded.value));
+      const [configuration, update] = recorded.value;
+      result = { ...recorded, value: [{ ...configuration, owner: PREDICT_PROGRAM }, update] };
+    }
+    return Response.json({ jsonrpc: "2.0", id, result });
+  });
+  const read = () => getPublicReceipt(new Request(`http://localhost/api/receipts/${pythExampleSignature}`), {
+    params: Promise.resolve({ signature: pythExampleSignature }),
+  });
+
+  for (const missing of ["missing-rule", "failed-updates"] as const) {
+    fault = missing;
+    historyReads.length = 0;
+    transactionReads.length = 0;
+    const response = await read();
+    assert.equal(response.status, 503);
+    assert.match((await response.json()).error, /rule or observation.*could not find/);
+    assert.deepEqual(historyReads, [config, price]);
+    assert.deepEqual(transactionReads, [pythExampleSignature]);
+  }
+
+  fault = "wrong-owner";
+  const conflict = await read();
+  assert.equal(conflict.status, 422);
+  assert.match((await conflict.json()).error, /unexpected owner/);
+
+  fault = undefined;
+  const recovered = await read();
+  assert.equal(recovered.status, 200);
+  const proof = await recovered.json();
+  assert.equal(proof.kind, "pyth");
+  assert.equal(proof.outcome, "NO");
+  assert.equal(proof.transactions.at(-1)?.signature, pythExampleSignature);
+  assert.equal(proof.transactions.at(-1)?.slot, "519688026");
 });
 
 test("binds the Pyth CPI to its resolver and resolves writable and readonly lookup-table addresses", () => {
