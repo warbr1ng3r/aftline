@@ -34,7 +34,7 @@ button { cursor: pointer; }
 button:disabled { cursor: default; opacity: .58; }
 :focus-visible { outline: 2px solid var(--purple); outline-offset: 3px; }
 
-.topbar { background: var(--surface); border-bottom: 1px solid var(--border); }
+.topbar { container: primary-navigation / inline-size; background: var(--surface); border-bottom: 1px solid var(--border); }
 .topbar-inner {
   width: min(1280px, calc(100% - 3rem));
   min-height: 58px;
@@ -298,7 +298,7 @@ legend { font-size: .87rem; font-weight: 650; margin-bottom: .45rem; }
 .terminal-field input { width: 100%; }
 .market-strip {
   display: grid;
-  grid-template-columns: minmax(160px, .75fr) minmax(220px, 1fr) minmax(120px, .65fr) max-content;
+  grid-template-columns: minmax(160px, .75fr) minmax(220px, 1fr) minmax(120px, .65fr) minmax(0, max-content);
   align-items: center;
   gap: 1rem;
   margin-top: .8rem;
@@ -419,9 +419,11 @@ legend { font-size: .87rem; font-weight: 650; margin-bottom: .45rem; }
   .strip-tools { grid-column: 1 / -1; justify-self: start; }
   .transaction-grid { grid-template-columns: 1fr; gap: .3rem; }
 }
-@media (max-width: 700px) {
+@container primary-navigation (max-width: 700px) or (max-width: 43.75em) {
   .topbar-inner { flex-wrap: wrap; padding-top: .55rem; gap: .55rem; }
   .topbar nav { display: flex; flex-wrap: wrap; order: 3; width: 100%; padding: .35rem 0 .60rem; gap: .5rem clamp(.55rem, 4vw, 1.1rem); }
+}
+@media (max-width: 700px) {
   .terminal-intro, .workspace-heading { align-items: flex-start; flex-direction: column; }
   .home-terminal { grid-template-columns: minmax(0, 1fr); }
   .home-terminal h1 { hyphens: auto; overflow-wrap: anywhere; }
@@ -438,6 +440,9 @@ legend { font-size: .87rem; font-weight: 650; margin-bottom: .45rem; }
 }
 
 /* Reflow the comparison when enlarged browser text leaves too little room for columns. */
+@container comparison (max-width: 34em) {
+  .terminal .terminal-rules, .terminal .venue-grid { grid-template-columns: minmax(0, 1fr); }
+}
 @container comparison (max-width: 13.5em) {
   .terminal .market-strip,
   .terminal .rule-row,
