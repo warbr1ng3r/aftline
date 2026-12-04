@@ -22,7 +22,23 @@ const txExplorer = (signature: string) => `https://explorer.solana.com/tx/${sign
 const dateTime = (seconds: number) => new Date(seconds * 1_000).toISOString().replace("T", " ").slice(0, 19) + " UTC";
 const short = (value: string) => `${value.slice(0, 8)}…${value.slice(-6)}`;
 
-type PendingSettlement = { market: string; signature: string; wire?: string };
+type PendingSettlement = { market: string; signature: string; wire?: string; lastValidBlockHeight?: bigint };
+
+function readBlockHeight(value: unknown) {
+  return typeof value === "string" && /^\d{1,20}$/.test(value) ? BigInt(value) : undefined;
+}
+
+class RequestError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly code?: string,
+    readonly signature?: string,
+    readonly finalizedBlockHeight?: bigint,
+  ) {
+    super(message);
+  }
+}
 
 async function request<T>(url: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   const response = await fetch(url, {
@@ -35,7 +51,10 @@ async function request<T>(url: string, body?: unknown, signal?: AbortSignal): Pr
     cache: "no-store",
   });
   const result = await response.json().catch(() => null);
-  if (!response.ok || !result) throw new Error(result?.error ?? "The request could not be completed. Try again shortly.");
+  if (!response.ok || !result) {
+    throw new RequestError(result?.error ?? "The request could not be completed. Try again shortly.",
+      response.status, result?.code, result?.signature, readBlockHeight(result?.finalizedBlockHeight));
+  }
   return result as T;
 }
 
@@ -284,9 +303,16 @@ export default function ReviewDesk({ example, initialMarket, initialAddress }: {
       const result = await request<{ signature: string }>("/api/submit", { transaction: signed.wire });
       if (result.signature !== signed.signature) throw new Error("Devnet returned a different transaction signature.");
     } catch (error) {
-      if (pendingNow.current.some(record => record.signature === signed.signature)) {
-        setSubmissionStatus({ signature: signed.signature, text: message(error) });
+      if (!pendingNow.current.some(record => record.signature === signed.signature && record.market === signed.market)) return;
+      if (error instanceof RequestError && error.status === 409 && error.code === "SETTLEMENT_BLOCKHASH_UNAVAILABLE" &&
+          error.signature === signed.signature && error.finalizedBlockHeight !== undefined &&
+          signed.lastValidBlockHeight !== undefined && error.finalizedBlockHeight > signed.lastValidBlockHeight) {
+        forgetPending(signed.signature);
+        setReview(null);
+        setError("The transaction expired. Check the proposed outcome again to prepare a new transaction.");
+        return;
       }
+      setSubmissionStatus({ signature: signed.signature, text: message(error) });
     } finally {
       setStatus(null);
     }
@@ -326,7 +352,7 @@ export default function ReviewDesk({ example, initialMarket, initialAddress }: {
       }
       setStatus("sign");
       const signed = await signExactTransaction(session.signer, current.transaction);
-      await sendSigned({ ...signed, market: market.address });
+      await sendSigned({ ...signed, market: market.address, lastValidBlockHeight: readBlockHeight(current.lastValidBlockHeight) });
     } catch (error) {
       setError(message(error));
     } finally {

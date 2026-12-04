@@ -24,6 +24,7 @@ import { GET as getMarketReceipt } from "../app/api/markets/[market]/receipt/rou
 import { GET as getCreationStatus } from "../app/api/markets/create/route";
 import { POST as reviewMarket } from "../app/api/review/route";
 import { GET as getPublicReceipt } from "../app/api/receipts/[signature]/route";
+import { POST as submitMarket } from "../app/api/submit/route";
 import idl from "../idl/pm_amm.json";
 import { COLLATERAL_MINT, DEVNET_GENESIS, DEVNET_RPC_URL, MEMO_PROGRAM, PREDICT_PROGRAM, SYSTEM_PROGRAM } from "../lib/devnet";
 import { auditMarket } from "../lib/market-audit";
@@ -70,6 +71,11 @@ async function setup(t: TestContext) {
     accountContextSlot: context.slot,
     failed: false,
     sendResponseLost: false,
+    sendFailure: undefined as "blockhash" | "transport" | undefined,
+    blockhashValid: true,
+    blockhashChecks: 0,
+    finalizedHeight: 41,
+    heightReads: 0,
     historyThrottle: [] as string[],
     historyReads: 0,
     auditTransactions: new Map<string, { signature?: string; slot?: number; side?: Side }>(),
@@ -77,6 +83,8 @@ async function setup(t: TestContext) {
     unavailableReceiptSignature: undefined as string | undefined,
     receiptRetryAfter: undefined as string | undefined,
     signatureStatusRetryAfter: undefined as string | undefined,
+    signatureStatusReads: 0,
+    signatureStatusOverrides: [] as (null | { err: string | null } | "unavailable")[],
     receiptReads: [] as string[],
     beforeReceiptRead: undefined as ((signature: string) => Promise<void>) | undefined,
     signedTx: "",
@@ -182,9 +190,23 @@ async function setup(t: TestContext) {
         break;
       case "sendTransaction":
         state.sendCount += 1;
+        if (state.sendFailure === "blockhash") return Response.json({ jsonrpc: "2.0", id, error: {
+          code: -32_002, message: "Transaction simulation failed: Blockhash not found", data: { err: "BlockhashNotFound" },
+        } });
+        if (state.sendFailure === "transport") return new Response(null, { status: 504 });
         state.signedTx = params[0];
         if (state.sendResponseLost) return new Response(null, { status: 504 });
         result = state.transactionId;
+        break;
+      case "isBlockhashValid":
+        assert.equal(params[0], fixedHash);
+        state.blockhashChecks += 1;
+        result = { context, value: state.blockhashValid };
+        break;
+      case "getBlockHeight":
+        assert.equal(params?.[0]?.commitment ?? "finalized", "finalized");
+        state.heightReads += 1;
+        result = state.finalizedHeight;
         break;
       case "getTransaction":
         if (params[1].encoding === "jsonParsed") {
@@ -240,12 +262,16 @@ async function setup(t: TestContext) {
           { signature: state.transactionId, slot: state.settlementSlot, err: null, memo: null },
         ];
         break;
-      case "getSignatureStatuses":
-        if (state.signatureStatusRetryAfter !== undefined) {
-          return new Response(null, { status: 429, headers: { "Retry-After": state.signatureStatusRetryAfter } });
+      case "getSignatureStatuses": {
+        state.signatureStatusReads += 1;
+        const status = state.signatureStatusOverrides.shift();
+        if (status === "unavailable" || state.signatureStatusRetryAfter !== undefined) {
+          return new Response(null, { status: 429, headers: { "Retry-After": state.signatureStatusRetryAfter ?? "67" } });
         }
-        result = { context, value: [state.failed ? { err: "AccountNotFound" } : state.signedTx ? { err: null } : null] };
+        const known = state.failed ? { err: "AccountNotFound" } : state.signedTx ? { err: null } : null;
+        result = { context, value: [status === undefined ? known : status] };
         break;
+      }
       default:
         assert.fail(`Unexpected RPC method: ${method}`);
     }
@@ -381,6 +407,7 @@ test("pre-sign review exposes Coinbase Retry-After and withholds the transaction
   assert.equal(ready.decision, "ready");
   assert.equal(ready.observation.outcome, "YES");
   assert.equal(typeof ready.transaction, "string");
+  assert.equal(ready.lastValidBlockHeight, "40");
   assert.equal(state.candleReads, 3);
   assert.equal(state.simulationCount, 1);
   assert.equal(state.sendCount, 0);
@@ -396,6 +423,74 @@ test("rejects a signed wrong outcome and snapshots that differ from the live sou
   state.count = 8;
   await assert.rejects(submitSettlement(valid), /witness differs from the finalized chain/i);
   assert.equal(state.sendCount, 0);
+});
+
+test("binds otherwise unavailable blockhash evidence to the exact signature and finalized height", async t => {
+  const { signed, state } = await setup(t);
+  const transaction = await signed("NO");
+  const submit = () => submitMarket(new Request("http://localhost/api/submit", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ transaction }),
+  }));
+  state.sendFailure = "blockhash";
+  state.blockhashValid = false;
+
+  const unavailable = await submit();
+  assert.equal(unavailable.status, 409);
+  assert.deepEqual(await unavailable.json(), {
+    error: "Solana could not validate the transaction blockhash. Check this signature before retrying.",
+    code: "SETTLEMENT_BLOCKHASH_UNAVAILABLE",
+    signature: state.transactionId,
+    finalizedBlockHeight: "41",
+  });
+  assert.equal(state.signatureStatusReads, 2);
+  assert.equal(state.blockhashChecks, 1);
+  assert.equal(state.heightReads, 1);
+
+  state.blockhashValid = true;
+  const stillValid = await submit();
+  assert.equal(stillValid.status, 503);
+  assert.equal((await stillValid.json()).code, undefined);
+  assert.equal(state.heightReads, 1);
+  state.blockhashValid = false;
+
+  state.signatureStatusOverrides = ["unavailable"];
+  const initialStatusUnavailable = await submit();
+  assert.equal(initialStatusUnavailable.status, 503);
+  assert.equal(initialStatusUnavailable.headers.get("Retry-After"), "67");
+  assert.equal((await initialStatusUnavailable.json()).code, undefined);
+  assert.equal(state.blockhashChecks, 2);
+
+  state.signatureStatusOverrides = [null, "unavailable"];
+  const finalStatusUnavailable = await submit();
+  assert.equal(finalStatusUnavailable.status, 503);
+  assert.equal(finalStatusUnavailable.headers.get("Retry-After"), "67");
+  assert.equal((await finalStatusUnavailable.json()).code, undefined);
+
+  state.signatureStatusOverrides = [null, { err: null }];
+  const accepted = await submit();
+  assert.equal(accepted.status, 200);
+  assert.deepEqual(await accepted.json(), { signature: state.transactionId });
+
+  state.signatureStatusOverrides = [null, { err: "AccountNotFound" }];
+  const failed = await submit();
+  assert.equal(failed.status, 409);
+  assert.deepEqual(await failed.json(), { error: "Devnet rejected the transaction. Review the market state before retrying." });
+
+  state.sendFailure = "transport";
+  const blockhashChecksBeforeTransport = state.blockhashChecks;
+  const ambiguous = await submit();
+  assert.equal(ambiguous.status, 503);
+  assert.equal((await ambiguous.json()).code, undefined);
+  assert.equal(state.blockhashChecks, blockhashChecksBeforeTransport);
+
+  state.sendFailure = undefined;
+  const statusReadsBeforeHealthySend = state.signatureStatusReads;
+  const blockhashChecksBeforeHealthySend = state.blockhashChecks;
+  assert.equal((await submit()).status, 200);
+  assert.equal(state.signatureStatusReads, statusReadsBeforeHealthySend);
+  assert.equal(state.blockhashChecks, blockhashChecksBeforeHealthySend);
 });
 
 test("recovers a lost send response and verifies the finalized receipt on repeat", async t => {

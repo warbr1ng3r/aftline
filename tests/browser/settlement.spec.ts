@@ -1,7 +1,7 @@
 import { generateKeyPairSync } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
-import { expect, test, type BrowserContext, type Page } from "@playwright/test";
+import { expect, test, type BrowserContext, type Page, type Route } from "@playwright/test";
 import { address, blockhash, createKeyPairSignerFromBytes, getAddressEncoder, getSignatureFromTransaction, signature as parseSignature, type Address } from "@solana/kit";
 import { DEVNET_RPC_URL, explorerUrl, getDevnetRpc, rpcRequest } from "../../lib/devnet";
 import { evidenceDigest, evidenceMemo, parseRule, type BlockEvidence } from "../../lib/evidence";
@@ -167,6 +167,7 @@ async function mockReviewableMarket(page: Page, walletAuthority?: Address) {
     transaction: wireTransaction(buildSettlementTransaction(market, authority, "NO", evidence, {
       blockhash: blockhash("11111111111111111111111111111111"), lastValidBlockHeight: 200n,
     })),
+    lastValidBlockHeight: "200",
   };
   await page.route(`**/api/markets/${market}`, route => route.fulfill({ json: snapshot }));
   return { market, name, authority, approval, evidence, snapshot };
@@ -395,14 +396,17 @@ test("requires a fresh PREDICT approval after the wallet account changes", async
   expect(submits).toBe(0);
 });
 
-async function mockPendingSubmission(page: Page, lostResponse = false) {
+async function mockPendingSubmission(
+  page: Page,
+  reply: (route: Route, signature: string) => Promise<void> = (route, signature) => route.fulfill({ json: { signature } }),
+) {
   const { market, name, approval } = await mockReviewableMarket(page);
   const submissions: string[] = [];
   await page.route("**/api/review", route => route.fulfill({ json: approval }));
   await page.route("**/api/submit", route => {
     const signature = getSignatureFromTransaction(readWireTransaction(route.request().postDataJSON().transaction));
     submissions.push(signature);
-    return lostResponse ? route.abort("connectionreset") : route.fulfill({ json: { signature } });
+    return reply(route, signature);
   });
   return {
     submissions,
@@ -421,10 +425,55 @@ async function mockPendingSubmission(page: Page, lostResponse = false) {
 
 const isReceiptRead = (url: string) => new URL(url).pathname.startsWith("/api/receipts/");
 
+test("reopens review for an expired settlement without changing the selected side or losing its receipt link", async ({ page }) => {
+  test.skip(Boolean(process.env.SETTLEMENT_E2E_URL), "Only run the mocked signer on a local application");
+  const other = {
+    market: "ATCfJeK27Tnq859u5X2svhHruTHM96d9PgfZ8UTsRR2j",
+    signature: "4nSiPn8Yvf2rkknFAKsL8mVDtY7TbCempPuaypUzi2mnDrgujZ7Bvth8PpHjeoKGQoKknb55x8LZ5PWpeQHCyaHN",
+  };
+  const pendingKey = "settlement-check:pending-settlements";
+  await page.addInitScript(({ pendingKey, other }) => sessionStorage.setItem(pendingKey, JSON.stringify([other])), { pendingKey, other });
+  await page.route("**/api/receipts/*", route => route.fulfill({ status: 202, json: { status: "pending" } }));
+  const { start, submissions } = await mockPendingSubmission(page, (route, signature) => {
+    const unavailable = { code: "SETTLEMENT_BLOCKHASH_UNAVAILABLE", signature, finalizedBlockHeight: "201" };
+    const replies = [
+      { status: 503, json: { error: "Coinbase temporarily unavailable." } },
+      { status: 409, json: { error: "Review the updated evidence." } },
+      { status: 409, json: { ...unavailable, signature: other.signature, error: "The response names a different signature." } },
+      { status: 409, json: { ...unavailable, finalizedBlockHeight: "200", error: "The finalized height has not passed the deadline." } },
+      { status: 409, json: { ...unavailable, error: "Solana could not validate the transaction blockhash." } },
+    ];
+    return route.fulfill(replies[submissions.length - 1]);
+  });
+  await start();
+
+  const check = page.getByRole("button", { name: "Check proposed outcome" });
+  const retry = page.getByRole("button", { name: "Retry submission" });
+  for (const message of ["Coinbase temporarily unavailable.", "Review the updated evidence.",
+    "The response names a different signature.", "The finalized height has not passed the deadline."]) {
+    await expect(page.getByText(message, { exact: true })).toBeVisible();
+    await expect(check).toBeDisabled();
+    await retry.click();
+  }
+  await expect(check).toBeEnabled({ timeout: 3_000 });
+  await expect(page.getByRole("button", { name: "NO", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("alert").filter({ hasText: /transaction expired/i })).toBeVisible();
+  await expect(retry).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Approved for signing" })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Open my latest receipt" })).toHaveAttribute("href", `/receipts/${submissions[0]}`);
+  expect(await page.evaluate(pendingKey => JSON.parse(sessionStorage.getItem(pendingKey)!), pendingKey)).toEqual([other]);
+  expect(submissions).toEqual(Array(5).fill(submissions[0]));
+
+  await check.click();
+  await expect(page.getByRole("heading", { name: "Approved for signing" })).toBeVisible();
+  expect(await page.evaluate(() => window.settlementTestSigns)).toBe(1);
+  expect(submissions).toHaveLength(5);
+});
+
 for (const primaryStorageWrites of [true, false]) {
   test(`recovers the exact pending receipt after a lost response and reload (${primaryStorageWrites ? "saved in local storage" : "session fallback"})`, async ({ page }) => {
     test.skip(Boolean(process.env.SETTLEMENT_E2E_URL), "Only run the mocked signer on a local application");
-    const { start, submissions } = await mockPendingSubmission(page, true);
+    const { start, submissions } = await mockPendingSubmission(page, route => route.abort("connectionreset"));
     await page.addInitScript(({ primaryStorageWrites, previous }) => {
       const key = "settlement-check:latest-signature";
       if (!sessionStorage.getItem("seeded-receipt")) {

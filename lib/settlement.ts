@@ -5,6 +5,7 @@ import {
   type Signature,
   SOLANA_ERROR__JSON_RPC__SERVER_ERROR_MIN_CONTEXT_SLOT_NOT_REACHED,
   SOLANA_ERROR__RPC__TRANSPORT_HTTP_ERROR,
+  SOLANA_ERROR__TRANSACTION_ERROR__BLOCKHASH_NOT_FOUND,
   assertIsFullySignedTransaction,
   getCompiledTransactionMessageDecoder,
   getPublicKeyFromAddress,
@@ -12,6 +13,7 @@ import {
   isAddress,
   isSolanaError,
   signature,
+  unwrapSimulationError,
   verifySignature,
 } from "@solana/kit";
 import { devnetRateLimit, devnetReader, explorerUrl, getDevnetRpc, PREDICT_PROGRAM, rpcRequest } from "./devnet";
@@ -51,6 +53,7 @@ export type ReviewResult = {
   observation: Observation;
   simulation: Simulation;
   transaction?: string;
+  lastValidBlockHeight?: string;
 };
 
 export type Receipt = {
@@ -73,6 +76,12 @@ const claimReceiptGuidance = "This transaction is a PREDICT winnings claim. Past
 export class PredictClaimReceiptError extends ReviewError {
   constructor(public readonly market: Address) {
     super(422, claimReceiptGuidance);
+  }
+}
+
+export class SettlementBlockhashUnavailableError extends ReviewError {
+  constructor(public readonly signature: Signature, public readonly finalizedBlockHeight: string) {
+    super(409, "Solana could not validate the transaction blockhash. Check this signature before retrying.");
   }
 }
 
@@ -136,10 +145,10 @@ export async function reviewSettlement(
   const read = devnetReader();
   let simulation: Simulation = "unavailable";
   let throttledSimulation: ReviewError | undefined;
-  let wire: string | undefined;
+  let prepared: { transaction: string; lastValidBlockHeight: string } | undefined;
   try {
     const { value: lifetime } = await read(rpc.getLatestBlockhash({ commitment: "confirmed" }));
-    wire = wireTransaction(buildSettlementTransaction(market, snapshot.authority, candidate, evidence, lifetime));
+    const wire = wireTransaction(buildSettlementTransaction(market, snapshot.authority, candidate, evidence, lifetime));
     const { value } = await read(rpc.simulateTransaction(wire as Parameters<typeof rpc.simulateTransaction>[0], {
       encoding: "base64",
       commitment: "confirmed",
@@ -147,6 +156,7 @@ export async function reviewSettlement(
       replaceRecentBlockhash: false,
     }));
     simulation = value.err === null ? "passed" : "failed";
+    prepared = { transaction: wire, lastValidBlockHeight: lifetime.lastValidBlockHeight.toString() };
   } catch (error) {
     if (error instanceof ReviewError && error.retryAfter !== undefined) throttledSimulation = error;
   }
@@ -163,14 +173,14 @@ export async function reviewSettlement(
     return { ...details, decision: "needs-authority", reason: "Connect this market’s authority to approve the transaction." };
   }
   if (throttledSimulation) throw throttledSimulation;
-  if (simulation !== "passed" || !wire) {
+  if (simulation !== "passed" || !prepared) {
     return { ...details, decision: "blocked", reason: "The rule agrees. Signing requires a successful devnet simulation." };
   }
   return {
     ...details,
     decision: "ready",
     reason: "The rule, proposed outcome, and devnet simulation agree.",
-    transaction: wire,
+    ...prepared,
   };
 }
 
@@ -230,14 +240,27 @@ export async function submitSettlement(base64: string) {
       { encoding: "base64", preflightCommitment: "confirmed", skipPreflight: false, maxRetries: 2n },
     ).send(rpcRequest());
     if (returnedSignature !== id) throw new Error("RPC returned a different transaction signature");
-  } catch {
-    const existing = await transactionStatus(id).catch(() => null);
+  } catch (error) {
+    const readFailure = (failure: unknown) => {
+      const limited = devnetRateLimit(failure);
+      if (limited) throw limited.error;
+      return undefined;
+    };
+    let existing = await transactionStatus(id).catch(readFailure);
+    if (existing === null && isSolanaError(unwrapSimulationError(error), SOLANA_ERROR__TRANSACTION_ERROR__BLOCKHASH_NOT_FOUND)) {
+      const blockhash = getSettlementBlockhash(transaction.messageBytes);
+      const validity = await rpc.isBlockhashValid(blockhash, { commitment: "confirmed" }).send(rpcRequest()).catch(readFailure);
+      if (validity?.value === false) {
+        const height = await rpc.getBlockHeight({ commitment: "finalized" }).send(rpcRequest()).catch(readFailure);
+        if (typeof height === "bigint") {
+          existing = await transactionStatus(id).catch(readFailure);
+          if (existing === null) throw new SettlementBlockhashUnavailableError(id, height.toString());
+        }
+      }
+    }
     if (existing?.err) throw new ReviewError(409, "Devnet rejected the transaction. Review the market state before retrying.");
     if (!existing) {
       // The RPC can time out after broadcasting. The signed transaction ID is stable.
-      const blockhash = getSettlementBlockhash(transaction.messageBytes);
-      const { value: valid } = await rpc.isBlockhashValid(blockhash, { commitment: "confirmed" }).send(rpcRequest()).catch(() => ({ value: true }));
-      if (!valid) throw new ReviewError(409, "The transaction expired. Review it again to refresh the blockhash.");
       throw new ReviewError(503, "Devnet has not confirmed submission. Check the transaction signature before trying again.");
     }
   }
