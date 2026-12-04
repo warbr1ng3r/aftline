@@ -100,20 +100,21 @@ function Rules({ ruleSource }: { ruleSource: string }) {
   </section>;
 }
 
-function shareUrl(link?: string, options: { reverse?: boolean; recheck?: boolean; jupiter?: string; polymarket?: string } = {}) {
+function shareUrl(link?: string, options: { reverse?: boolean; recheck?: boolean; jupiter?: string; polymarket?: string; side?: "UP" | "DOWN" } = {}) {
   const params = new URLSearchParams();
   if (link) params.set("market", link);
   if (options.reverse) params.set("example", "reverse");
   if (options.recheck) params.set("recheck", "1");
   if (options.jupiter !== undefined) params.set("jupiter", options.jupiter);
   if (options.polymarket !== undefined) params.set("polymarket", options.polymarket);
+  if (options.side) params.set("side", options.side);
   return params.size ? `/compare?${params}` : "/compare";
 }
 
 const time = (seconds: number) => new Date(seconds * 1_000).toISOString().slice(11, 16);
 
 export default async function ComparePage({ searchParams }: {
-  searchParams: Promise<{ market?: string | string[]; jupiter?: string | string[]; polymarket?: string | string[]; recheck?: string | string[]; example?: string | string[]; live?: string | string[] }>;
+  searchParams: Promise<{ market?: string | string[]; jupiter?: string | string[]; polymarket?: string | string[]; recheck?: string | string[]; example?: string | string[]; live?: string | string[]; side?: string | string[] }>;
 }) {
   const query = await searchParams;
   const now = Math.floor(Date.now() / 1_000);
@@ -121,6 +122,7 @@ export default async function ComparePage({ searchParams }: {
   const link = typeof query.market === "string" ? query.market.trim().slice(0, 360) : undefined;
   const reverse = query.market === undefined && query.example === "reverse";
   const reference = reverse ? reverseForecastReference : forecastReference;
+  const side = query.side === "UP" || query.side === "DOWN" ? query.side : undefined;
   const jupiter = typeof query.jupiter === "string" ? query.jupiter.trim().slice(0, 100) : undefined;
   const polymarket = typeof query.polymarket === "string" ? query.polymarket.trim().slice(0, 80) : undefined;
   let pair: ForecastPair | undefined;
@@ -164,9 +166,14 @@ export default async function ComparePage({ searchParams }: {
   const mode = !scope ? "Pair unavailable" : rule.conflict ? "Pair contested" : outcomes ? "Payouts verified" :
     sol.rejected || poly.rejected ? "Proof rejected" : closed ? "Awaiting proof" :
     now < scope.opensAt ? "Scheduled" : "Live window";
-  const cleanLink = shareUrl(link, { reverse });
-  const recheckLink = shareUrl(link, { reverse, recheck: true });
+  const cleanLink = shareUrl(link, { reverse, side });
+  const recheckLink = shareUrl(link, { reverse, recheck: true, side });
   const retryLink = recheck ? recheckLink : cleanLink;
+  const receiptPath = shareUrl(link, { reverse, recheck });
+  const comparisonPath = testing || !scope ? undefined : shareUrl(
+    link !== undefined ? `https://jup.ag/prediction/BISON-${scope.jupiter.market}` : undefined,
+    { reverse, recheck: link !== undefined && recheck },
+  );
 
   return <main className="shell terminal">
     <header className="terminal-intro">
@@ -197,7 +204,7 @@ export default async function ComparePage({ searchParams }: {
         <div className="strip-tools">
           <WindowClock opensAt={scope.opensAt} closesAt={scope.closesAt} serverTime={now}
             waiting={!outcomes && !testing && !rule.conflict && !sol.rejected && !poly.rejected} />
-          {!testing && <CopyLink />}
+          {!testing && <CopyLink key={receiptPath} path={receiptPath} />}
         </div>
       </section>
       {showingReference && <p className="reference-note">
@@ -216,7 +223,8 @@ export default async function ComparePage({ searchParams }: {
             <strong className="combined-amount">{outcomes.jupiter} / {outcomes.polymarket}</strong>
             <p>The outcomes agree in this window. The price inputs differ.</p>
           </div> : null}
-          <PositionCheck key={scope.jupiter.market} market={scope.jupiter.market} outcomes={outcomes} />
+          <PositionCheck key={scope.jupiter.market} market={scope.jupiter.market} outcomes={outcomes}
+            sharedSide={side} comparisonPath={comparisonPath} />
         </section>
       </div>}
       <div className="review-grid venue-grid">
@@ -232,6 +240,7 @@ export default async function ComparePage({ searchParams }: {
           <form className="forecast-check-form" action="/compare">
             {link && <input type="hidden" name="market" value={link} />}
             {reverse && <input type="hidden" name="example" value="reverse" />}
+            {side && <input type="hidden" name="side" value={side} />}
             <label htmlFor="forecast-jupiter">Jupiter settlement signature</label>
             <input id="forecast-jupiter" name="jupiter" defaultValue={jupiter} maxLength={100} required />
             <button type="submit" className="secondary">Check Jupiter transaction</button>
@@ -239,14 +248,15 @@ export default async function ComparePage({ searchParams }: {
           <form className="forecast-check-form" action="/compare">
             {link && <input type="hidden" name="market" value={link} />}
             {reverse && <input type="hidden" name="example" value="reverse" />}
+            {side && <input type="hidden" name="side" value={side} />}
             <label htmlFor="forecast-polymarket">Polymarket payout hash</label>
             <input id="forecast-polymarket" name="polymarket" defaultValue={polymarket} maxLength={80} required />
             <button type="submit" className="secondary">Check Polymarket transaction</button>
           </form>
         </div>
         <div className="audit-examples">
-          {!link && <Link prefetch={false} href={shareUrl(link, { reverse, jupiter: foreignExamples.jupiter })}>Try a different Jupiter market</Link>}
-          {!link && <Link prefetch={false} href={shareUrl(link, { reverse, polymarket: foreignExamples.polymarket })}>Try a different Polymarket condition</Link>}
+          {!link && <Link prefetch={false} href={shareUrl(link, { reverse, jupiter: foreignExamples.jupiter, side })}>Try a different Jupiter market</Link>}
+          {!link && <Link prefetch={false} href={shareUrl(link, { reverse, polymarket: foreignExamples.polymarket, side })}>Try a different Polymarket condition</Link>}
           {testing && <Link prefetch={false} href={cleanLink}>Restore the reference transactions</Link>}
         </div>
       </section>}

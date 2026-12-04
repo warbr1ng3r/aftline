@@ -2,12 +2,12 @@
 
 import { useState } from "react";
 
-export function CopyLink() {
+export function CopyLink({ path, subject = "receipt" }: { path?: string; subject?: "receipt" | "comparison" } = {}) {
   const [copied, setCopied] = useState(false);
   const [manualLink, setManualLink] = useState("");
   return <>
     <button className="secondary" type="button" onClick={async () => {
-      const link = window.location.href;
+      const link = path ? new URL(path, window.location.origin).href : window.location.href;
       try {
         await navigator.clipboard.writeText(link);
         setCopied(true);
@@ -16,9 +16,9 @@ export function CopyLink() {
         setCopied(false);
         setManualLink(link);
       }
-    }}>{copied ? "Link copied" : "Copy receipt link"}</button>
+    }}>{copied ? "Link copied" : `Copy ${subject} link`}</button>
     {manualLink && <label className="copy-fallback">
-      <span>Copy this receipt URL</span>
+      <span>Copy this {subject} URL</span>
       <input value={manualLink} readOnly onFocus={event => event.currentTarget.select()} />
     </label>}
   </>;

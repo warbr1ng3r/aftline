@@ -1,19 +1,30 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { CopyLink } from "../receipts/_components/copy-link";
 
 type Side = "UP" | "DOWN";
 
-export function PositionCheck({ market, outcomes }: { market: string; outcomes?: { jupiter: Side; polymarket: Side } }) {
+export function PositionCheck({ market, outcomes, sharedSide, comparisonPath }: {
+  market: string;
+  outcomes?: { jupiter: Side; polymarket: Side };
+  sharedSide?: Side;
+  comparisonPath?: string;
+}) {
   const storageKey = `aftline:forecast-side:${market}`;
-  const [jupiter, setJupiter] = useState<Side>(outcomes && outcomes.jupiter !== outcomes.polymarket ? outcomes.polymarket : "DOWN");
-  const [expanded, setExpanded] = useState(!outcomes);
+  const defaultSide = outcomes && outcomes.jupiter !== outcomes.polymarket ? outcomes.polymarket : "DOWN";
+  const [jupiter, setJupiter] = useState<Side>(sharedSide ?? defaultSide);
+  const [expanded, setExpanded] = useState(Boolean(sharedSide) || !outcomes);
   const [ready, setReady] = useState(false);
   const details = useRef<HTMLDetailsElement>(null);
 
   useEffect(() => {
-    setExpanded(details.current?.open ?? false);
+    setExpanded(Boolean(sharedSide) || (details.current?.open ?? false));
     setReady(true);
+    if (sharedSide) {
+      setJupiter(sharedSide);
+      return;
+    }
     try {
       const saved = sessionStorage.getItem(storageKey);
       if (saved === "UP" || saved === "DOWN") {
@@ -23,7 +34,7 @@ export function PositionCheck({ market, outcomes }: { market: string; outcomes?:
     } catch {
       // The comparison remains available when the browser blocks storage.
     }
-  }, [storageKey]);
+  }, [sharedSide, storageKey]);
 
   function choose(side: Side) {
     setJupiter(side);
@@ -36,6 +47,7 @@ export function PositionCheck({ market, outcomes }: { market: string; outcomes?:
 
   const polymarket = jupiter === "UP" ? "DOWN" : "UP";
   const wins = outcomes && Number(outcomes.jupiter === jupiter) + Number(outcomes.polymarket === polymarket);
+  const sharePath = comparisonPath && `${comparisonPath}${comparisonPath.includes("?") ? "&" : "?"}side=${jupiter}`;
 
   return <details ref={details} className="position-check" open={expanded} suppressHydrationWarning
     onToggle={event => setExpanded(event.currentTarget.open)}>
@@ -52,5 +64,8 @@ export function PositionCheck({ market, outcomes }: { market: string; outcomes?:
       <p>Both pay zero if Jupiter settles <strong>{polymarket}</strong> and Polymarket settles <strong>{jupiter}</strong>.</p>
       {outcomes && <p className="position-result"><strong>{wins} of 2 positions pay out</strong> in the verified result.</p>}
     </div>
+    {sharePath && ready && <div className="receipt-share">
+      <CopyLink key={sharePath} path={sharePath} subject="comparison" />
+    </div>}
   </details>;
 }

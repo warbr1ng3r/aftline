@@ -47,6 +47,59 @@ test("remembers a position across reloads for its own market", async ({ page }) 
   await expect(page.getByRole("button", { name: "Jupiter UP", exact: true })).toHaveAttribute("aria-pressed", "true");
 });
 
+test("shares the chosen sides in the same window with a different browser", async ({ browser, page }) => {
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  const receiver = await browser.newContext({ viewport: { width: 320, height: 800 } });
+  try {
+    await receiver.grantPermissions(["clipboard-read", "clipboard-write"]);
+    const shared = await receiver.newPage();
+    for (const [path, interval, jupiter, polymarket] of [
+      ["/compare", "16:15–16:30", "UP", "DOWN"],
+      ["/compare?example=reverse", "11:30–11:45", "DOWN", "UP"],
+    ]) {
+      await page.goto(path);
+      await page.getByText("Check opposing positions", { exact: true }).click();
+      await page.getByRole("button", { name: `Jupiter ${jupiter}`, exact: true }).click();
+      const copy = page.getByRole("button", { name: "Copy comparison link" });
+      await expect(copy).toBeVisible({ timeout: 3_000 });
+      await copy.click();
+      await expect(page.getByRole("button", { name: "Link copied" })).toBeVisible();
+      const url = new URL(await page.evaluate(() => navigator.clipboard.readText()));
+      expect(url.pathname).toBe("/compare");
+      expect(url.searchParams.get("side")).toBe(jupiter);
+
+      await shared.goto(new URL(path, url).href);
+      await shared.getByText("Check opposing positions", { exact: true }).click();
+      await shared.getByRole("button", { name: `Jupiter ${polymarket}`, exact: true }).click();
+      await expect(shared.getByText("0 of 2 positions pay out")).toBeVisible();
+      await shared.goto(url.href);
+      await expect(shared.getByRole("region", { name: "Matched UTC window" })).toContainText(interval);
+      await expect(shared.getByRole("button", { name: `Jupiter ${jupiter}`, exact: true })).toHaveAttribute("aria-pressed", "true");
+      await expect(shared.getByText(`Your other position is Polymarket ${polymarket}.`)).toBeVisible();
+      await expect(shared.getByText("2 of 2 positions pay out")).toBeVisible();
+      await expect(shared.getByRole("button", { name: /connect wallet/i })).toHaveCount(0);
+      expect(await shared.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+
+      await shared.getByRole("button", { name: "Copy receipt link" }).click();
+      await expect(shared.getByRole("button", { name: "Link copied" })).toBeVisible();
+      expect(await shared.evaluate(() => navigator.clipboard.readText())).toBe(new URL(path, url).href);
+    }
+  } finally {
+    await receiver.close();
+  }
+});
+
+test("shows a manual comparison URL when clipboard access is blocked", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  await page.addInitScript(() => Object.defineProperty(navigator, "clipboard", {
+    value: { writeText: async () => { throw new Error("Clipboard blocked"); } },
+  }));
+  await page.goto("/compare?example=reverse&side=DOWN");
+  await page.getByRole("button", { name: "Copy comparison link" }).click();
+  await expect(page.getByRole("textbox", { name: "Copy this comparison URL" })).toHaveValue(page.url());
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});
+
 test("opens the saved BTC receipt, compares positions, and rejects another market’s transactions", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 800 });
   await page.goto("/");
@@ -91,6 +144,7 @@ test("opens the saved BTC receipt, compares positions, and rejects another marke
 });
 
 test("imports an exact finalized pair from either venue", async ({ page }) => {
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   const polygonMarket = "https://polymarket.com/event/btc-updown-15m-1796324400";
   const jupiterMarket = "https://jup.ag/prediction/BISON-3PZusMsKg8mEYurp3itWMYYe4VE3gdo1V3kg4LBLhrw7";
   await page.goto("/compare");
@@ -102,6 +156,13 @@ test("imports an exact finalized pair from either venue", async ({ page }) => {
   const sol = page.getByRole("region", { name: "Jupiter Forecast" });
   await expect(sol.getByRole("link", { name: "Open market" })).toHaveAttribute("href", jupiterMarket);
   await expect(sol.getByRole("link", { name: "Closing price and outcome transaction" })).toHaveAttribute("href", /\/tx\/5ZRCcX7b/);
+  await page.getByText("Check opposing positions", { exact: true }).click();
+  await page.getByRole("button", { name: "Jupiter UP", exact: true }).click();
+  await page.getByRole("button", { name: "Copy comparison link" }).click();
+  await expect(page.getByRole("button", { name: "Link copied" })).toBeVisible();
+  const shared = new URL(await page.evaluate(() => navigator.clipboard.readText()));
+  expect(shared.searchParams.get("market")).toBe(jupiterMarket);
+  expect(shared.searchParams.get("side")).toBe("UP");
   await page.getByRole("textbox", { name: "Market link" }).fill(jupiterMarket);
   await page.getByRole("button", { name: "Find matching market" }).click();
   await expect(page.getByText("Payouts verified", { exact: true })).toBeVisible();
