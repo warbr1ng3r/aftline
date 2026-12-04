@@ -55,7 +55,9 @@ test("opens only the exact machine-readable proof for saved and imported BTC rec
     await expect(saved.getByRole("link", { name: "Open receipt JSON" }))
       .toHaveAttribute("href", `${exportPath}?${receipts[0].params}`);
 
-    await saved.goto(new URL(imported.path, page.url()).href);
+    const pinned = new URL(imported.path, page.url());
+    pinned.searchParams.set("receipt", imported.params.get("receipt")!);
+    await saved.goto(pinned.href);
     const strip = saved.getByRole("region", { name: "Matched UTC window" });
     await expect(strip.getByRole("button", { name: "Copy receipt link" })).toHaveCount(0, { timeout: 3_000 });
     const canonical = new URLSearchParams({ market: imported.params.get("market")!, recheck: "1",
@@ -63,10 +65,24 @@ test("opens only the exact machine-readable proof for saved and imported BTC rec
     const native = strip.getByRole("link", { name: "Open receipt link", exact: true });
     await expect(native).toHaveAttribute("href", `/compare?${canonical}`);
     await expect(strip.getByRole("link", { name: "Open receipt JSON" })).toBeVisible();
+    const positions = saved.locator(".position-check");
+    const nativeComparison = positions.getByRole("link", { name: "Open comparison link", exact: true });
+    const selected = new URLSearchParams(canonical);
+    selected.set("side", "UP");
+    await expect(nativeComparison).toHaveAttribute("href", `/compare?${selected}`, { timeout: 3_000 });
+    await nativeComparison.focus();
+    await saved.keyboard.press("Enter");
+    await expect(saved).toHaveURL(url => url.searchParams.toString() === selected.toString());
+    await expect(positions.getByRole("button", { name: "Jupiter UP", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await expect(saved.getByLabel("Hypothetical position payouts").locator("dt")).toHaveText(["Jupiter Forecast UP", "Polymarket DOWN"]);
+    await expect(saved.getByText("1 of 2 positions pay out")).toBeVisible();
     await native.focus();
     await saved.keyboard.press("Enter");
     await expect(saved).toHaveURL(url => url.searchParams.toString() === canonical.toString());
     await expect(saved.getByText("Matches finalized payout")).toHaveCount(2);
+    await positions.getByText("Check opposing positions", { exact: true }).click();
+    await expect(positions.getByRole("button", { name: "Jupiter DOWN", exact: true })).toBeVisible();
+    await expect(nativeComparison).toHaveCount(0);
     expect(await saved.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   } finally {
     await receiver.close();
