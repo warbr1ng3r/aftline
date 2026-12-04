@@ -3,6 +3,7 @@ import {
   type Blockhash,
   type Signature,
   SOLANA_ERROR__JSON_RPC__SERVER_ERROR_MIN_CONTEXT_SLOT_NOT_REACHED,
+  SOLANA_ERROR__RPC__TRANSPORT_HTTP_ERROR,
   assertIsFullySignedTransaction,
   getCompiledTransactionMessageDecoder,
   getPublicKeyFromAddress,
@@ -323,6 +324,15 @@ async function readFinalizedReceipt(id: Signature): Promise<PublicProof | null> 
   return receipt;
 }
 
+function receiptReadUnavailable(error: unknown) {
+  if (error instanceof ReviewError) return error.status >= 500 && error.retryAfter === undefined;
+  if (isSolanaError(error, SOLANA_ERROR__RPC__TRANSPORT_HTTP_ERROR)) {
+    return error.context.statusCode >= 500 || error.context.statusCode === 408;
+  }
+  return (error instanceof DOMException && error.name === "TimeoutError") ||
+    (error instanceof TypeError && error.message === "fetch failed");
+}
+
 export async function findMarketReceipt(address: Address): Promise<string | null> {
   for (const id of recentProofs.keys()) {
     const proof = getRecentProof(id);
@@ -339,14 +349,24 @@ export async function findMarketReceipt(address: Address): Promise<string | null
   const successful = recent.filter(entry => entry.err === null);
   const withMemo = successful.find(entry => entry.memo?.includes(BLOCK_MEMO_PREFIX) || entry.memo?.includes(SOURCE_MEMO_PREFIX));
   const candidates = withMemo ? [withMemo, ...successful.filter(entry => entry.signature !== withMemo.signature)] : successful;
+  const deadline = Date.now() + 10_000;
+  let incomplete = false;
   for (const candidate of candidates.slice(0, 6)) {
+    if (Date.now() >= deadline) {
+      incomplete = true;
+      break;
+    }
     try {
       const receipt = await getReceipt(candidate.signature);
-      if (receipt?.market.address === address) return candidate.signature;
+      if (!receipt) incomplete = true;
+      else if (receipt.market.address === address) return candidate.signature;
     } catch (error) {
-      if (!(error instanceof ReviewError) || error.status !== 422) throw error;
+      if (error instanceof ReviewError && error.status === 422) continue;
+      if (!receiptReadUnavailable(error)) throw error;
+      incomplete = true;
     }
   }
+  if (incomplete) throw new ReviewError(503, "Some settlement transactions could not be verified. Try again shortly.");
   return null;
 }
 

@@ -47,6 +47,7 @@ async function setup(t: TestContext) {
     failed: false,
     sendResponseLost: false,
     receiptRpcUnavailable: false,
+    unavailableReceiptSignature: undefined as string | undefined,
     receiptRetryAfter: undefined as string | undefined,
     receiptReads: [] as string[],
     beforeReceiptRead: undefined as ((signature: string) => Promise<void>) | undefined,
@@ -170,7 +171,9 @@ async function setup(t: TestContext) {
         if (state.receiptRetryAfter !== undefined) {
           return new Response(null, { status: 429, headers: { "Retry-After": state.receiptRetryAfter } });
         }
-        if (state.receiptRpcUnavailable) return new Response(null, { status: 503 });
+        if (state.receiptRpcUnavailable || state.unavailableReceiptSignature === params[0]) {
+          return new Response(null, { status: 503 });
+        }
         if (params[0] === unrelatedSignature) {
           assert.equal(params[1].maxSupportedTransactionVersion, 1);
           result = { slot: context.slot + 1, version: 1, meta: { err: null }, transaction: ["", "base64"] };
@@ -424,4 +427,71 @@ test("finds the settlement in market history after a newer version 1 transaction
   state.resolved = true;
   state.winningSide = 2;
   assert.equal(await findMarketReceipt(market), state.transactionId);
+});
+
+test("finds a verified older receipt when a newer transaction cannot be read", async t => {
+  const { market, signed, state } = await setup(t);
+  state.signedTx = await signed("NO");
+  state.finalized = true;
+  state.resolved = true;
+  state.winningSide = 2;
+  state.unavailableReceiptSignature = unrelatedSignature;
+
+  assert.equal(await findMarketReceipt(market), state.transactionId);
+  assert.deepEqual(state.receiptReads, [unrelatedSignature, state.transactionId]);
+});
+
+test("reports incomplete receipt history when no candidate can be verified", async t => {
+  const { market, signed, state } = await setup(t);
+  state.signedTx = await signed("NO");
+  state.resolved = true;
+  state.winningSide = 2;
+  state.unavailableReceiptSignature = unrelatedSignature;
+
+  await assert.rejects(findMarketReceipt(market), { status: 503 });
+  assert.deepEqual(state.receiptReads, [unrelatedSignature, state.transactionId]);
+
+  state.unavailableReceiptSignature = undefined;
+  await assert.rejects(findMarketReceipt(market), { status: 503 });
+
+  state.finalized = true;
+  state.witnessAvailable = false;
+  assert.equal(await findMarketReceipt(market), state.transactionId);
+  const signedReceipt = await getReceipt(state.transactionId);
+  assert.equal(signedReceipt?.kind, "block");
+  assert.equal(signedReceipt.sourceCheck, "unavailable");
+
+  state.witnessAvailable = true;
+  state.winningSide = 1;
+  assert.equal(await findMarketReceipt(market), null);
+  await assert.rejects(getReceipt(state.transactionId), /does not record this outcome/);
+});
+
+test("preserves Retry-After without reading another candidate on the throttled devnet RPC", async t => {
+  const { market, signed, state } = await setup(t);
+  state.signedTx = await signed("NO");
+  state.finalized = true;
+  state.resolved = true;
+  state.winningSide = 2;
+  state.receiptRetryAfter = "10";
+
+  await assert.rejects(findMarketReceipt(market), { status: 503, retryAfter: 10 });
+  assert.deepEqual(state.receiptReads, [unrelatedSignature]);
+});
+
+test("stops starting receipt reads after a slow RPC exhausts the search budget", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const { market, signed, state } = await setup(t);
+  state.signedTx = await signed("NO");
+  state.finalized = true;
+  state.resolved = true;
+  state.winningSide = 2;
+  state.beforeReceiptRead = async id => {
+    if (id !== unrelatedSignature) return;
+    t.mock.timers.tick(10_000);
+    throw new DOMException("The operation timed out", "TimeoutError");
+  };
+
+  await assert.rejects(findMarketReceipt(market), { status: 503 });
+  assert.deepEqual(state.receiptReads, [unrelatedSignature]);
 });
