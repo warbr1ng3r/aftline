@@ -61,6 +61,7 @@ async function setup(t: TestContext) {
     sendResponseLost: false,
     historyThrottle: [] as string[],
     historyReads: 0,
+    auditTransactions: new Map<string, { signature?: string; slot?: number; side?: Side }>(),
     receiptRpcUnavailable: false,
     unavailableReceiptSignature: undefined as string | undefined,
     receiptRetryAfter: undefined as string | undefined,
@@ -176,16 +177,17 @@ async function setup(t: TestContext) {
         break;
       case "getTransaction":
         if (params[1].encoding === "jsonParsed") {
-          if (params[0] === unrelatedSignature) return new Response(null, { status: 503 });
+          const override = state.auditTransactions.get(params[0]);
+          if (params[0] === unrelatedSignature && !override) return new Response(null, { status: 503 });
           result = state.finalized ? {
-            slot: state.settlementSlot,
+            slot: override?.slot ?? state.settlementSlot,
             version: "legacy",
             meta: { err: null },
-            transaction: { message: {
+            transaction: { signatures: [override?.signature ?? params[0]], message: {
               accountKeys: [{ pubkey: payer.address, signer: true }],
               instructions: [
                 { programId: PREDICT_PROGRAM, accounts: [payer.address, market], data: getBase58Decoder().decode(
-                  getResolveMarketInstructionDataEncoder().encode({ winningSide: Side.No }),
+                  getResolveMarketInstructionDataEncoder().encode({ winningSide: override?.side ?? Side.No }),
                 ) },
                 { programId: MEMO_PROGRAM, program: "spl-memo", parsed: evidenceMemo(snapshot) },
               ],
@@ -443,6 +445,41 @@ test("audits a finalized resolver even when another market transaction is unavai
 
   state.finalized = false;
   assert.deepEqual((await auditMarket(market)).audit?.transaction, { status: "unavailable" });
+});
+
+test("audits only the resolver with the exact signature from market history", async t => {
+  const { market, signed, state } = await setup(t);
+  await signed("NO");
+  state.resolved = true;
+  state.winningSide = 2;
+  state.finalized = true;
+  state.auditTransactions.set(unrelatedSignature, { signature: state.transactionId, slot: context.slot + 1 });
+
+  const { audit } = await auditMarket(market);
+  assert.equal(audit?.source.status, "matches");
+  assert.equal(audit.transaction.status, "found");
+  assert.equal(audit.transaction.transaction.signature, state.transactionId);
+  assert.equal(audit.transaction.transaction.url, `https://explorer.solana.com/tx/${state.transactionId}?cluster=devnet`);
+
+  state.auditTransactions.set(state.transactionId, { side: Side.Yes });
+  assert.deepEqual((await auditMarket(market)).audit?.transaction, { status: "unavailable" });
+});
+
+test("treats a wrong resolver slot as unavailable and a genuine different outcome as no match", async t => {
+  const { market, signed, state } = await setup(t);
+  await signed("NO");
+  state.resolved = true;
+  state.winningSide = 2;
+  state.finalized = true;
+  state.auditTransactions.set(unrelatedSignature, { slot: context.slot + 1, side: Side.Yes });
+  state.auditTransactions.set(state.transactionId, { slot: state.settlementSlot - 1 });
+
+  const { audit } = await auditMarket(market);
+  assert.equal(audit?.source.status, "matches");
+  assert.deepEqual(audit.transaction, { status: "unavailable" });
+
+  state.auditTransactions.set(state.transactionId, { side: Side.Yes });
+  assert.deepEqual((await auditMarket(market)).audit?.transaction, { status: "not-found" });
 });
 
 test("serves a verified receipt to another reader during a temporary RPC outage", async t => {

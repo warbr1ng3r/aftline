@@ -70,8 +70,9 @@ async function findResolution(market: MarketSnapshot, recordedSide: Outcome): Pr
       commitment: "finalized", encoding: "jsonParsed", maxSupportedTransactionVersion: 1,
     }))));
     for (const [index, candidate] of results.entries()) {
+      const { signature, slot } = batch[index];
       const result = candidate.status === "fulfilled" ? candidate.value : null;
-      if (!result?.meta) {
+      if (!result?.meta || result.transaction?.signatures?.[0] !== signature || result.slot !== slot) {
         incompleteHistory = true;
         continue;
       }
@@ -93,7 +94,6 @@ async function findResolution(market: MarketSnapshot, recordedSide: Outcome): Pr
           ("program" in instruction && instruction.program === "spl-memo"));
       const snapshot = memos.flatMap(instruction => "parsed" in instruction && typeof instruction.parsed === "string" &&
         instruction.programId === MEMO_PROGRAM && isEvidenceMemo(instruction.parsed) ? [instruction.parsed] : []);
-      const signature = batch[index].signature;
       return {
         status: "found",
         transaction: {
