@@ -301,6 +301,14 @@ async function replayClosedJupiterHistory(pair: JupiterPair, snapshot: ClosedJup
   }, "Solana");
 }
 
+export function checkJupiterSettlement(snapshot: JupiterSnapshot) {
+  if (snapshot.settledSlot !== 0n) return true;
+  if (snapshot.settlementRetryAfter !== undefined && Date.now() >= snapshot.closesAt * 1_000) {
+    throw new ReviewError(503, "The finalized Jupiter Forecast payout is temporarily unavailable.", snapshot.settlementRetryAfter);
+  }
+  return false;
+}
+
 export async function replayJupiter(pair: JupiterPair, settlement?: string, journal?: {
   openingTransaction: string;
   settlementTransaction: string;
@@ -318,7 +326,7 @@ export async function replayJupiter(pair: JupiterPair, settlement?: string, jour
   // The account check still takes precedence if the opening read fails first.
   void pinnedOpening?.catch(() => undefined);
   const market = await marketRead;
-  if (market.settledSlot === 0n) return null;
+  if (!checkJupiterSettlement(market)) return null;
   if ("compactedSlot" in market && supplied === undefined && journal === undefined) {
     return replayClosedJupiterHistory(pair, market);
   }

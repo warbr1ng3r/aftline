@@ -136,7 +136,7 @@ function readBigIntLE(bytes: Buffer) {
 }
 
 type JupiterMarketSnapshot = { market: Address; contextSlot: bigint | undefined; opensAt: number; closesAt: number } & (
-  { open: bigint; close: bigint; settledSlot: bigint; upBps: number } |
+  { open: bigint; close: bigint; settledSlot: bigint; upBps: number; settlementRetryAfter?: number } |
   { contextSlot: bigint; compactedSlot: bigint; compactedAt: bigint; settledSlot?: never }
 );
 
@@ -149,10 +149,14 @@ export async function readJupiterMarket(market: Address, { minContextSlot, prefe
   minContextSlot?: bigint;
   preferSettled?: boolean;
 } = {}) {
-  return fromRpc(solanaRpcs, async (rpc): Promise<JupiterMarketSnapshot> => {
+  let retryAfter: number | undefined;
+  const snapshot = await fromRpc(solanaRpcs, async (rpc): Promise<JupiterMarketSnapshot> => {
     const { value: account, context } = await rpc.getAccountInfo(market, {
       commitment: "finalized", encoding: "base64", minContextSlot,
-    }).send(rpcRequest());
+    }).send(rpcRequest()).catch(error => {
+      if (preferSettled) retryAfter = strongestRpcRetryAfter(retryAfter, error);
+      throw error;
+    });
     if (!account || (minContextSlot !== undefined && (typeof context?.slot !== "bigint" || context.slot < minContextSlot))) {
       throw new ReviewError(503, "The market is not available at finalized commitment.");
     }
@@ -210,6 +214,8 @@ export async function readJupiterMarket(market: Address, { minContextSlot, prefe
       upBps: data.readUInt16LE(592),
     };
   }, "Solana", account => preferSettled && account.settledSlot === 0n);
+  return snapshot.settledSlot === 0n && retryAfter !== undefined
+    ? { ...snapshot, settlementRetryAfter: retryAfter } : snapshot;
 }
 
 async function catalogCandidates(opensAt: number, upcoming: boolean): Promise<Address[]> {

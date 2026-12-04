@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { setImmediate } from "node:timers/promises";
 import test from "node:test";
+import { address } from "@solana/kit";
 import { GET } from "../app/api/forecast/receipt/route";
-import { replayPinnedPolymarketForCompare } from "../lib/forecast-receipt";
+import { replayJupiter, replayPinnedPolymarketForCompare } from "../lib/forecast-receipt";
 import fixture from "./fixtures/forecast-receipt-concurrency.json" with { type: "json" };
 
 // Finalized records from the December 4 06:30–06:45 UTC live check, limited to verifier fields.
@@ -154,6 +155,90 @@ test("reuses a finalized Jupiter snapshot only if it covers the pinned closing s
   assert.equal(unpublished.status, 202);
   assert.deepEqual(await unpublished.json(), { status: "pending" });
   assert.deepEqual(requests.map(({ method }) => method), ["getAccountInfo", "getAccountInfo"]);
+});
+
+test("keeps Jupiter settlement backoff only on an exhausted closed-window read", async t => {
+  const { window, jupiter } = fixture.receipt;
+  const pair = { ...window, jupiter: { market: address(jupiter.market) } };
+  const account = records.get(captureKey("getAccountInfo", jupiter.market));
+  assert(account && typeof account === "object" && "context" in account && account.value);
+  const bytes = Buffer.from(account.value.data[0], "base64");
+  bytes.fill(0, 86, 102);
+  bytes.fill(0, 592, 602);
+  const pending = { ...account, value: { ...account.value, data: [bytes.toString("base64"), "base64"] } };
+  const primary = "solana-rpc.publicnode.com", reserve = "api.mainnet-beta.solana.com";
+  const requests: string[] = [];
+  let backup: "pending" | "settled" | 429 | 503 = 429;
+  let hint = "45";
+  let now = window.closesAt + 120;
+  t.mock.method(Date, "now", () => now * 1_000);
+  t.mock.method(globalThis, "fetch", async (input: unknown, options?: RequestInit) => {
+    const { hostname } = new URL(String(input));
+    const { id, method, params } = JSON.parse(String(options?.body));
+    requests.push(`${method} ${hostname}`);
+    const reply = (result: unknown) => Response.json({ jsonrpc: "2.0", id, result });
+    if (method === "getAccountInfo") {
+      assert.equal(params[0], jupiter.market);
+      if (hostname === primary || backup === "pending") return reply(pending);
+      if (backup === "settled") return reply(account);
+      return new Response(null, { status: backup, headers: { "Retry-After": hint } });
+    }
+    const result = records.get(captureKey(method, params[0]));
+    assert.notEqual(result, undefined, `Unexpected ${method} read`);
+    return reply(result);
+  });
+  const verify = () => GET(new Request(url));
+  const accountReads = [`getAccountInfo ${primary}`, `getAccountInfo ${reserve}`];
+
+  await t.test("live comparison replay", async () => {
+    for (const status of [429, 503] as const) {
+      backup = status;
+      requests.length = 0;
+      await assert.rejects(replayJupiter(pair), { status: 503, retryAfter: 45 });
+      assert.deepEqual(requests, accountReads);
+    }
+  });
+
+  await t.test("pinned JSON verification", async () => {
+    for (const status of [429, 503] as const) {
+      backup = status;
+      requests.length = 0;
+      const response = await verify();
+      assert.equal(response.status, 503);
+      assert.equal(response.headers.get("Retry-After"), "45");
+      assert.deepEqual(Object.keys(await response.json()), ["error"]);
+      assert.deepEqual(requests, accountReads);
+    }
+  });
+
+  for (const [time, status, header] of [
+    [window.closesAt - 1, 429, "45"], [window.closesAt + 120, "pending", "45"], [window.closesAt + 120, 503, "invalid"],
+  ] as const) {
+    now = time;
+    backup = status;
+    hint = header;
+    requests.length = 0;
+    assert.equal(await replayJupiter(pair), null);
+    const response = await verify();
+    assert.equal(response.status, 202);
+    assert.equal(response.headers.get("Retry-After"), null);
+    assert.deepEqual(await response.json(), { status: "pending" });
+    assert.deepEqual(requests, [...accountReads, ...accountReads]);
+  }
+
+  backup = "settled";
+  const recovered = await verify();
+  assert.equal(recovered.status, 200);
+  assert.equal(recovered.headers.get("Retry-After"), null);
+  assert.deepEqual(await recovered.json(), fixture.receipt);
+
+  backup = 429;
+  hint = "45";
+  requests.length = 0;
+  await assert.rejects(replayJupiter(pair, fixture.foreignClose), {
+    status: 422, message: "This transaction belongs to a different Jupiter Forecast market.",
+  });
+  assert.deepEqual(requests, [`getTransaction ${primary}`]);
 });
 
 test("preserves Polygon retry hints on an unavailable receipt and report-only recovery", async t => {
