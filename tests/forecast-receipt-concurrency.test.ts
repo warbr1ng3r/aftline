@@ -89,6 +89,73 @@ test("shares identical in-flight receipt verification and independently checks a
   assert.equal(rejectedMarket.status, 422);
 });
 
+test("reuses a finalized Jupiter snapshot only if it covers the pinned closing slot", async t => {
+  const close = records.get(captureKey("getTransaction", closing));
+  assert(close && typeof close === "object" && "slot" in close && typeof close.slot === "number");
+  const closeSlot = close.slot;
+  const account = records.get(captureKey("getAccountInfo", fixture.receipt.jupiter.market));
+  assert(account && typeof account === "object" && "context" in account && account.context && account.value);
+  const { context, value } = account;
+  assert(context.slot > closeSlot);
+  const bytes = Buffer.from(value.data[0], "base64");
+  bytes.writeBigUInt64LE(0n, 594);
+  const unsettled = { ...value, data: [bytes.toString("base64"), "base64"] };
+  let now = fixture.receipt.window.closesAt + 120;
+  let settled = true;
+  let observedSlot: number | undefined = context.slot;
+  let boundedSlot = context.slot;
+  const requests: { method: string; minContextSlot?: number }[] = [];
+  t.mock.method(Date, "now", () => now * 1_000);
+  t.mock.method(globalThis, "fetch", async (_input: unknown, options?: RequestInit) => {
+    const { id, method, params } = JSON.parse(String(options?.body));
+    const minContextSlot = method === "getAccountInfo" ? params[1]?.minContextSlot : undefined;
+    requests.push({ method, minContextSlot });
+    const result = method === "getAccountInfo"
+      ? { context: { slot: minContextSlot === undefined ? observedSlot : boundedSlot }, value: settled ? value : unsettled }
+      : records.get(captureKey(method, params[0]));
+    assert.notEqual(result, undefined, `Unexpected ${method} read`);
+    return Response.json({ jsonrpc: "2.0", id, result });
+  });
+  const accountMinimums = () => requests.filter(({ method }) => method === "getAccountInfo").map(({ minContextSlot }) => minContextSlot);
+  const verify = async (minimums: (number | undefined)[]) => {
+    requests.length = 0;
+    const response = await GET(new Request(url));
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), fixture.receipt);
+    assert.deepEqual(accountMinimums(), minimums);
+  };
+
+  await verify([undefined]);
+  observedSlot = closeSlot;
+  await verify([undefined]);
+  observedSlot = closeSlot - 1;
+  await verify([undefined, closeSlot]);
+  observedSlot = undefined;
+  await verify([undefined, closeSlot]);
+
+  boundedSlot = closeSlot - 1;
+  requests.length = 0;
+  const stale = await GET(new Request(url));
+  assert.equal(stale.status, 503);
+  assert.deepEqual(Object.keys(await stale.json()), ["error"]);
+  assert.deepEqual(accountMinimums(), [undefined, closeSlot, closeSlot]);
+
+  now = fixture.receipt.window.closesAt - 1;
+  requests.length = 0;
+  const pending = await GET(new Request(url));
+  assert.equal(pending.status, 202);
+  assert.deepEqual(await pending.json(), { status: "pending" });
+  assert.deepEqual(requests.map(({ method }) => method), ["getAccountInfo"]);
+
+  now = fixture.receipt.window.closesAt + 120;
+  settled = false;
+  requests.length = 0;
+  const unpublished = await GET(new Request(url));
+  assert.equal(unpublished.status, 202);
+  assert.deepEqual(await unpublished.json(), { status: "pending" });
+  assert.deepEqual(requests.map(({ method }) => method), ["getAccountInfo", "getAccountInfo"]);
+});
+
 test("preserves Polygon retry hints on an unavailable receipt and report-only recovery", async t => {
   t.mock.method(Date, "now", () => (fixture.receipt.window.closesAt + 120) * 1_000);
   const [,, report, payout] = pins;

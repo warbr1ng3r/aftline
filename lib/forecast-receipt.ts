@@ -211,12 +211,15 @@ async function findJupiterTransactions(pair: JupiterPair, closeSlot: bigint) {
 export async function replayJupiter(pair: JupiterPair, settlement?: string, journal?: {
   openingTransaction: string;
   settlementTransaction: string;
-}) {
+}, snapshot?: Awaited<ReturnType<typeof readJupiterMarket>>) {
   const { jupiter, opensAt, closesAt } = pair;
   const knownSettlement = settlement ?? journal?.settlementTransaction;
   const supplied = knownSettlement === undefined ? undefined : await solanaTransaction(knownSettlement);
   if (supplied) oraclePrice(supplied, jupiter.market, closesAt, closeInstruction);
-  const marketRead = readJupiterMarket(jupiter.market, { minContextSlot: supplied?.slot, preferSettled: true });
+  const coversClosingSlot = supplied && snapshot?.market === jupiter.market &&
+    typeof snapshot.contextSlot === "bigint" && snapshot.contextSlot >= supplied.slot;
+  const marketRead = coversClosingSlot ? snapshot :
+    readJupiterMarket(jupiter.market, { minContextSlot: supplied?.slot, preferSettled: true });
   const pinnedOpening = settlement === undefined && journal && supplied
     ? solanaTransaction(journal.openingTransaction, { preferredRpc: supplied.rpc }) : undefined;
   // The account check still takes precedence if the opening read fails first.

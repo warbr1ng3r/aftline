@@ -26,11 +26,12 @@ function venueReceipt(evidence: NonNullable<Awaited<ReturnType<typeof replayJupi
 }
 
 async function verifyReceipt(market: Address, receipt: NonNullable<ReturnType<typeof readSharedReceipt>>) {
-  const { opensAt, closesAt, settledSlot } = await readJupiterMarket(market, { preferSettled: true });
+  const snapshot = await readJupiterMarket(market, { preferSettled: true });
+  const { opensAt, closesAt, settledSlot } = snapshot;
   if (Date.now() < closesAt * 1_000 || settledSlot === 0n) return null;
   const window = { opensAt, closesAt };
   const [jupiter, { polymarket: { condition, slug }, evidence: polymarket }] = await Promise.all([
-    replayJupiter({ ...window, jupiter: { market } }, undefined, receipt.jupiter),
+    replayJupiter({ ...window, jupiter: { market } }, undefined, receipt.jupiter, snapshot),
     replayPinnedPolymarket(window, receipt.payout, receipt.report),
   ]);
   if (!jupiter || !polymarket) return null;

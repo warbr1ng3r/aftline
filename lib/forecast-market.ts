@@ -174,7 +174,7 @@ export async function readJupiterMarket(market: Address, { minContextSlot, prefe
       throw new ReviewError(503, "The finalized Jupiter account data is incomplete.");
     }
     return {
-      opensAt, closesAt,
+      market, contextSlot: context?.slot, opensAt, closesAt,
       open: readBigIntLE(data.subarray(70, 86)),
       close: readBigIntLE(data.subarray(86, 102)),
       settledSlot: data.readBigUInt64LE(594),
