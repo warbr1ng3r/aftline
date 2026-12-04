@@ -169,6 +169,7 @@ type PolygonLog = {
 type PolygonReceipt = { transactionHash: string; status: string; blockNumber: string; blockHash: string; logs: PolygonLog[] };
 type PolygonBlock = { number: string; hash: string; transactions: string[] };
 type PolygonFinality = { url: string; height: bigint };
+type PolymarketPair = Pick<ForecastPair, "opensAt" | "closesAt" | "polymarket">;
 
 async function polygonRequest<T>(url: string, method: string, params: unknown[]) {
   const response = await fetch(url, {
@@ -194,8 +195,12 @@ async function polygonReceipt(id: string) {
   return receipt;
 }
 
+function polygonEvents(receipt: PolygonReceipt, contract: string, event: string) {
+  return receipt.logs.filter(log => log.address.toLowerCase() === contract && log.topics[0] === event && !log.removed);
+}
+
 function polygonEvent(receipt: PolygonReceipt, contract: string, event: string, condition: string) {
-  const logs = receipt.logs.filter(log => log.address.toLowerCase() === contract && log.topics[0] === event && !log.removed);
+  const logs = polygonEvents(receipt, contract, event);
   const matches = logs.filter(log => log.topics[1] === condition);
   requireProof(matches.length > 0, logs.length ? "This transaction belongs to a different Polymarket condition." :
     "The transaction does not contain the expected Polymarket event.");
@@ -291,7 +296,7 @@ async function polygonPayout(condition: string, head: bigint) {
   return polygonReceipt(payoutId);
 }
 
-export async function verifyPolymarketWindow(pair: ForecastPair) {
+export async function verifyPolymarketWindow(pair: PolymarketPair) {
   const window = await polygonRpc<string>("eth_call", [
     { to: polygonReporter, data: `0x310e8bae${pair.polymarket.condition.slice(2)}` }, "finalized",
   ]);
@@ -301,15 +306,48 @@ export async function verifyPolymarketWindow(pair: ForecastPair) {
   "The Polygon reporter is not bound to this BTC window and calculation.");
 }
 
-export async function replayPolymarket(pair: ForecastPair, transaction?: string, reportTransaction?: string) {
-  const { polymarket, opensAt, closesAt } = pair;
+async function suppliedPolygonReceipt(transaction: string) {
+  requireProof(/^0x[0-9a-f]{64}$/i.test(transaction), "Enter a valid Polygon transaction hash.");
+  return polygonReceipt(transaction.toLowerCase());
+}
+
+export async function replayPolymarket(pair: PolymarketPair, transaction?: string, reportTransaction?: string) {
+  const supplied = transaction === undefined ? undefined : await suppliedPolygonReceipt(transaction);
+  return replayPolymarketReceipt(pair, reportTransaction, supplied);
+}
+
+type PolygonWindow = Pick<PolymarketPair, "opensAt" | "closesAt">;
+
+function polygonQuestion({ opensAt, closesAt }: PolygonWindow) {
+  return polygonRpc<string>("eth_call", [
+    { to: polygonReporter, data: `0xefbcb9d5${polygonAsset}${(closesAt - opensAt).toString(16).padStart(64, "0")}${opensAt.toString(16).padStart(64, "0")}` },
+    "finalized",
+  ]);
+}
+
+export async function replayPinnedPolymarket(window: PolygonWindow,
+  transaction: string, reportTransaction: string) {
+  const [payout, report, question] = await Promise.all([
+    suppliedPolygonReceipt(transaction), suppliedPolygonReceipt(reportTransaction), polygonQuestion(window),
+  ]);
+  // Both transactions can batch unrelated markets. Bind the report to this exact Chainlink question first.
+  const reports = polygonEvents(report, polygonReporter, reportTopic).filter(log => log.topics[2] === question);
+  requireProof(reports.length > 0, "The Polygon price report is for a different question.");
+  requireProof(reports.length === 1, "The Polymarket event could not be identified unambiguously.");
+  const condition = reports[0].topics[1];
+  const payoutLog = polygonEvent(payout, polygonBinary, payoutTopic, condition);
+  requireProof(/^0x01[0-9a-f]{32}0{30}$/.test(condition) && reports[0].transactionHash === report.transactionHash &&
+    payoutLog.transactionHash === payout.transactionHash,
+    "The transaction does not contain a valid Polymarket condition.");
+  const polymarket = { condition, slug: `btc-updown-15m-${window.opensAt}` };
+  return { polymarket, evidence: await replayPolymarketReceipt({ ...window, polymarket }, undefined, payout, { report, question }) };
+}
+
+async function replayPolymarketReceipt(pair: PolymarketPair, reportTransaction?: string, supplied?: PolygonReceipt,
+  pinned?: { report: PolygonReceipt; question: string }) {
+  const { polymarket } = pair;
   const { condition } = polymarket;
-  let supplied: PolygonReceipt | undefined;
-  if (transaction !== undefined) {
-    requireProof(/^0x[0-9a-f]{64}$/i.test(transaction), "Enter a valid Polygon transaction hash.");
-    supplied = await polygonReceipt(transaction.toLowerCase());
-    polygonEvent(supplied, polygonBinary, payoutTopic, condition);
-  }
+  if (supplied) polygonEvent(supplied, polygonBinary, payoutTopic, condition);
   let head = await finalizedPolygonHead(supplied && BigInt(supplied.blockNumber));
   const payout = supplied ?? await polygonPayout(condition, head.height);
   if (!payout) return null;
@@ -320,14 +358,12 @@ export async function replayPolymarket(pair: ForecastPair, transaction?: string,
     requireProof(/^0x[0-9a-f]{64}$/i.test(reportTransaction), "Enter a valid Polygon report transaction hash.");
   }
   const [reportId, , question] = await Promise.all([
-    reportTransaction?.toLowerCase() ?? findPolygonEvent(polygonReporter, reportTopic, condition, payoutBlock - 128n, payoutBlock),
+    pinned?.report.transactionHash ?? reportTransaction?.toLowerCase() ??
+      findPolygonEvent(polygonReporter, reportTopic, condition, payoutBlock - 128n, payoutBlock),
     verifyPolymarketWindow(pair),
-    polygonRpc<string>("eth_call", [
-      { to: polygonReporter, data: `0xefbcb9d5${polygonAsset}${(closesAt - opensAt).toString(16).padStart(64, "0")}${opensAt.toString(16).padStart(64, "0")}` },
-      "finalized",
-    ]),
+    pinned?.question ?? polygonQuestion(pair),
   ]);
-  const report = await polygonReceipt(reportId);
+  const report = pinned?.report ?? await polygonReceipt(reportId);
   const source = polygonEvent(report, polygonReporter, reportTopic, condition);
   requireProof(source.topics[2] === question, "The Polygon price report is for a different question.");
   const [open, close, reportedPayout] = words(source.data, 3);

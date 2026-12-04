@@ -23,6 +23,12 @@ export type ForecastPair = {
   polymarket: { condition: string; slug: string };
 };
 
+export class PolymarketCatalogUnavailable extends ReviewError {
+  constructor(public readonly opensAt: number) {
+    super(503, "The Polymarket catalog is temporarily unavailable.");
+  }
+}
+
 export const forecastExample = {
   opensAt: 1796314500,
   closesAt: 1796315400,
@@ -200,7 +206,7 @@ async function readPolymarket(opensAt: number) {
     cache: "no-store", signal: AbortSignal.timeout(8_000),
   }).catch(() => null);
   if (response?.status === 404) throw missingMarket(opensAt, "Polymarket has no BTC 15-minute market for this exact window yet.");
-  if (!response?.ok) throw new ReviewError(503, "The Polymarket catalog is temporarily unavailable.");
+  if (!response?.ok) throw new PolymarketCatalogUnavailable(opensAt);
   const market = await response.json() as {
     slug?: string; conditionId?: string; eventStartTime?: string; endDate?: string;
     resolutionSource?: string; outcomes?: string;

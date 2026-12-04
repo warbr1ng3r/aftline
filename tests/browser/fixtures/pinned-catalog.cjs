@@ -1,0 +1,41 @@
+const { readFileSync } = require("node:fs");
+
+const modeFile = process.env.AFTLINE_TEST_PINNED_CATALOG_MODE_FILE;
+const checkout = globalThis.fetch;
+const actualClock = Date.now;
+const slug = "btc-updown-15m-1796358600";
+const condition = "0x01c20675ce6dc2883d27085e44ffa8966b000000000000000000000000000000";
+const payout = "0x08a31067eb64de205fefdbae9069c64c1112bf405ec69edf9daf17692d2149cc";
+const polygonHosts = new Set(["polygon.drpc.org", "polygon-bor-rpc.publicnode.com"]);
+const polygonBinary = "0x1000008dd9001b968442c1000017eae6e0da00ba";
+const payoutTopic = "0xe560c1a2847d4cf2e66de11fe592605556989449f38cc3ab96e2e287daa68caa";
+
+const readMode = () => readFileSync(modeFile, "utf8");
+Date.now = () => readMode() === "before-close" ? 1796358660 * 1_000 : actualClock();
+
+globalThis.fetch = async (input, options) => {
+  const { hostname, pathname } = new URL(input.url ?? input);
+  const mode = readMode();
+  if (hostname === "gamma-api.polymarket.com") {
+    if (mode === "healthy") return checkout(input, options);
+    if (mode === "conflict" && pathname === `/markets/slug/${slug}`) {
+      return Response.json({
+        slug, conditionId: condition,
+        eventStartTime: "2026-12-04T04:30:01Z", endDate: "2026-12-04T04:45:00Z",
+        resolutionSource: "https://data.chain.link/streams/btc-usd-twap-60s-streams", outcomes: '["Up","Down"]',
+      });
+    }
+    return new Response(null, { status: 503 });
+  }
+  if (hostname === "data-api.polymarket.com") return new Response(null, { status: 503 });
+  if (!polygonHosts.has(hostname)) return checkout(input, options);
+  const { method, params } = JSON.parse(String(options?.body));
+  if (method === "eth_getLogs") return new Response(null, { status: 503 });
+  const response = await checkout(input, options);
+  if (mode !== "ambiguous" || method !== "eth_getTransactionReceipt" || params[0] !== payout || !response.ok) return response;
+  const body = await response.json();
+  const event = body.result?.logs.find(log => log.address.toLowerCase() === polygonBinary && log.topics[0] === payoutTopic &&
+    log.topics[1] === condition);
+  if (event) body.result.logs.push(event);
+  return Response.json(body);
+};

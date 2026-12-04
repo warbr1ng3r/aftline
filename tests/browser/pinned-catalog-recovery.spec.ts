@@ -1,0 +1,101 @@
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { expect, test as browserTest } from "@playwright/test";
+
+const market = "https://jup.ag/prediction/BISON-7VcbRw6Mcovd5vMsK1NChu2jeDXqX125uMQGe5u1TwY8";
+const opening = "4r4VDdZkKBJ3w5Cde4qvCuWQQiB4eCqL9ntyMsD963iVtitERh8aLWkzJp2QWTPF8ieq7Z5FPMZPEW96TnnK7iSi";
+const closing = "2GhhbJreGsXqA1GBULYMeHcA9BcNFT3d4Wc5Pn2sGmQrFXsHdq3ufpVPLxt7bDYFSi2mXaKDQxbdXw2wB2VbNd4U";
+const report = "0x059c515a50754e86046d04ffe5c3a484743647bcc19d90919876a9a5a837c9b7";
+const payout = "0x08a31067eb64de205fefdbae9069c64c1112bf405ec69edf9daf17692d2149cc";
+const foreignPayout = "0x204df1a853e3ee5a72b526fcd16fb584b317319b08b649475876b046981ca0a2";
+const foreignReport = "0x1ddd8d0b918f50df39b3aa8f99de8305347bed488dd9366e40374c03150a8543";
+const receipt = [opening, closing, report, payout].join(",");
+
+const test = browserTest.extend<{ pinnedServer: { base: string; mode: string } }>({
+  pinnedServer: async ({ request }, use) => {
+    const listener = createServer().listen(0, "127.0.0.1");
+    await once(listener, "listening");
+    const address = listener.address();
+    if (!address || typeof address === "string") throw new Error("No local port available");
+    listener.close();
+    await once(listener, "close");
+
+    const directory = await mkdtemp(join(tmpdir(), "aftline-pinned-catalog-"));
+    const mode = join(directory, "catalog-mode");
+    await writeFile(mode, "outage");
+    const base = `http://127.0.0.1:${address.port}`;
+    // Keep an earlier successful Gamma lookup from hiding the outage.
+    const build = join(directory, ".next");
+    await mkdir(build);
+    for (const entry of await readdir(".next")) {
+      if (entry !== "cache") await symlink(resolve(".next", entry), join(build, entry));
+    }
+    await symlink(resolve("node_modules"), join(directory, "node_modules"));
+    await symlink(resolve("package.json"), join(directory, "package.json"));
+    const server = spawn(process.execPath, [
+      "--require", "./tests/browser/fixtures/pinned-catalog.cjs",
+      "node_modules/next/dist/bin/next", "start", directory, "-H", "127.0.0.1", "-p", String(address.port),
+    ], { env: { ...process.env, AFTLINE_TEST_PINNED_CATALOG_MODE_FILE: mode }, stdio: "inherit" });
+    const closed = once(server, "close");
+    try {
+      await expect.poll(async () => (await request.get(`${base}/compare?live=1`, { maxRedirects: 0 })
+        .catch(() => undefined))?.status()).toBe(307);
+      await use({ base, mode });
+    } finally {
+      server.kill();
+      await closed;
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+});
+
+test.skip(Boolean(process.env.SETTLEMENT_E2E_URL), "Requires an isolated catalog failure fixture");
+
+test("verifies a pinned settlement from real chain records with the catalog offline", async ({ page, pinnedServer }) => {
+  const { base, mode } = pinnedServer;
+  const link = (query: Record<string, string>) => `${base}/compare?${new URLSearchParams(query)}`;
+  await page.goto(link({ market, receipt, side: "UP" }));
+  const window = page.getByRole("region", { name: "Matched UTC window" });
+  await expect(window).toContainText("04:30–04:45");
+  await expect(window).toContainText("Payouts verified");
+  await expect(page.getByText("Matches finalized payout", { exact: true })).toHaveCount(2);
+  await expect(page.getByRole("button", { name: "Jupiter UP" })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("link", { name: /Closing price and outcome transaction/ })).toHaveAttribute("href", `https://explorer.solana.com/tx/${closing}`);
+  await expect(page.getByRole("link", { name: /Payout transaction/ })).toHaveAttribute("href", `https://polygonscan.com/tx/${payout}`);
+
+  await page.goto(link({ market }));
+  await expect(page.getByText("The Polymarket catalog is temporarily unavailable.")).toBeVisible();
+  await expect(window).toHaveCount(0);
+
+  await page.goto(link({ market: `${market}?ref=example`, receipt }));
+  await expect(page.getByText("The Polymarket catalog is temporarily unavailable.")).toBeVisible();
+  await expect(window).toHaveCount(0);
+
+  await writeFile(mode, "before-close");
+  await page.goto(link({ market, receipt }));
+  await expect(page.getByText("The Polymarket catalog is temporarily unavailable.")).toBeVisible();
+  await expect(window).toHaveCount(0);
+});
+
+test("rejects foreign or ambiguous payout evidence and contradictory catalog data", async ({ page, pinnedServer }) => {
+  const { base, mode } = pinnedServer;
+  const link = (token: string) => `${base}/compare?${new URLSearchParams({ market, receipt: token })}`;
+  await page.goto(link([opening, closing, report, foreignPayout].join(",")));
+  await expect(page.getByText("This transaction belongs to a different Polymarket condition.")).toBeVisible();
+
+  await page.goto(link([opening, closing, foreignReport, payout].join(",")));
+  await expect(page.getByText("The Polygon price report is for a different question.")).toBeVisible();
+
+  await writeFile(mode, "ambiguous");
+  await page.goto(link(receipt));
+  await expect(page.getByText("The Polymarket event could not be identified unambiguously.")).toBeVisible();
+
+  await writeFile(mode, "conflict");
+  await page.goto(link(receipt));
+  await expect(page.getByText(/The Polymarket contract could not be matched by exact window/)).toBeVisible();
+  await expect(page.getByText("Matches finalized payout", { exact: true })).toHaveCount(0);
+});

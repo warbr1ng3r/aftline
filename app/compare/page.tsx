@@ -3,8 +3,8 @@ import type { Metadata } from "next";
 import { unstable_cache } from "next/cache";
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { importForecastPair, parseForecastLink, type ForecastPair } from "@/lib/forecast-market";
-import { foreignExamples, replayJupiter, replayPolymarket, verifyPolymarketWindow } from "@/lib/forecast-receipt";
+import { importForecastPair, parseForecastLink, PolymarketCatalogUnavailable, type ForecastPair } from "@/lib/forecast-market";
+import { foreignExamples, replayJupiter, replayPinnedPolymarket, replayPolymarket, verifyPolymarketWindow } from "@/lib/forecast-receipt";
 import { forecastReference, reverseForecastReference } from "@/lib/forecast-reference";
 import { ReviewError } from "@/lib/review-error";
 import journal from "../evidence/btc-windows.json";
@@ -161,6 +161,7 @@ export default async function ComparePage({ searchParams }: {
   const polymarket = typeof query.polymarket === "string" ? query.polymarket.trim().slice(0, 80) : undefined;
   const recheck = query.recheck === "1";
   let pair: ForecastPair | undefined;
+  let recoveredPolymarket: Status | undefined;
   let sharedReceipt: ReturnType<typeof readSharedReceipt>;
   let journalEntry: typeof journal[number] | undefined;
   let error: string | undefined;
@@ -179,7 +180,16 @@ export default async function ComparePage({ searchParams }: {
       closesAt: journalEntry.opensAt + 900,
       jupiter: { market: address(journalEntry.jupiter.market) },
       polymarket: { condition: journalEntry.polymarket.condition, slug: `btc-updown-15m-${journalEntry.opensAt}` },
-    } : await readForecastPair(input);
+    } : await readForecastPair(input).catch(async (failure: unknown) => {
+      if (!(failure instanceof PolymarketCatalogUnavailable) || !sharedReceipt || !("market" in input) ||
+          link !== `https://jup.ag/prediction/BISON-${input.market}`) throw failure;
+      const { opensAt } = failure;
+      const closesAt = opensAt + 900;
+      if (now < closesAt) throw failure;
+      const { polymarket, evidence } = await replayPinnedPolymarket({ opensAt, closesAt }, sharedReceipt.payout, sharedReceipt.report);
+      if (query.polymarket === undefined) recoveredPolymarket = { evidence: evidence ?? undefined };
+      return { opensAt, closesAt, jupiter: { market: input.market }, polymarket };
+    });
   } catch (failure) {
     error = failure instanceof ReviewError ? failure.message : "The market pair could not be loaded. Try again shortly.";
     canRetry = !(failure instanceof ReviewError) || failure.status >= 500;
@@ -198,7 +208,7 @@ export default async function ComparePage({ searchParams }: {
     closed || query.jupiter !== undefined
       ? check(() => replayJupiter(scope, Array.isArray(query.jupiter) ? "" : jupiter, sharedReceipt?.jupiter ?? journalEntry?.jupiter)) : {},
     closed || query.polymarket !== undefined
-      ? check(() => replayPolymarket(scope, polygonProof, sharedReceipt?.report ?? journalEntry?.polymarket.reportTransaction)) : {},
+      ? recoveredPolymarket ?? check(() => replayPolymarket(scope, polygonProof, sharedReceipt?.report ?? journalEntry?.polymarket.reportTransaction)) : {},
     !closed ? verifyPolymarketWindow(scope)
       .then(() => ({ source: "Both windows confirmed on-chain. Polymarket publishes the TWAP rule for this condition." }))
       .catch(error => error instanceof ReviewError && error.status < 500
