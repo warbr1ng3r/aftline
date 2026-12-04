@@ -249,8 +249,8 @@ export async function readJupiterMarket(market: Address, {
 }
 
 // Healthy latency seen on 2026-12-04 from one development machine, 24 samples each: public Solana index 113–216 ms (median 125),
-// Jupiter catalog 204–535 ms (median 316). Exceeding a budget cuts the source off and counts it as failed, so the margins
-// (about 2.3x and 3.7x the maximum) are deliberately wider than a hedge would need.
+// Jupiter catalog 204–535 ms (median 316). A source that exceeds its budget is cut off and counted as failed, so the margins
+// (about 2.3x and 3.7x the observed maximum) are deliberately wide.
 const indexBudgetMs = 500;
 const catalogBudgetMs = 2_000;
 
@@ -259,9 +259,9 @@ function withCaller(timeout: AbortSignal, caller?: AbortSignal) {
   return caller ? AbortSignal.any([caller, timeout]) : timeout;
 }
 
-// A source still unanswered when its budget expires is aborted and settles as failed, exactly as it does
-// today when its own timeout fires: within the budget nothing changes, and every outcome is one today's
-// loop already produces for a source failing at that moment. The timer's expiry is the single boundary.
+// A source still unanswered when its budget expires is aborted and settles as failed, exactly as when its own
+// timeout fires: within the budget nothing changes, and every outcome is one the loop already produces for a
+// source failing at that moment. The timer's expiry is the single boundary.
 async function withinBudget<T>(budgetMs: number | undefined, read: (signal?: AbortSignal) => Promise<T>): Promise<T> {
   if (budgetMs === undefined) return read();
   const controller = new AbortController();
