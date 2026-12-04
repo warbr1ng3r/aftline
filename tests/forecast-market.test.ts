@@ -132,6 +132,60 @@ test("keeps valid Solana Retry-After only when finalized provider fallbacks are 
   await assert.rejects(load(), { status: 422 });
 });
 
+test("shares only unfinished Jupiter account reads with identical provider and slot requirements", async t => {
+  const primary = "solana-rpc.publicnode.com";
+  const reserve = "api.mainnet-beta.solana.com";
+  const marketId = address(capturedReceipt.receipt.jupiter.market);
+  const archived = capturedReceipt.captured.find(record => record.method === "getAccountInfo" && record.param === marketId);
+  assert(archived?.result && typeof archived.result === "object" && "context" in archived.result && archived.result.context);
+  const minContextSlot = archived.result.context.slot;
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const reads: { host: string; minContextSlot?: number }[] = [];
+  let fault = true;
+  t.mock.method(globalThis, "fetch", async (input: unknown, init?: RequestInit) => {
+    const host = new URL(String(input)).hostname;
+    const { id, method, params } = JSON.parse(String(init?.body));
+    assert.equal(method, "getAccountInfo");
+    assert.equal(params[0], marketId);
+    const minContextSlot: number | undefined = params[1].minContextSlot;
+    reads.push({ host, minContextSlot });
+    if (fault && host === primary && minContextSlot === undefined) {
+      entered.resolve();
+      await release.promise;
+      return new Response(null, { status: 503, headers: { "Retry-After": "19" } });
+    }
+    return Response.json({ jsonrpc: "2.0", id, result: archived.result });
+  });
+
+  const imported = readJupiterMarket(marketId);
+  await entered.promise;
+  let settledFromReserve = 0;
+  const asReceipt = readJupiterMarket(marketId, {
+    preferSettled: true, onSettledFromReserve: () => { settledFromReserve++; },
+  });
+  try {
+    await setImmediate();
+    const bounded = await readJupiterMarket(marketId, { minContextSlot: BigInt(minContextSlot) });
+    release.resolve();
+    const [scope, proof] = await Promise.all([imported, asReceipt]);
+    assert.deepEqual(proof, scope);
+    assert.deepEqual(bounded, scope);
+    assert.equal(settledFromReserve, 1);
+    assert.deepEqual(reads, [
+      { host: primary, minContextSlot: undefined }, { host: primary, minContextSlot }, { host: reserve, minContextSlot: undefined },
+    ]);
+
+    fault = false;
+    reads.length = 0;
+    assert.deepEqual(await readJupiterMarket(marketId), scope);
+    assert.deepEqual(reads, [{ host: primary, minContextSlot: undefined }]);
+  } finally {
+    release.resolve();
+    await Promise.allSettled([imported, asReceipt]);
+  }
+});
+
 test("retries unreadable finalized Jupiter accounts and rejects supported-layout conflicts", async t => {
   const primary = "solana-rpc.publicnode.com";
   const alternate = "api.mainnet-beta.solana.com";

@@ -1,6 +1,7 @@
 import {
   address, createSolanaRpc, getBase58Decoder, isAddress, isSolanaError,
-  SOLANA_ERROR__RPC__TRANSPORT_HTTP_ERROR, type Address, type Base58EncodedBytes,
+  SOLANA_ERROR__RPC__TRANSPORT_HTTP_ERROR, type AccountInfoBase, type AccountInfoWithBase64EncodedData,
+  type Address, type Base58EncodedBytes, type SolanaRpcResponse,
 } from "@solana/kit";
 import { rpcRequest } from "./devnet";
 import { ReviewError } from "./review-error";
@@ -148,6 +149,14 @@ type JupiterMarketSnapshot = { market: Address; contextSlot: bigint | undefined;
   { contextSlot: bigint; compactedSlot: bigint; compactedAt: bigint; settledSlot?: never }
 );
 
+// The comparison page and receipt API can request the same raw account from separate bundles.
+type JupiterAccountRead = Promise<SolanaRpcResponse<(AccountInfoBase & AccountInfoWithBase64EncodedData) | null>>;
+const globalJupiterAccountReads = globalThis as typeof globalThis & {
+  aftlineInFlightJupiterAccountReads?: Map<string, JupiterAccountRead>;
+};
+const inFlightJupiterAccountReads = globalJupiterAccountReads.aftlineInFlightJupiterAccountReads ??=
+  new Map<string, JupiterAccountRead>();
+
 function isQuarterHour(opensAt: number) {
   return Number.isSafeInteger(opensAt) && opensAt >= 1_700_000_000 &&
     opensAt <= 4_102_444_800 && opensAt % 900 === 0;
@@ -162,9 +171,15 @@ export async function readJupiterMarket(market: Address, {
 } = {}) {
   let retryAfter: number | undefined;
   const snapshot = await fromRpc(solanaRpcs, async (rpc): Promise<JupiterMarketSnapshot> => {
-    const { value: account, context } = await rpc.getAccountInfo(market, {
-      commitment: "finalized", encoding: "base64", minContextSlot,
-    }).send(rpcRequest()).catch(error => {
+    const key = `${solanaRpcs.indexOf(rpc)}:${market}:${minContextSlot ?? ""}`;
+    let read = inFlightJupiterAccountReads.get(key);
+    if (!read) {
+      read = rpc.getAccountInfo(market, {
+        commitment: "finalized", encoding: "base64", minContextSlot,
+      }).send(rpcRequest()).finally(() => { inFlightJupiterAccountReads.delete(key); });
+      inFlightJupiterAccountReads.set(key, read);
+    }
+    const { value: account, context } = await read.catch(error => {
       if (preferSettled) retryAfter = strongestRpcRetryAfter(retryAfter, error);
       throw error;
     });
