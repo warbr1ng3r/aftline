@@ -3,10 +3,13 @@ const { existsSync } = require("node:fs");
 const outageFile = process.env.AFTLINE_TEST_OUTAGE_FILE;
 const rpcHosts = new Set([
   "api.mainnet-beta.solana.com",
+  "api.mainnet.solana.com",
   "solana-rpc.publicnode.com",
   "polygon.drpc.org",
   "polygon-bor-rpc.publicnode.com",
 ]);
+const catalogHosts = new Set(["gamma-api.polymarket.com", "data-api.polymarket.com", "lite-api.jup.ag"]);
+const discoveryMethods = new Set(["getProgramAccounts", "getSignaturesForAddress", "eth_getLogs"]);
 
 // Replay the minutes after the archived reference window closes.
 const now = Date.now.bind(Date);
@@ -14,9 +17,17 @@ const shift = Date.parse("2026-12-03T16:30:01Z") - now();
 Date.now = () => now() + shift;
 
 const fetchFromNetwork = globalThis.fetch;
-globalThis.fetch = (input, options) => {
-  if (existsSync(outageFile) && rpcHosts.has(new URL(input.url ?? input).hostname)) {
-    return Promise.reject(new TypeError("Simulated settlement RPC outage"));
+globalThis.fetch = async (input, options) => {
+  const { hostname } = new URL(input.url ?? input);
+  if (existsSync(outageFile) && rpcHosts.has(hostname)) {
+    throw new TypeError("Simulated settlement RPC outage");
+  }
+  if (existsSync(`${outageFile}.indexes`)) {
+    if (catalogHosts.has(hostname)) throw new TypeError("Simulated market catalog outage");
+    if (rpcHosts.has(hostname) && typeof options?.body === "string" &&
+        discoveryMethods.has(JSON.parse(options.body).method)) {
+      throw new TypeError("Simulated transaction discovery outage");
+    }
   }
   return fetchFromNetwork(input, options);
 };

@@ -4,7 +4,8 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, test } from "@playwright/test";
+import { expect, test as browserTest } from "@playwright/test";
+import windows from "../../app/evidence/btc-windows.json" with { type: "json" };
 
 async function localPort() {
   const listener = createServer().listen(0, "127.0.0.1");
@@ -16,24 +17,37 @@ async function localPort() {
   return address.port;
 }
 
-test("holds one refresh during a slow settlement read and recovers with positions intact", async ({ page, request }) => {
-  test.skip(Boolean(process.env.SETTLEMENT_E2E_URL), "Requires an isolated local server for the RPC outage");
+const test = browserTest.extend<{ settlementServer: { base: string; outage: string } }>({
+  settlementServer: async ({ request }, use) => {
+    const port = await localPort();
+    const directory = await mkdtemp(join(tmpdir(), "aftline-forecast-outage-"));
+    const outage = join(directory, "offline");
+    await writeFile(outage, "");
+    const base = `http://127.0.0.1:${port}`;
+    const server = spawn(process.execPath, [
+      "--require", "./tests/browser/fixtures/forecast-outage.cjs",
+      "node_modules/next/dist/bin/next", "start", "-H", "127.0.0.1", "-p", String(port),
+    ], { env: { ...process.env, AFTLINE_TEST_OUTAGE_FILE: outage }, stdio: "inherit" });
+    const closed = once(server, "close");
+    try {
+      await expect.poll(async () => (await request.get(base).catch(() => undefined))?.ok()).toBe(true);
+      await use({ base, outage });
+    } finally {
+      server.kill();
+      await closed;
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+});
 
-  const port = await localPort();
-  const directory = await mkdtemp(join(tmpdir(), "aftline-forecast-outage-"));
-  const outage = join(directory, "offline");
-  await writeFile(outage, "");
-  const base = `http://127.0.0.1:${port}`;
-  const server = spawn(process.execPath, [
-    "--require", "./tests/browser/fixtures/forecast-outage.cjs",
-    "node_modules/next/dist/bin/next", "start", "-H", "127.0.0.1", "-p", String(port),
-  ], { env: { ...process.env, AFTLINE_TEST_OUTAGE_FILE: outage }, stdio: "inherit" });
-  const closed = once(server, "close");
+test.skip(Boolean(process.env.SETTLEMENT_E2E_URL), "Requires an isolated local server for the RPC outage");
+
+test("holds one refresh during a slow settlement read and recovers with positions intact", async ({ page, settlementServer }) => {
+  const { base, outage } = settlementServer;
   const slowRead = Promise.withResolvers<void>();
   let refreshes = 0;
 
   try {
-    await expect.poll(async () => (await request.get(base).catch(() => undefined))?.ok()).toBe(true);
     await page.clock.install({ time: new Date("2026-12-03T16:30:01Z") });
     await page.route(/\/compare\?/, async route => {
       const request = route.request();
@@ -67,8 +81,27 @@ test("holds one refresh during a slow settlement read and recovers with position
     await expect(position).toHaveAttribute("aria-pressed", "true");
   } finally {
     slowRead.resolve();
-    server.kill();
-    await closed;
-    await rm(directory, { recursive: true, force: true });
   }
+});
+
+test("rechecks a journal window through finalized records while market and history indexes are unavailable", async ({ page, settlementServer }) => {
+  const { base, outage } = settlementServer;
+  await writeFile(`${outage}.indexes`, "");
+  await rm(outage);
+  await page.goto(`${base}/evidence`);
+  await page.getByRole("rowheader").filter({ hasText: "11:30–11:45" }).getByRole("link", { name: "Recheck" }).click();
+  await expect(page.getByText("Matches finalized payout")).toHaveCount(2);
+  await expect(page.getByTestId("combined-payout")).toContainText("Jupiter UP and Polymarket DOWN would both pay zero");
+
+  const jupiter = page.getByRole("region", { name: "Jupiter Forecast" });
+  const polymarket = page.getByRole("region", { name: "Polymarket" });
+  await page.getByLabel("Jupiter settlement signature").fill(windows[0].jupiter.settlementTransaction);
+  await page.getByRole("button", { name: "Check Jupiter transaction" }).click();
+  await expect(jupiter.getByRole("alert")).toContainText("This transaction belongs to a different Jupiter Forecast market.");
+  await expect(polymarket.getByText("Matches finalized payout")).toBeVisible();
+
+  await page.getByLabel("Polymarket payout hash").fill(windows[0].polymarket.settlementTransaction);
+  await page.getByRole("button", { name: "Check Polymarket transaction" }).click();
+  await expect(polymarket.getByRole("alert")).toContainText("This transaction belongs to a different Polymarket condition.");
+  await expect(jupiter.getByText("Matches finalized payout")).toBeVisible();
 });
