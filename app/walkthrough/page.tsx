@@ -43,6 +43,7 @@ export default function WalkthroughPage() {
           Open the $0 + $0 receipt
         </Link>
         <Link className="secondary action-link" href={recordedWindow}>Open the recorded live window</Link>
+        <Link className="secondary action-link" href="/try">Replay the PREDICT pre-sign check</Link>
       </div>
       <video
         className="walkthrough-video"
@@ -93,7 +94,6 @@ export default function WalkthroughPage() {
           <a href={explorer(tradeSignature)} target="_blank" rel="noreferrer">PREDICT trade ↗</a>
           <Link href={`/receipts/${settlementSignature}`}>Settlement receipt ↗</Link>
           <a href={explorer(payoutSignature)} target="_blank" rel="noreferrer">PREDICT payout ↗</a>
-          <Link href="/try">Replay a PREDICT before-sign check ↗</Link>
         </div>
       </section>
     </main>

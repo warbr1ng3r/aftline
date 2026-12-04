@@ -3,6 +3,8 @@ import windows from "../../app/evidence/btc-windows.json" with { type: "json" };
 
 test.use({ javaScriptEnabled: false, viewport: { width: 320, height: 800 } });
 
+const predictAction = "Replay the PREDICT pre-sign check";
+
 test("keeps live and saved proof on the first screen when the video is unavailable", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 568 });
   await page.route("**/walkthrough.mp4", route => route.fulfill({ status: 503 }));
@@ -18,6 +20,7 @@ test("keeps live and saved proof on the first screen when the video is unavailab
   await expect(live).toBeInViewport({ ratio: 1 });
   await expect(saved).toBeInViewport({ ratio: 1 });
   await expect(recorded).toBeInViewport({ ratio: 1 });
+  await expect(page.getByRole("link", { name: predictAction, exact: true })).toBeInViewport({ ratio: 1 });
   await page.getByRole("navigation", { name: "Primary" }).getByRole("link", { name: "Receipts" }).focus();
   await page.keyboard.press("Tab");
   await expect(live).toBeFocused();
@@ -61,6 +64,8 @@ test("opens the current BTC comparison from the walkthrough by keyboard", async 
   await page.keyboard.press("Tab");
   await expect(page.getByRole("link", { name: "Open the recorded live window", exact: true })).toBeFocused();
   await page.keyboard.press("Tab");
+  await expect(page.getByRole("link", { name: predictAction, exact: true })).toBeFocused();
+  await page.keyboard.press("Tab");
   await expect(page.getByLabel("Aftline product walkthrough")).toBeFocused();
 
   await live.focus();
@@ -77,6 +82,52 @@ test("opens the current BTC comparison from the walkthrough by keyboard", async 
   expect(target.pathname).toBe("/compare");
   expect([before, quarterHour()].map(start => `https://polymarket.com/event/btc-updown-15m-${start}`))
     .toContain(target.searchParams.get("market"));
+});
+
+test("opens the wallet-free PREDICT replay and receipts by keyboard without JavaScript", async ({ page }) => {
+  await page.goto("/walkthrough");
+  const replay = page.getByRole("link", { name: predictAction, exact: true });
+  await expect(replay).toBeInViewport({ ratio: 1 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await expect(page.getByRole("link", { name: /Replay.*PREDICT/ })).toHaveCount(1);
+  const payout = page.getByRole("region", { name: "Devnet trade and payout" });
+  await expect(payout.getByRole("link")).toHaveCount(3);
+  await expect(payout.getByRole("link", { name: "PREDICT trade" })).toBeVisible();
+  await expect(payout.getByRole("link", { name: "Settlement receipt" })).toBeVisible();
+  await expect(payout.getByRole("link", { name: "PREDICT payout" })).toBeVisible();
+
+  await page.getByRole("link", { name: "Open the recorded live window", exact: true }).focus();
+  await page.keyboard.press("Tab");
+  await expect(replay).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/try$/);
+  await expect(page.getByRole("heading", { name: "Try a real market" })).toBeVisible();
+  await expect(page.locator("noscript p").filter({ hasText: "The interactive replay requires JavaScript." })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Solana transaction count receipt" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Coinbase SOL/USD receipt" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Connect wallet/i })).toHaveCount(0);
+});
+
+test.describe("interactive walkthrough replay", () => {
+  test.use({ javaScriptEnabled: true });
+
+  test("checks both PREDICT outcomes by keyboard from the walkthrough", async ({ page }) => {
+    await page.goto("/walkthrough");
+    const replay = page.getByRole("link", { name: predictAction, exact: true });
+    await replay.focus();
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(/\/try$/);
+    const proposal = page.getByRole("region", { name: "Propose an outcome" });
+    await proposal.getByRole("button", { name: "YES", exact: true }).focus();
+    await page.keyboard.press("Enter");
+    await expect(proposal.getByRole("heading", { name: "Blocked before signing" })).toBeVisible();
+    await proposal.getByRole("button", { name: "NO", exact: true }).focus();
+    await page.keyboard.press("Enter");
+    await expect(proposal.getByRole("heading", { name: "Matches the rule" })).toBeVisible();
+    await expect(proposal.getByRole("link", { name: "Verify the finalized receipt" })).toBeVisible();
+    await expect(page.getByRole("button", { name: /Connect wallet/i })).toHaveCount(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  });
 });
 
 test("opens the exact two walkthrough receipts by keyboard without JavaScript", async ({ page }) => {
