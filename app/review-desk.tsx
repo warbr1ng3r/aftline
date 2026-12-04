@@ -50,6 +50,10 @@ export default function ReviewDesk({ example, initialMarket, initialAddress }: {
   const wallets = useWallets(client);
   const connected = useConnectedWallet(client);
   const [input, setInput] = useState(initialAddress ?? "");
+  const restoreMarketInput = useCallback((field: HTMLInputElement | null) => {
+    // The server-rendered input can be edited before React handles changes.
+    if (field && field.value !== field.defaultValue) setInput(field.value);
+  }, []);
   const [market, setMarket] = useState<MarketSnapshot | null>(initialMarket ?? null);
   const [candidate, setCandidate] = useState<Outcome | null>(null);
   const [draftNote, setDraftNote] = useState("");
@@ -333,7 +337,8 @@ export default function ReviewDesk({ example, initialMarket, initialAddress }: {
         </div>
         <form className="input-row" onSubmit={event => { event.preventDefault(); void importMarket(input); }}>
           <label htmlFor="market-input" className="sr-only">PREDICT market address or link</label>
-          <input id="market-input" type="text" placeholder="PREDICT market address" value={input} onChange={event => setInput(event.target.value)} maxLength={240} required />
+          <input id="market-input" ref={restoreMarketInput} type="text" placeholder="PREDICT market address" value={input}
+            onChange={event => setInput(event.target.value)} maxLength={240} required />
           <button className="primary" type="submit" disabled={busy || !input.trim()}>{status === "import" ? "Importing…" : "Import market"}</button>
         </form>
         <button className="text-button" type="button" disabled={busy} onClick={() => { setInput(example); void importMarket(example); }}>Load an example market ↗</button>

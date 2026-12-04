@@ -143,6 +143,49 @@ async function mockReviewableMarket(page: Page) {
   return { market, name, authority, approval, evidence, snapshot };
 }
 
+test("imports the PREDICT market typed before hydration without editing it again", async ({ page }) => {
+  const [market] = await findMarketPda({ marketId: 1234n });
+  const name = "SD2 SLOT 1042 TX >= 16";
+  const endTime = 1_790_000_000;
+  const snapshot: MarketSnapshot = {
+    address: market, authority: market, id: "1234", name, endTime, phase: "expired", winningSide: null,
+    rule: parseRule(name, endTime), ruleDescription: "Slot 1042 contains at least 16 transactions.", reviewBlockedReason: null,
+  };
+  const releaseScripts = Promise.withResolvers<void>();
+  let waitingScripts = 0;
+  const imports: string[] = [];
+  await page.route(url => url.pathname.startsWith("/_next/static/") && url.pathname.endsWith(".js"), async route => {
+    waitingScripts++;
+    await releaseScripts.promise;
+    return route.continue();
+  });
+  await page.route(`**/api/markets/${market}`, route => {
+    imports.push(route.request().method());
+    return route.fulfill({ json: snapshot });
+  });
+  try {
+    await page.goto("/", { waitUntil: "commit" });
+    const input = page.getByLabel("PREDICT market address or link");
+    const submit = page.getByRole("button", { name: "Import market" });
+    await expect(input).toHaveValue("");
+    await expect.poll(() => waitingScripts).toBeGreaterThan(0);
+    await input.pressSequentially(market);
+    await expect(input).toHaveValue(market);
+    await expect(submit).toBeDisabled();
+    expect(imports).toHaveLength(0);
+
+    releaseScripts.resolve();
+    await expect(submit).toBeEnabled({ timeout: 8_000 });
+    await expect(input).toHaveValue(market);
+    await expect(input).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("heading", { name })).toBeVisible();
+    expect(imports).toEqual(["GET"]);
+  } finally {
+    releaseScripts.resolve();
+  }
+});
+
 test("withdraws stale PREDICT approval while rechecking an unavailable source before signing", async ({ page }) => {
   test.skip(Boolean(process.env.SETTLEMENT_E2E_URL), "Only run the mocked signer on a local application");
   const { market, name, authority, approval, evidence } = await mockReviewableMarket(page);
