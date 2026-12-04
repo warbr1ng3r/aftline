@@ -230,10 +230,14 @@ test("verifies the known Polygon report without querying indexed logs", async t 
   const question = `0x${"f".repeat(64)}`;
   const reporter = "0xc12ec12e0000326890ca5560def5eb5c22b16814";
   const encodeWords = (...values: bigint[]) => `0x${values.map(value => value.toString(16).padStart(64, "0")).join("")}`;
+  const windowWords = [0x4254435f5553445f545741505f36300000000000000000000000000000000000n,
+    900n, BigInt(pair.opensAt), BigInt(pair.closesAt)];
   let reportBlock = "0xfd";
   let logReads = 0;
   let state = "direct";
   let receiptFault = "";
+  let reporterFault: { selector: string; value: unknown; both?: boolean } | undefined;
+  const reporterReads: { selector: string; preferred: boolean }[] = [];
   const reportBlockHash = `0x${"a".repeat(64)}`;
   const payoutBlockHash = `0x${"b".repeat(64)}`;
   const blockReads: string[] = [];
@@ -289,10 +293,10 @@ test("verifies the known Polygon report without querying indexed logs", async t 
       if (params[0].data.startsWith("0x8b005065")) {
         result = encodeWords(state === "pending" || (state === "stale" && preferred) ? 0n : 1n);
       } else {
-        result = params[0].data.startsWith("0x310e8bae")
-          ? encodeWords(0x4254435f5553445f545741505f36300000000000000000000000000000000000n,
-            900n, BigInt(pair.opensAt), BigInt(pair.closesAt))
-          : question;
+        const selector: string = params[0].data.slice(0, 10);
+        reporterReads.push({ selector, preferred });
+        result = reporterFault?.selector === selector && (preferred || reporterFault.both) ? reporterFault.value :
+          selector === "0x310e8bae" ? encodeWords(...windowWords) : question;
       }
     }
     return Response.json({ jsonrpc: "2.0", id, result });
@@ -301,6 +305,32 @@ test("verifies the known Polygon report without querying indexed logs", async t 
   const result = await replayPolymarket(pair, settlementTransaction, reportTransaction);
   assert.equal(result?.outcome, "UP");
   assert.equal(result?.records[0].url, `https://polygonscan.com/tx/${reportTransaction}`);
+  const preferredReporterReads = (selector: string) => reporterReads
+    .filter(read => read.selector === selector).map(read => read.preferred);
+  for (const selector of ["0x310e8bae", "0xefbcb9d5"]) {
+    for (const value of ["0x", "0x1234", 42]) {
+      reporterFault = { selector, value };
+      reporterReads.length = 0;
+      assert.deepEqual(await replayPolymarket(pair, settlementTransaction, reportTransaction), result);
+      assert.deepEqual(preferredReporterReads(selector), [true, false]);
+    }
+    reporterFault = { selector, value: "0x", both: true };
+    reporterReads.length = 0;
+    await assert.rejects(replayPolymarket(pair, settlementTransaction, reportTransaction), { status: 503 });
+    assert.deepEqual(preferredReporterReads(selector), [true, false]);
+  }
+  for (const index of windowWords.keys()) {
+    reporterFault = { selector: "0x310e8bae", value: encodeWords(...windowWords.map((word, position) =>
+      index === position ? word + 1n : word)) };
+    reporterReads.length = 0;
+    await assert.rejects(replayPolymarket(pair, settlementTransaction, reportTransaction), { status: 422 });
+    assert.deepEqual(preferredReporterReads(reporterFault.selector), [true]);
+  }
+  reporterFault = { selector: "0xefbcb9d5", value: `0x${"e".repeat(64)}` };
+  reporterReads.length = 0;
+  await assert.rejects(replayPolymarket(pair, settlementTransaction, reportTransaction), { status: 422 });
+  assert.deepEqual(preferredReporterReads(reporterFault.selector), [true]);
+  reporterFault = undefined;
   reportBlock = "0x7d";
   await assert.rejects(replayPolymarket(pair, settlementTransaction, reportTransaction), /payout does not match/);
   assert.equal(logReads, 0);

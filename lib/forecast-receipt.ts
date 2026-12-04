@@ -215,8 +215,12 @@ function polygonEvent(receipt: PolygonReceipt, contract: string, event: string, 
   return matches[0];
 }
 
+function hasAbiWords(data: unknown, length: number): data is string {
+  return typeof data === "string" && data.length === 2 + 64 * length && /^0x[0-9a-f]*$/i.test(data);
+}
+
 function words(data: string, length: number) {
-  requireProof(new RegExp(`^0x[0-9a-f]{${64 * length}}$`, "i").test(data), "The Polygon record has an unexpected ABI layout.");
+  requireProof(hasAbiWords(data, length), "The Polygon record has an unexpected ABI layout.");
   return Array.from({ length }, (_, index) => BigInt(`0x${data.slice(2 + 64 * index, 66 + 64 * index)}`));
 }
 
@@ -373,10 +377,15 @@ async function polygonPayout(condition: string, head: bigint) {
   return polygonReceipt(await findPolygonPayout(condition, head, indexed));
 }
 
+async function polygonReporterCall(data: string, length: number) {
+  const result = await polygonRpc<unknown>("eth_call", [{ to: polygonReporter, data }, "finalized"],
+    value => !hasAbiWords(value, length));
+  if (!hasAbiWords(result, length)) throw new ReviewError(503, "The Polygon reporter evidence is temporarily unavailable.");
+  return result;
+}
+
 export async function verifyPolymarketWindow(pair: PolymarketPair) {
-  const window = await polygonRpc<string>("eth_call", [
-    { to: polygonReporter, data: `0x310e8bae${pair.polymarket.condition.slice(2)}` }, "finalized",
-  ]);
+  const window = await polygonReporterCall(`0x310e8bae${pair.polymarket.condition.slice(2)}`, 4);
   const [asset, duration, start, end] = words(window, 4);
   requireProof(asset === BigInt(`0x${polygonAsset}`) && duration === BigInt(pair.closesAt - pair.opensAt) &&
     start === BigInt(pair.opensAt) && end === BigInt(pair.closesAt),
@@ -396,10 +405,8 @@ export async function replayPolymarket(pair: PolymarketPair, transaction?: strin
 type PolygonWindow = Pick<PolymarketPair, "opensAt" | "closesAt">;
 
 function polygonQuestion({ opensAt, closesAt }: PolygonWindow) {
-  return polygonRpc<string>("eth_call", [
-    { to: polygonReporter, data: `0xefbcb9d5${polygonAsset}${(closesAt - opensAt).toString(16).padStart(64, "0")}${opensAt.toString(16).padStart(64, "0")}` },
-    "finalized",
-  ]);
+  return polygonReporterCall(
+    `0xefbcb9d5${polygonAsset}${(closesAt - opensAt).toString(16).padStart(64, "0")}${opensAt.toString(16).padStart(64, "0")}`, 1);
 }
 
 export async function replayPinnedPolymarket(window: PolygonWindow,
