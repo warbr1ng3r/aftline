@@ -63,6 +63,42 @@ function isImportRefresh(request: Request, link: string) {
     new URL(request.url()).searchParams.get("market") === link;
 }
 
+test("shares a confirmed live Polymarket import after its catalog goes offline", async ({ browser, importServer }) => {
+  const { base, published } = importServer;
+  const sender = await browser.newContext({ javaScriptEnabled: false });
+  const recipient = await browser.newContext({ javaScriptEnabled: false });
+  try {
+    await writeFile(published, "live-share-healthy");
+    const source = await sender.newPage();
+    await source.goto(`${base}/compare?live=1`);
+    const url = new URL(source.url());
+    const market = url.searchParams.get("market")!;
+    url.searchParams.set("market", `${market}?ref=sender`);
+    url.searchParams.set("side", "UP");
+    await source.goto(url.href);
+    await expect(source.getByText("Both windows confirmed on-chain.", { exact: false })).toBeVisible();
+    const nativeMarket = await source.getByRole("link", { name: "Open market link" }).getAttribute("href");
+    const nativePositions = await source.getByRole("link", { name: "Open comparison link" }).getAttribute("href");
+    const alternateSource = await source.getByRole("region", { name: "Jupiter Forecast" })
+      .getByRole("link", { name: "Open market" }).getAttribute("href");
+
+    await writeFile(published, "live-share-outage");
+    const received = await recipient.newPage();
+    await received.goto(`${base}${nativePositions}`);
+    await expect(received.getByText("Both windows confirmed on-chain.", { exact: false })).toBeVisible({ timeout: 1_800 });
+    await expect(received.getByRole("button", { name: "Jupiter UP" })).toHaveAttribute("aria-pressed", "true");
+    await expect(received.getByRole("link", { name: "Open receipt JSON" })).toHaveCount(0);
+    expect(new URL(nativeMarket!, base).searchParams.get("market")).toBe(market);
+    expect(new URL(received.url()).searchParams.get("market")).toBe(market);
+
+    await received.goto(`${base}/compare?${new URLSearchParams({ market: alternateSource! })}`);
+    await expect(received.getByRole("alert")).toContainText("The Polymarket catalog is temporarily unavailable.");
+  } finally {
+    await recipient.close();
+    await sender.close();
+  }
+});
+
 test("reuses an archived match without reusing its payout proofs during discovery loss", async ({ browser, importServer }) => {
   const { base, published } = importServer;
   const { jupiter, polymarket } = archive.receipt;

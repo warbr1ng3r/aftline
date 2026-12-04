@@ -12,12 +12,16 @@ const issuer = "2sVcg2dBSUzXkmdZ8M5cp1LbnzDrWJmr6hktkHwB8nY3";
 const source = "https://data.chain.link/streams/btc-usd-twap-60s-streams";
 const fromNetwork = globalThis.fetch;
 const actualClock = Date.now;
+const liveShareOpensAt = Math.floor(actualClock() / 900_000) * 900;
 
 const published = () => existsSync(publishedFile) ? readFileSync(publishedFile, "utf8") : undefined;
 // Next compares the write timestamp with a real monotonic clock when it reads the match cache.
-Date.now = () => published()?.startsWith("archive-")
-  ? Math.max(actualClock(), (archive.receipt.window.closesAt + 120) * 1_000)
-  : (opensAt + 60) * 1_000;
+Date.now = () => {
+  const mode = published();
+  if (mode?.startsWith("archive-")) return Math.max(actualClock(), (archive.receipt.window.closesAt + 120) * 1_000);
+  if (mode?.startsWith("live-share-")) return (liveShareOpensAt + 60) * 1_000;
+  return (opensAt + 60) * 1_000;
+};
 
 const data = Buffer.alloc(676);
 data.write("dbbed53700e3c69a", 0, "hex");
@@ -28,6 +32,10 @@ data.writeBigUInt64LE(BigInt(closesAt), 62);
 const account = {
   data: [data.toString("base64"), "base64"], owner: issuer, executable: false, lamports: 1, rentEpoch: 0, space: 676,
 };
+const liveShareData = Buffer.from(data);
+liveShareData.writeBigUInt64LE(BigInt(liveShareOpensAt), 9);
+liveShareData.writeBigUInt64LE(BigInt(liveShareOpensAt + 900), 62);
+const liveShareAccount = { ...account, data: [liveShareData.toString("base64"), "base64"] };
 const word = value => value.toString(16).padStart(64, "0");
 const polygonWindow = start => `0x4254435f5553445f545741505f36300000000000000000000000000000000000${word(900)}${word(start)}${word(start + 900)}`;
 
@@ -89,23 +97,29 @@ globalThis.fetch = async (input, options) => {
   const { hostname, pathname } = url;
   const mode = published();
   if (mode?.startsWith("archive-")) return archiveResponse(url, options, mode);
+  const testingLiveShare = mode?.startsWith("live-share-");
+  const opening = testingLiveShare ? liveShareOpensAt : opensAt;
+  const expectedSlug = testingLiveShare ? `btc-updown-15m-${opening}` : slug;
   if (hostname === "gamma-api.polymarket.com") {
-    if (pathname !== `/markets/slug/${slug}` || mode === undefined) return new Response(null, { status: 404 });
-    if (mode && !mode.startsWith("rule-")) return new Response(null, { status: 429, headers: { "Retry-After": mode } });
+    if (pathname !== `/markets/slug/${expectedSlug}` || mode === undefined) return new Response(null, { status: 404 });
+    if (mode === "live-share-outage") return new Response(null, { status: 503, headers: { "Retry-After": "45" } });
+    if (!testingLiveShare && mode && !mode.startsWith("rule-")) return new Response(null, { status: 429, headers: { "Retry-After": mode } });
     return Response.json({
-      slug, conditionId: condition, eventStartTime: new Date(opensAt * 1_000).toISOString(),
-      endDate: new Date(closesAt * 1_000).toISOString(), resolutionSource: source, outcomes: '["Up","Down"]',
+      slug: expectedSlug, conditionId: condition, eventStartTime: new Date(opening * 1_000).toISOString(),
+      endDate: new Date((opening + 900) * 1_000).toISOString(), resolutionSource: source, outcomes: '["Up","Down"]',
     });
   }
   if (["api.mainnet-beta.solana.com", "solana-rpc.publicnode.com", "polygon.drpc.org", "polygon-bor-rpc.publicnode.com"].includes(hostname)) {
     const { id, method, params } = JSON.parse(String(options?.body));
-    if (method === "getProgramAccounts") return Response.json({ jsonrpc: "2.0", id, result: [{ pubkey: market, account }] });
-    if (method === "getAccountInfo" && params[0] === market) {
-      return Response.json({ jsonrpc: "2.0", id, result: { context: { slot: 1 }, value: account } });
+    const snapshot = testingLiveShare ? liveShareAccount : account;
+    const marketAddress = testingLiveShare ? "11111111111111111111111111111112" : market;
+    if (method === "getProgramAccounts") return Response.json({ jsonrpc: "2.0", id, result: [{ pubkey: marketAddress, account: snapshot }] });
+    if (method === "getAccountInfo" && params[0] === marketAddress) {
+      return Response.json({ jsonrpc: "2.0", id, result: { context: { slot: 1 }, value: snapshot } });
     }
     if (method === "eth_call" && params[0].data === `0x310e8bae${condition.slice(2)}`) {
       if (mode === "rule-throttled") return new Response(null, { status: 429, headers: { "Retry-After": "24" } });
-      return Response.json({ jsonrpc: "2.0", id, result: polygonWindow(mode === "rule-mismatched" ? opensAt - 900 : opensAt) });
+      return Response.json({ jsonrpc: "2.0", id, result: polygonWindow(mode === "rule-mismatched" ? opening - 900 : opening) });
     }
     throw new Error(`Unexpected ${method} request during the import recovery test`);
   }

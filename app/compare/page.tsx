@@ -59,10 +59,10 @@ function positionProof(status: Status): PositionProof {
 // Keep a verified match across refreshes. Prices and payouts still come from live chain reads.
 const cachedForecastPair = unstable_cache(importForecastPair, ["forecast-pair-v1"], { revalidate: 3_600 });
 
-function readForecastPair(input: ReturnType<typeof parseForecastLink>) {
-  return cachedForecastPair("market" in input
+function canonicalImportUrl(input: ReturnType<typeof parseForecastLink>) {
+  return "market" in input
     ? `https://jup.ag/prediction/BISON-${input.market}`
-    : `https://polymarket.com/event/btc-updown-15m-${input.opensAt}`);
+    : `https://polymarket.com/event/btc-updown-15m-${input.opensAt}`;
 }
 
 function usd(amount: bigint) {
@@ -215,6 +215,7 @@ export default async function ComparePage({ searchParams }: {
   const jupiter = typeof query.jupiter === "string" ? query.jupiter.trim().slice(0, 100) : undefined;
   const polymarket = typeof query.polymarket === "string" ? query.polymarket.trim().slice(0, 80) : undefined;
   const recheck = query.recheck === "1";
+  let importUrl: string | undefined;
   let pair: ForecastPair | undefined;
   let recoveredJupiter: Evidence | undefined;
   let recoveredPolymarket: Status | undefined;
@@ -228,14 +229,15 @@ export default async function ComparePage({ searchParams }: {
     sharedReceipt = readSharedReceipt(query.receipt);
     if (sharedReceipt && !link) throw new ReviewError(400, "Shared receipt rejected. Its market link is missing.");
     const input = link === undefined ? { market: reference.pair.jupiter.market } : parseForecastLink(link);
+    importUrl = link === undefined ? undefined : canonicalImportUrl(input);
     journalEntry = journal.find(entry => (recheck || link === undefined || importStartedAt >= entry.opensAt + 900) &&
       ("market" in input ? entry.jupiter.market === input.market : entry.opensAt === input.opensAt));
-    const candidate: ForecastPair = link === undefined ? reference.pair : journalEntry ? {
+    const candidate: ForecastPair = importUrl === undefined ? reference.pair : journalEntry ? {
       opensAt: journalEntry.opensAt,
       closesAt: journalEntry.opensAt + 900,
       jupiter: { market: address(journalEntry.jupiter.market) },
       polymarket: { condition: journalEntry.polymarket.condition, slug: `btc-updown-15m-${journalEntry.opensAt}` },
-    } : await readForecastPair(input).catch(async (failure: unknown) => {
+    } : await cachedForecastPair(importUrl).catch(async (failure: unknown) => {
       if (!(failure instanceof PolymarketCatalogUnavailable) || !sharedReceipt || !("market" in input) ||
           link !== `https://jup.ag/prediction/BISON-${input.market}`) throw failure;
       const { opensAt } = failure;
@@ -309,9 +311,9 @@ export default async function ComparePage({ searchParams }: {
   const canonicalMarket = scope ? `https://jup.ag/prediction/BISON-${scope.jupiter.market}` : undefined;
   const receiptJsonHref = canonicalMarket && verifiedReceipt
     ? `/api/forecast/receipt?${new URLSearchParams({ market: canonicalMarket, receipt: verifiedReceipt })}` : undefined;
-  const importedMarket = link === undefined ? undefined : canonicalMarket;
   const pendingReceipt = closed && waiting ? sharedReceipt?.token : undefined;
-  const importedReceipt = importedMarket ? verifiedReceipt ?? pendingReceipt : undefined;
+  const importedReceipt = scope && importUrl ? verifiedReceipt ?? pendingReceipt : undefined;
+  const importedMarket = scope && importUrl ? (importedReceipt ? canonicalMarket : importUrl) : undefined;
   const copySubject = outcomes && !testing ? "receipt" : pendingReceipt ? "proof" : "market";
   const copyPath = shareUrl(importedMarket, { reverse, recheck, receipt: importedReceipt });
   const comparisonPath = testing || !scope ? undefined : shareUrl(
