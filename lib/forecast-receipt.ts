@@ -471,8 +471,33 @@ function hexBlock(value: bigint) {
   return `0x${(value > 0n ? value : 0n).toString(16)}`;
 }
 
-function polygonBlockAt(url: string, height: bigint) {
-  return polygonRequest<PolygonBlock>(url, "eth_getBlockByNumber", [hexBlock(height), false]);
+type PolygonBlockRead = { block: PolygonBlock } |
+  { error: Pick<ReviewError, "status" | "message" | "retryAfter"> };
+
+const globalPolygonBlocks = globalThis as typeof globalThis & {
+  aftlineInFlightPolygonBlockReads?: Map<string, Promise<PolygonBlockRead>>;
+};
+const inFlightPolygonBlockReads = globalPolygonBlocks.aftlineInFlightPolygonBlockReads ??= new Map();
+
+async function polygonBlockAt(url: string, height: bigint | "finalized") {
+  const params = [height === "finalized" ? height : hexBlock(height), false];
+  const key = JSON.stringify([url, ...params]);
+  let pending = inFlightPolygonBlockReads.get(key);
+  if (!pending) {
+    pending = polygonRequest<PolygonBlock>(url, "eth_getBlockByNumber", params)
+      .then(block => ({ block }), (error: unknown) => {
+        if (!(error instanceof ReviewError)) throw error;
+        const { status, message, retryAfter } = error;
+        return { error: { status, message, retryAfter } };
+      })
+      .finally(() => { inFlightPolygonBlockReads.delete(key); });
+    inFlightPolygonBlockReads.set(key, pending);
+  }
+
+  const result = await pending;
+  if ("block" in result) return result.block;
+  const { status, message, retryAfter } = result.error;
+  throw new ReviewError(status, message, retryAfter);
 }
 
 function matchesPolygonBlock(receipt: PolygonReceipt, height: bigint, block: PolygonBlock) {
@@ -482,7 +507,7 @@ function matchesPolygonBlock(receipt: PolygonReceipt, height: bigint, block: Pol
 }
 
 async function finalizedPolygonHeadAt(url: string): Promise<PolygonFinality> {
-  const block = await polygonRequest<{ number: string }>(url, "eth_getBlockByNumber", ["finalized", false]);
+  const block = await polygonBlockAt(url, "finalized");
   return { url, height: BigInt(block.number) };
 }
 

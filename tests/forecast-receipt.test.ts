@@ -972,7 +972,7 @@ test("verifies the known Polygon report without querying indexed logs", async t 
     assert.deepEqual(receiptReads, [settlementTransaction]);
   });
 
-  await t.test("shares only unfinished receipt reads while checking each window and canonical block", async () => {
+  await t.test("shares unfinished reads while checking each window and canonical block", async () => {
     const started = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
     receiptReads.length = 0;
@@ -1000,11 +1000,13 @@ test("verifies the known Polygon report without querying indexed logs", async t 
     assert.deepEqual(overlapping, [settlementTransaction, reportTransaction, foreign.polymarket.settlementTransaction]);
     assert.deepEqual(verified.evidence, result);
     assert.deepEqual(shared, verified);
-    assert.deepEqual(blockReads.sort(), ["0xfd", "0xfd", "0xfe", "0xfe"]);
+    assert.deepEqual(blockReads.sort(), ["0xfd", "0xfe"]);
 
     receiptReads.length = 0;
+    blockReads.length = 0;
     assert.deepEqual(await readPinned(), verified);
     assert.deepEqual(receiptReads, [settlementTransaction, reportTransaction]);
+    assert.deepEqual(blockReads.sort(), ["0xfd", "0xfe"]);
   });
 
   await t.test("clears an unfinished failed receipt so the same hash can recover", async () => {

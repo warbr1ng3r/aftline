@@ -41,6 +41,10 @@ async function capturedProofReply(mode, url, options) {
   const { id, method, params } = JSON.parse(String(options?.body));
   const reply = result => Response.json({ jsonrpc: "2.0", id, result });
   const limited = seconds => new Response(null, { status: 429, headers: { "Retry-After": String(seconds) } });
+  if (mode.startsWith("captured-proof-block-count-") && method === "eth_getBlockByNumber") {
+    appendFileSync(`${modeFile}.${mode}`, `${url.hostname} ${params[0]} ${params[1]}\n`);
+    await delay(80);
+  }
   if (mode.startsWith("captured-proof-shared-")) {
     const mark = event => `${modeFile}.${mode}.${event}`;
     if (method === "eth_call" && params[0].data.startsWith("0xefbcb9d5")) writeFileSync(mark("question"), "");

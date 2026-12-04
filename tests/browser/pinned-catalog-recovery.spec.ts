@@ -331,6 +331,30 @@ test("preserves shared Polygon backoff across the comparison and receipt endpoin
   await verify(await request.get(links.html), await request.get(links.json));
 });
 
+test("shares unfinished Polygon block reads across comparison and receipt requests", async ({ request, pinnedServer }) => {
+  const { base, mode } = pinnedServer;
+  const jsonUrl = new URL(capture.path, base);
+  const htmlUrl = new URL(`/compare${jsonUrl.search}`, base);
+  const blocks = capture.captured.flatMap(record => record.method === "eth_getBlockByNumber" ? [record.param] : []);
+  expect(blocks).toHaveLength(3);
+  const expectedReads = blocks.map(block => `polygon.drpc.org ${block} false`).sort();
+  await writeFile(mode, "captured-proof-healthy");
+  // Initialize both route bundles and the pair lookup before measuring overlapping proof reads.
+  expect((await request.get(htmlUrl.href)).status()).toBe(200);
+  expect((await request.get(jsonUrl.href)).status()).toBe(200);
+
+  for (const phase of ["first", "later"] as const) {
+    const scenario = `captured-proof-block-count-${phase}`;
+    await writeFile(mode, scenario);
+    const [html, json] = await Promise.all([request.get(htmlUrl.href), request.get(jsonUrl.href)]);
+    expect(html.status()).toBe(200);
+    expect(await html.text()).toContain("Payouts verified");
+    expect(json.status()).toBe(200);
+    expect(await json.json()).toEqual(capture.receipt);
+    expect((await readFile(`${mode}.${scenario}`, "utf8")).trim().split("\n").sort()).toEqual(expectedReads);
+  }
+});
+
 test.describe("proof retries without JavaScript", () => {
   test.use({ javaScriptEnabled: false });
 
