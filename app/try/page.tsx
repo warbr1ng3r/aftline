@@ -16,6 +16,7 @@ const recordedMarkets = [
     endsAt: 1796228674,
     memo: 'settlement-check:3:["528723459","528723458","Ea4hNthsWhRMtUymaDrHN6f7vYPVj8F9eDFJaje6BsJZ",16,1796228673,1796228674,1796228674]',
     signature: "5fRwufugEMuuBdP7KFtTGwf6RGPqUuaNSe5khH6jQMs2YHDuMZfoZVaWbsmN96crVzikjZC8KzftnU9qWq2ccq3C",
+    rejectedOutcomeSimulated: true,
   },
   {
     name: "Coinbase SOL/USD",
@@ -23,6 +24,14 @@ const recordedMarkets = [
     endsAt: 1796228805,
     memo: 'settlement-check:3:[1796228820,"72.05"]',
     signature: "3SVv91fUVVN2Se5MMpuMq5oLYunKaDm1LNqxktmpCuRcr89wPNDZDdSWVE2fbwwanof6GSF4sBLugf9y4ZefXAYE",
+    rejectedOutcomeSimulated: true,
+  },
+  {
+    name: "Solana block production",
+    committedName: "SD2 SLOT 528674453 PRODUCED",
+    endsAt: 1796217245,
+    memo: 'settlement-check:2:["528674453","528674452","AXrmmZoVyvQMZj24q2o73BoCJ87VcwfVxBshC31BgSvn",null]',
+    signature: "4nSiPn8Yvf2rkknFAKsL8mVDtY7TbCempPuaypUzi2mnDrgujZ7Bvth8PpHjeoKGQoKknb55x8LZ5PWpeQHCyaHN",
   },
 ];
 
@@ -39,6 +48,7 @@ export default function TryMarketPage() {
       source: rule.source,
       sourceUrl: sourceUrl(rule, evidence),
       receipt: `/receipts/${record.signature}`,
+      rejectedOutcomeSimulated: record.rejectedOutcomeSimulated ?? false,
     };
   });
 

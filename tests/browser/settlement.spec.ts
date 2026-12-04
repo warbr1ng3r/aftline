@@ -13,7 +13,7 @@ import { buildSettlementTransaction, inspectSettlement, readWireTransaction, wir
 
 test.use({ trace: "off" });
 
-test("replays both sides on two finalized markets without a wallet", async ({ page }) => {
+test("replays both sides on three finalized markets without a wallet", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 800 });
   await page.goto("/");
   await page.getByRole("link", { name: "Try a real market" }).click();
@@ -33,6 +33,25 @@ test("replays both sides on two finalized markets without a wallet", async ({ pa
   await page.getByRole("button", { name: "YES", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Blocked before signing" })).toBeVisible();
   await expect(receipt).toHaveAttribute("href", /\/receipts\/3SVv91fU/);
+  await page.getByRole("button", { name: "NO", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Matches the rule" })).toBeVisible();
+
+  await page.getByRole("button", { name: "Solana block production", exact: true }).click({ timeout: 3_000 });
+  await expect(page.getByText("Slot 528674453 is produced", { exact: true })).toBeVisible();
+  await expect(page.getByText("Block produced", { exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Inspect the source on Solana devnet" })).toHaveAttribute(
+    "href", "https://explorer.solana.com/block/528674453?cluster=devnet",
+  );
+  await expect(receipt).toHaveCount(0);
+  await page.getByRole("button", { name: "NO", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Blocked before signing" })).toBeVisible();
+  await expect(page.getByText("The recorded evidence yields YES.")).toBeVisible();
+  await expect(page.getByText(/In the original run, Solana simulation passed/)).toHaveCount(0);
+  await page.getByRole("button", { name: "YES", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Matches the rule" })).toBeVisible();
+  await expect(receipt).toHaveAttribute(
+    "href", "/receipts/4nSiPn8Yvf2rkknFAKsL8mVDtY7TbCempPuaypUzi2mnDrgujZ7Bvth8PpHjeoKGQoKknb55x8LZ5PWpeQHCyaHN",
+  );
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
 

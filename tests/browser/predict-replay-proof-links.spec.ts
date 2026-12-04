@@ -5,9 +5,10 @@ test.use({ javaScriptEnabled: false, viewport: { width: 320, height: 568 } });
 const receipts = [
   ["Solana transaction count receipt", "/receipts/5fRwufugEMuuBdP7KFtTGwf6RGPqUuaNSe5khH6jQMs2YHDuMZfoZVaWbsmN96crVzikjZC8KzftnU9qWq2ccq3C"],
   ["Coinbase SOL/USD receipt", "/receipts/3SVv91fUVVN2Se5MMpuMq5oLYunKaDm1LNqxktmpCuRcr89wPNDZDdSWVE2fbwwanof6GSF4sBLugf9y4ZefXAYE"],
+  ["Solana block production receipt", "/receipts/4nSiPn8Yvf2rkknFAKsL8mVDtY7TbCempPuaypUzi2mnDrgujZ7Bvth8PpHjeoKGQoKknb55x8LZ5PWpeQHCyaHN"],
 ];
 
-test("opens both recorded PREDICT receipts by keyboard without JavaScript", async ({ page }) => {
+test("opens recorded PREDICT receipts by keyboard without JavaScript", async ({ page }) => {
   await page.route("**/receipts/*", route => route.fulfill({ contentType: "text/html", body: "<title>Recorded receipt</title>" }));
   for (const [index, [name, path]] of receipts.entries()) {
     await page.goto("/try");

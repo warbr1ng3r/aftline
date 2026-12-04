@@ -12,6 +12,7 @@ export type ReplayMarket = {
   source: string;
   sourceUrl: string;
   receipt: string;
+  rejectedOutcomeSimulated: boolean;
 };
 
 export function OutcomeReplay({ markets }: { markets: ReplayMarket[] }) {
@@ -77,7 +78,7 @@ export function OutcomeReplay({ markets }: { markets: ReplayMarket[] }) {
               <div className={blocked ? "decision blocked" : "decision approved"}>
                 <h3 ref={decisionHeading}>{blocked ? "Blocked before signing" : "Matches the rule"}</h3>
                 <p>The recorded evidence yields <strong>{market.outcome}</strong>.</p>
-                {blocked && <p>In the original run, Solana simulation passed for {proposal}. The evidence check blocked signing.</p>}
+                {blocked && market.rejectedOutcomeSimulated && <p>In the original run, Solana simulation passed for {proposal}. The evidence check blocked signing.</p>}
               </div>
             )}
           </div>
