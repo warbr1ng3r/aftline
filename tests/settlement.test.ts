@@ -52,6 +52,8 @@ async function setup(t: TestContext) {
     contextLag: false,
     failed: false,
     sendResponseLost: false,
+    historyThrottle: [] as string[],
+    historyReads: 0,
     receiptRpcUnavailable: false,
     unavailableReceiptSignature: undefined as string | undefined,
     receiptRetryAfter: undefined as string | undefined,
@@ -199,6 +201,12 @@ async function setup(t: TestContext) {
         break;
       case "getSignaturesForAddress":
         assert.equal(params[0], market);
+        assert.equal(params[1].limit, 20);
+        assert.equal(params[1].commitment ?? "finalized", "finalized");
+        state.historyReads += 1;
+        if (state.historyThrottle.length) {
+          return new Response(null, { status: 429, headers: { "Retry-After": state.historyThrottle.shift()! } });
+        }
         result = [
           { signature: unrelatedSignature, slot: context.slot + 1, err: null, memo: null },
           { signature: state.transactionId, slot: state.settlementSlot, err: null, memo: null },
@@ -487,6 +495,38 @@ test("finds the settlement in market history after a newer version 1 transaction
   state.resolved = true;
   state.winningSide = 2;
   assert.equal(await findMarketReceipt(market), state.transactionId);
+});
+
+test("receipt discovery retries briefly throttled finalized devnet history", async t => {
+  const { market, signed, state } = await setup(t);
+  state.signedTx = await signed("NO");
+  state.finalized = true;
+  state.resolved = true;
+  state.winningSide = 2;
+  state.historyThrottle = ["1"];
+
+  const response = await getMarketReceipt(new Request(`http://localhost/api/markets/${market}/receipt`), {
+    params: Promise.resolve({ market }),
+  });
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { signature: state.transactionId });
+  assert.equal(state.historyReads, 2);
+  assert.deepEqual(state.receiptReads, [unrelatedSignature, state.transactionId]);
+});
+
+test("receipt discovery exposes long history Retry-After and starts no transaction scans", async t => {
+  const { market, state } = await setup(t);
+  state.resolved = true;
+  state.historyThrottle = ["10"];
+
+  const response = await getMarketReceipt(new Request(`http://localhost/api/markets/${market}/receipt`), {
+    params: Promise.resolve({ market }),
+  });
+  assert.equal(response.status, 503);
+  assert.equal(response.headers.get("Retry-After"), "10");
+  assert.match((await response.json()).error, /Try again in 10 seconds/);
+  assert.equal(state.historyReads, 1);
+  assert.deepEqual(state.receiptReads, []);
 });
 
 test("finds a verified older receipt when a newer transaction cannot be read", async t => {

@@ -342,9 +342,10 @@ export async function findMarketReceipt(address: Address): Promise<string | null
   if (market.phase !== "resolved") throw new ReviewError(409, "The market is still waiting for settlement.");
 
   const rpc = await getDevnetRpc();
-  const recent = await rpc.getSignaturesForAddress(address, {
+  const read = devnetReader(10_000);
+  const recent = await read(rpc.getSignaturesForAddress(address, {
     commitment: "finalized", limit: 20,
-  }).send(rpcRequest());
+  }));
 
   const successful = recent.filter(entry => entry.err === null);
   const withMemo = successful.find(entry => entry.memo?.includes(BLOCK_MEMO_PREFIX) || entry.memo?.includes(SOURCE_MEMO_PREFIX));
