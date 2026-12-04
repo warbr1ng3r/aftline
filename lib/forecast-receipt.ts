@@ -637,7 +637,7 @@ async function findHistoricalPolygonPayout(condition: string, head: bigint, read
   return findPolygonEvent(polygonBinary, payoutTopic, condition, low + 1n, high, read);
 }
 
-async function findPolygonPayout(condition: string, head: bigint, index: PolygonPayoutIndex, providers: string[]) {
+async function findPolygonPayout(condition: string, head: bigint, index: PolygonPayoutIndex) {
   // The index hint, range scans and archive reads share a budget across providers.
   const signal = AbortSignal.timeout(5_000);
   const { block: indexed } = index;
@@ -645,7 +645,7 @@ async function findPolygonPayout(condition: string, head: bigint, index: Polygon
   let retryAfter = index.retryAfter;
   function reader(activeSignal: AbortSignal): typeof polygonRpc {
     return <T>(method: string, params: unknown[], isPending?: (result: T) => boolean) =>
-      fromRpc(providers, async url => {
+      fromRpc(polygonRpcs, async url => {
         if (activeSignal.aborted || requests >= 24) {
           throw new ReviewError(503, "The Polymarket payout search is temporarily unavailable.");
         }
@@ -709,7 +709,7 @@ async function polygonPayout(condition: string, head: PolygonFinality) {
     return null;
   }
   const index = await readPolygonPayoutIndex(condition);
-  return polygonReceipt(await findPolygonPayout(condition, head.height, index, providers));
+  return polygonReceipt(await findPolygonPayout(condition, head.height, index));
 }
 
 function polygonReporterCall(data: string, length: number) {

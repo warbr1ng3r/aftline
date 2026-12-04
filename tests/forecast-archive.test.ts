@@ -465,7 +465,7 @@ test("keeps reserve provider delays for pending Polygon payout and reporter call
   assert.deepEqual(observed, [hosts[0]]);
 });
 
-test("prefers the finalized-head provider for unpinned payout discovery and still checks the other RPC", async t => {
+test("prefers the finalized-head provider for Polygon state without reordering payout logs", async t => {
   const { window, polymarket } = capture.receipt;
   const scope = { ...window, polymarket };
   const primary = "polygon.drpc.org";
@@ -508,7 +508,7 @@ test("prefers the finalized-head provider for unpinned payout discovery and stil
     if (payoutLogs) {
       assert.equal(target.fromBlock, blockNumber);
       assert.equal(target.toBlock, blockNumber);
-      if (mode === "recover" && hostname === reserve) return reply([]);
+      if (mode === "foreign" && hostname === primary) return reply([]);
       if (mode === "foreign" && hostname === reserve) {
         return reply(logs.map(log => ({ ...log, topics: [log.topics[0], condition] })));
       }
@@ -529,14 +529,13 @@ test("prefers the finalized-head provider for unpinned payout discovery and stil
   assert.equal(proof?.outcome, polymarket.outcome);
   assert.deepEqual(proof?.records, polymarket.proofs);
   assert.deepEqual({ discovery, failedPrimaryCalls, indexReads }, {
-    discovery: [reserve + " eth_call", reserve + " eth_getLogs"], failedPrimaryCalls: 6, indexReads: 1,
+    discovery: [reserve + " eth_call", primary + " eth_getLogs", reserve + " eth_getLogs"], failedPrimaryCalls: 7, indexReads: 1,
   });
 
   mode = "recover";
   discovery.length = 0;
   assert.deepEqual(await replayPolymarket(scope), proof);
-  assert.deepEqual(discovery, [reserve + " eth_call", primary + " eth_call",
-    reserve + " eth_getLogs", primary + " eth_getLogs"]);
+  assert.deepEqual(discovery, [reserve + " eth_call", primary + " eth_call", primary + " eth_getLogs"]);
 
   mode = "pending";
   discovery.length = 0;
@@ -548,7 +547,88 @@ test("prefers the finalized-head provider for unpinned payout discovery and stil
   mode = "foreign";
   discovery.length = 0;
   await assert.rejects(replayPolymarket(scope), { status: 422 });
-  assert.deepEqual(discovery, [reserve + " eth_call", reserve + " eth_getLogs"]);
+  assert.deepEqual(discovery, [reserve + " eth_call", primary + " eth_getLogs", reserve + " eth_getLogs"]);
+});
+
+test("keeps the original RPC available for indexed and broad Polygon searches", async t => {
+  const { window, polymarket } = capture.receipt;
+  const scope = { ...window, polymarket };
+  const primary = "polygon.drpc.org";
+  const reserve = "polygon-bor-rpc.publicnode.com";
+  const key = (method: string, value: unknown) => JSON.stringify([method, value]);
+  const records = new Map(capture.captured.map(entry => [key(entry.method, entry.param), entry.result]));
+  const [,, report, payout] = new URL(capture.path, "http://localhost").searchParams.get("receipt")!.split(",");
+  const payoutReceipt = records.get(key("eth_getTransactionReceipt", payout));
+  const priceReceipt = records.get(key("eth_getTransactionReceipt", report));
+  assert(payoutReceipt && typeof payoutReceipt === "object" && "blockNumber" in payoutReceipt && typeof payoutReceipt.blockNumber === "string" &&
+    "logs" in payoutReceipt && Array.isArray(payoutReceipt.logs));
+  assert(priceReceipt && typeof priceReceipt === "object" && "logs" in priceReceipt);
+  const height = payoutReceipt.blockNumber;
+  const timeout = AbortSignal.timeout;
+  let budget = new AbortController();
+  let hint = new AbortController();
+  let mode: "only-exact" | "indexed" | "unindexed" | "unavailable" = "only-exact";
+  let receiptReads = 0;
+  const lookup: string[] = [];
+  t.mock.method(AbortSignal, "timeout", (ms: number) => ms === 5_000 ? budget.signal : ms === 1_000 ? hint.signal : timeout(ms));
+  t.mock.method(globalThis, "fetch", async (input: unknown, init?: RequestInit) => {
+    const { hostname } = new URL(String(input));
+    if (hostname === "data-api.polymarket.com") {
+      return mode === "indexed" || mode === "only-exact" ? Response.json({ data: [{ condition_id: polymarket.condition,
+        resolved_block: Number(BigInt(height)), status: "resolved" }] }) :
+        new Response(null, { status: 429, headers: { "Retry-After": "61" } });
+    }
+    const { id, method, params } = JSON.parse(String(init?.body));
+    const reply = (result: unknown) => Response.json({ jsonrpc: "2.0", id, result });
+    const [target] = params;
+    if (method === "eth_getBlockByNumber" && target === "finalized" && hostname === primary) throw new TypeError("fetch failed");
+    if (method === "eth_call" && target.to === polygonBinary) {
+      return reply(words(params[1] === "finalized" || BigInt(params[1]) >= BigInt(height) ? 1n : 0n));
+    }
+    if (method === "eth_getLogs" && target.address === polygonBinary) {
+      const exact = target.fromBlock === height && target.toBlock === height;
+      lookup.push(hostname + (exact ? " exact" : " range"));
+      if (mode === "only-exact" && !exact) return reply([]);
+      if (hostname === primary && mode === "indexed" && exact) return reply([]);
+      if (hostname === reserve) {
+        const deadline = exact ? hint : budget;
+        deadline.abort(new DOMException("The read timed out", "TimeoutError"));
+        assert(init?.signal?.aborted);
+        throw init.signal.reason;
+      }
+      if (mode === "unavailable") return new Response(null, { status: 429, headers: { "Retry-After": "23" } });
+      assert(BigInt(target.fromBlock) <= BigInt(height) && BigInt(target.toBlock) >= BigInt(height));
+      return reply(payoutReceipt.logs);
+    }
+    if (method === "eth_getLogs") return reply(priceReceipt.logs);
+    if (method === "eth_getTransactionReceipt") receiptReads++;
+    const record = records.get(key(method, target));
+    assert.notEqual(record, undefined, `Unexpected ${hostname} ${method}`);
+    return reply(record);
+  });
+
+  for (const phase of ["only-exact", "indexed", "unindexed", "unavailable"] as const) {
+    await t.test(phase, async () => {
+      mode = phase;
+      lookup.length = 0;
+      receiptReads = 0;
+      budget = new AbortController();
+      hint = new AbortController();
+      if (phase === "unavailable") {
+        await assert.rejects(replayPolymarket(scope), { status: 503, retryAfter: 61 });
+        assert.deepEqual(lookup, [primary + " range", reserve + " range"]);
+        assert.equal(receiptReads, 0);
+        return;
+      }
+      const proof = await replayPolymarket(scope);
+      assert.equal(proof?.outcome, polymarket.outcome);
+      assert.deepEqual(proof?.records, polymarket.proofs);
+      const expected = phase === "only-exact" ? [primary + " exact"] :
+        phase === "indexed" ? [primary + " exact", reserve + " exact", primary + " range"] : [primary + " range"];
+      assert.deepEqual(lookup, expected);
+      assert.equal(receiptReads, 2);
+    });
+  }
 });
 
 test("preserves throttling across pinned Polygon receipts and canonical block reads", async t => {
