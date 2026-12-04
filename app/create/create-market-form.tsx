@@ -11,6 +11,13 @@ import { signExactTransaction, walletClient } from "../wallet-client";
 type SignedCreation = { signature: string; wire: string };
 type PendingCreation = Pick<PreparedMarketCreation, "market" | "plan" | "lastValidBlockHeight"> & { signature: string };
 const pendingKey = "settlement-check:pending-creation";
+const pollInterval = 4_000;
+const maxTimerDelay = 2 ** 31 - 1;
+
+function pollDelay(response: Response) {
+  const retryAfter = response.status === 503 ? response.headers.get("Retry-After") : null;
+  return retryAfter && /^\d+$/.test(retryAfter) ? Math.max(pollInterval, Number(retryAfter) * 1_000) : pollInterval;
+}
 
 function readPendingCreation(): PendingCreation | null {
   try {
@@ -75,10 +82,13 @@ export function CreateMarketForm() {
     let timer: ReturnType<typeof setTimeout>;
     let attempts = 0;
     async function check() {
+      let delay = pollInterval;
       try {
-        const { status } = await fetch(`/api/markets/create?signature=${signature}&lastValidBlockHeight=${lastValidBlockHeight}`, {
+        const statusResponse = await fetch(`/api/markets/create?signature=${signature}&lastValidBlockHeight=${lastValidBlockHeight}`, {
           cache: "no-store", signal: controller.signal,
-        }).then(res => res.json());
+        });
+        delay = pollDelay(statusResponse);
+        const { status } = statusResponse.ok ? await statusResponse.json() : {};
         if (controller.signal.aborted) return;
         if (status === "failed" || status === "expired") {
           rememberPendingCreation(null);
@@ -91,12 +101,13 @@ export function CreateMarketForm() {
         }
         if (status === "finalized") {
           const response = await fetch(`/api/markets/${address}`, { cache: "no-store", signal: controller.signal });
+          delay = pollDelay(response);
           if (response.ok) {
             const market: MarketSnapshot = await response.json();
             if (controller.signal.aborted) return;
-            if (market.authority === plan.authority && market.name === plan.name && market.endTime === plan.endTime) {
+            if (market.address === address && market.authority === plan.authority && market.name === plan.name && market.endTime === plan.endTime) {
               rememberPendingCreation(null);
-              router.push(`/?market=${market.address}`);
+              router.push(`/?market=${address}`);
               return;
             }
             setProgress("The finalized account does not match the approved market.");
@@ -104,10 +115,11 @@ export function CreateMarketForm() {
           }
         }
       } catch {
-        if (controller.signal.aborted) return;
+        // A temporary connection failure uses the normal polling interval.
       }
+      if (controller.signal.aborted) return;
       attempts += 1;
-      if (attempts < 40) timer = setTimeout(check, 4_000);
+      if (attempts < 40 && delay <= maxTimerDelay) timer = setTimeout(check, delay);
       else setProgress("The market is still unavailable. Check the original signature before creating another market.");
     }
     void check();

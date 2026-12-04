@@ -12,6 +12,7 @@ import {
 import { getSysvarClockEncoder, SYSVAR_CLOCK_ADDRESS } from "@solana/sysvars";
 import { GET as getMarket } from "../app/api/markets/[market]/route";
 import { GET as getMarketReceipt } from "../app/api/markets/[market]/receipt/route";
+import { GET as getCreationStatus } from "../app/api/markets/create/route";
 import { POST as reviewMarket } from "../app/api/review/route";
 import { COLLATERAL_MINT, DEVNET_GENESIS, DEVNET_RPC_URL, MEMO_PROGRAM, PREDICT_PROGRAM, SYSTEM_PROGRAM } from "../lib/devnet";
 import { auditMarket } from "../lib/market-audit";
@@ -63,6 +64,7 @@ async function setup(t: TestContext) {
     receiptRpcUnavailable: false,
     unavailableReceiptSignature: undefined as string | undefined,
     receiptRetryAfter: undefined as string | undefined,
+    signatureStatusRetryAfter: undefined as string | undefined,
     receiptReads: [] as string[],
     beforeReceiptRead: undefined as ((signature: string) => Promise<void>) | undefined,
     signedTx: "",
@@ -226,6 +228,9 @@ async function setup(t: TestContext) {
         ];
         break;
       case "getSignatureStatuses":
+        if (state.signatureStatusRetryAfter !== undefined) {
+          return new Response(null, { status: 429, headers: { "Retry-After": state.signatureStatusRetryAfter } });
+        }
         result = { context, value: [state.failed ? { err: "AccountNotFound" } : state.signedTx ? { err: null } : null] };
         break;
       default:
@@ -245,6 +250,15 @@ async function setup(t: TestContext) {
 
   return { market, payer, state, signed };
 }
+
+test("forwards the upstream retry delay when creation signature status is rate-limited", async t => {
+  const { state } = await setup(t);
+  state.signatureStatusRetryAfter = "10";
+  const url = `http://localhost/api/markets/create?signature=${unrelatedSignature}`;
+  const response = await getCreationStatus(new Request(url));
+  assert.equal(response.status, 503);
+  assert.equal(response.headers.get("Retry-After"), "10");
+});
 
 test("the public market import retries a short devnet throttle and preserves permanent errors", async t => {
   const { market, state } = await setup(t);

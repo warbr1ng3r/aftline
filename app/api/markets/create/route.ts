@@ -1,5 +1,5 @@
 import { isSignature, signature } from "@solana/kit";
-import { getDevnetRpc, rpcRequest } from "@/lib/devnet";
+import { devnetRateLimit, getDevnetRpc, rpcRequest } from "@/lib/devnet";
 import { readJsonBody, responseError } from "@/lib/http";
 import { prepareMarketCreation, submitMarketCreation } from "@/lib/market-creation";
 import { ReviewError } from "@/lib/review-error";
@@ -28,7 +28,7 @@ export async function GET(request: Request) {
     if (status?.confirmationStatus === "finalized") return Response.json({ status: "finalized" });
     return Response.json({ status: "pending" });
   } catch (error) {
-    return responseError(error);
+    return responseError(devnetRateLimit(error)?.error ?? error);
   }
 }
 
