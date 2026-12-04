@@ -1,10 +1,31 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { importForecastPair, parseForecastLink } from "../lib/forecast-market";
+import { forecastIssuer, importForecastPair, parseForecastLink, spotFeed } from "../lib/forecast-market";
 import { ReviewError } from "../lib/review-error";
 
 const market = "4cSdaNzQtg8Dmf1BHypZr75TN33QhyEgPUzTJMqcQQ2w";
+const otherMarket = "Dh5J4WwvwoS9qDsG5Jed2stCPuffYccj3YvLqSEgVcr";
+const opensAt = 1796325300;
 const slug = "btc-updown-15m-1796325300";
+const link = `https://polymarket.com/event/${slug}`;
+
+function catalogResponse() {
+  return Response.json({
+    slug, conditionId: `0x${"a".repeat(64)}`, eventStartTime: new Date(opensAt * 1_000).toISOString(),
+    endDate: new Date((opensAt + 900) * 1_000).toISOString(),
+    resolutionSource: "https://data.chain.link/streams/btc-usd-twap-60s-streams", outcomes: '["Up","Down"]',
+  });
+}
+
+function jupiterAccount(window: number, owner: string = forecastIssuer) {
+  const data = Buffer.alloc(676);
+  data.write("dbbed53700e3c69a", 0, "hex");
+  data[8] = 1;
+  data.writeBigUInt64LE(BigInt(window), 9);
+  data.write(spotFeed, 22, "hex");
+  data.writeBigUInt64LE(BigInt(window + 900), 62);
+  return { data: [data.toString("base64"), "base64"], owner, executable: false, lamports: 1, rentEpoch: 0, space: 676 };
+}
 
 test("parses canonical market links from both supported venues", () => {
   assert.deepEqual(parseForecastLink(`https://jup.ag/prediction/BISON-${market}?ref=example`), { market });
@@ -19,24 +40,19 @@ test("rejects foreign hosts, other series, and off-boundary windows", () => {
 });
 
 test("keeps retrying for a missing market near its window and stops for archived pairs", async t => {
-  const opensAt = 1796325300;
   let now = opensAt * 1_000;
   let catalogPublished = false;
   t.mock.method(Date, "now", () => now);
   t.mock.method(globalThis, "fetch", async (input: string, init?: RequestInit) => {
     if (new URL(input).hostname === "gamma-api.polymarket.com") {
       if (!catalogPublished) return new Response(null, { status: 404 });
-      return Response.json({
-        slug, conditionId: `0x${"a".repeat(64)}`, eventStartTime: new Date(opensAt * 1_000).toISOString(),
-        endDate: new Date((opensAt + 900) * 1_000).toISOString(),
-        resolutionSource: "https://data.chain.link/streams/btc-usd-twap-60s-streams", outcomes: '["Up","Down"]',
-      });
+      return catalogResponse();
     }
+    if (new URL(input).hostname === "lite-api.jup.ag") return Response.json({ data: [] });
     const { id } = JSON.parse(String(init?.body));
     return Response.json({ jsonrpc: "2.0", id, result: [] });
   });
 
-  const link = `https://polymarket.com/event/${slug}`;
   for (const published of [false, true]) {
     catalogPublished = published;
     const venue = published ? "Jupiter Forecast" : "Polymarket";
@@ -47,4 +63,84 @@ test("keeps retrying for a missing market near its window and stops for archived
     await assert.rejects(importForecastPair(link), error =>
       error instanceof ReviewError && error.status === 404 && error.message.startsWith(venue));
   }
+});
+
+test("falls back from empty and stale Jupiter indexes, and rejects ambiguous or foreign matches", async t => {
+  let firstIndex: string[] = [];
+  let secondIndex = [market];
+  let otherAccount = jupiterAccount(opensAt - 900);
+  let secondAvailable = true;
+  const indexReads: string[] = [];
+  t.mock.method(Date, "now", () => (opensAt + 1_200) * 1_000);
+  t.mock.method(globalThis, "fetch", async (input: string, init?: RequestInit) => {
+    const host = new URL(input).hostname;
+    if (host === "gamma-api.polymarket.com") return catalogResponse();
+    const { id, method, params } = JSON.parse(String(init?.body));
+    if (method === "getProgramAccounts") {
+      indexReads.push(host);
+      const primary = host === "api.mainnet-beta.solana.com";
+      if (!primary && !secondAvailable) return new Response(null, { status: 503 });
+      const result = (primary ? firstIndex : secondIndex).map(pubkey => ({ pubkey, account: jupiterAccount(opensAt) }));
+      return Response.json({ jsonrpc: "2.0", id, result });
+    }
+    assert.equal(method, "getAccountInfo");
+    const value = params[0] === market ? jupiterAccount(opensAt) : otherAccount;
+    return Response.json({ jsonrpc: "2.0", id, result: { context: { slot: 1 }, value } });
+  });
+
+  for (const primaryMatches of [[], [otherMarket]]) {
+    firstIndex = primaryMatches;
+    indexReads.length = 0;
+    const pair = await importForecastPair(link);
+    assert.equal(pair.jupiter.market, market);
+    assert.equal(pair.opensAt, opensAt);
+    assert.equal(pair.closesAt, opensAt + 900);
+    assert.deepEqual(indexReads, ["api.mainnet-beta.solana.com", "api.mainnet.solana.com"]);
+  }
+
+  firstIndex = [market, market];
+  indexReads.length = 0;
+  assert.equal((await importForecastPair(link)).jupiter.market, market);
+  assert.deepEqual(indexReads, ["api.mainnet-beta.solana.com"]);
+
+  firstIndex = [market, otherMarket];
+  otherAccount = jupiterAccount(opensAt);
+  await assert.rejects(importForecastPair(link), { status: 422, message: /Several Jupiter markets/ });
+
+  firstIndex = [otherMarket];
+  secondIndex = [];
+  otherAccount = jupiterAccount(opensAt, "11111111111111111111111111111111");
+  await assert.rejects(importForecastPair(link), { status: 404 });
+
+  secondAvailable = false;
+  await assert.rejects(importForecastPair(link), { status: 503 });
+});
+
+test("uses the live or upcoming Jupiter catalog for hints when the primary index is empty", async t => {
+  let now = opensAt * 1_000;
+  let catalogMarket = market;
+  const filters: (string | null)[] = [];
+  t.mock.method(Date, "now", () => now);
+  t.mock.method(globalThis, "fetch", async (input: string, init?: RequestInit) => {
+    const url = new URL(input);
+    if (url.hostname === "gamma-api.polymarket.com") return catalogResponse();
+    if (url.hostname === "lite-api.jup.ag") {
+      filters.push(url.searchParams.get("filter"));
+      return Response.json({ data: [{ markets: [{ provider: "bisonfi", marketPda: catalogMarket,
+        openTime: opensAt, closeTime: opensAt + 900 }] }] });
+    }
+    const { id, method, params } = JSON.parse(String(init?.body));
+    if (method === "getProgramAccounts") return Response.json({ jsonrpc: "2.0", id, result: [] });
+    assert.equal(method, "getAccountInfo");
+    const value = jupiterAccount(params[0] === market ? opensAt : opensAt + 900);
+    return Response.json({ jsonrpc: "2.0", id, result: { context: { slot: 1 }, value } });
+  });
+
+  assert.equal((await importForecastPair(link)).jupiter.market, market);
+  now -= 60_000;
+  assert.equal((await importForecastPair(link)).jupiter.market, market);
+  assert.deepEqual(filters, ["live", "upcoming"]);
+
+  catalogMarket = otherMarket;
+  await assert.rejects(importForecastPair(link), { status: 503, message: /no finalized BTC/ });
 });

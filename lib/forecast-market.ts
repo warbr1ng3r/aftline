@@ -1,4 +1,4 @@
-import { address, createSolanaRpc, getBase58Decoder, type Address, type Base58EncodedBytes } from "@solana/kit";
+import { address, createSolanaRpc, getBase58Decoder, isAddress, type Address, type Base58EncodedBytes } from "@solana/kit";
 import { rpcRequest } from "./devnet";
 import { ReviewError } from "./review-error";
 
@@ -13,6 +13,7 @@ const marketIdPattern = /^BISON-([1-9A-HJ-NP-Za-km-z]{32,44})(?:-(?:UP|DOWN))?$/
 
 const mainnetRpc = createSolanaRpc("https://api.mainnet-beta.solana.com");
 const publicNode = createSolanaRpc("https://solana-rpc.publicnode.com");
+const alternateIndex = createSolanaRpc("https://api.mainnet.solana.com");
 export const solanaRpcs = [publicNode, mainnetRpc];
 
 export type ForecastPair = {
@@ -126,10 +127,26 @@ export async function readJupiterMarket(market: Address, minContextSlot?: bigint
   };
 }
 
+async function catalogCandidates(opensAt: number, upcoming: boolean): Promise<Address[]> {
+  const query = new URLSearchParams({
+    provider: "bisonfi", category: "crypto", tag: "15m", includeMarkets: "true", sortBy: "beginAt",
+    filter: upcoming ? "upcoming" : "live", sortDirection: upcoming ? "asc" : "desc", start: "0", end: "15",
+  });
+  const response = await fetch(`https://lite-api.jup.ag/prediction/v1/events?${query}`, {
+    cache: "no-store", signal: AbortSignal.timeout(4_000),
+  });
+  if (!response.ok) throw new ReviewError(503, "The Jupiter Forecast catalog is temporarily unavailable.");
+  const body = await response.json() as { data?: { markets?: { provider?: string; marketPda?: string; openTime?: number; closeTime?: number }[] }[] } | null;
+  if (!Array.isArray(body?.data)) throw new ReviewError(503, "The Jupiter Forecast catalog could not be read.");
+  return body.data.flatMap(event => Array.isArray(event?.markets) ? event.markets : []).flatMap(market =>
+    market?.provider === "bisonfi" && market.openTime === opensAt && market.closeTime === opensAt + 900 &&
+    typeof market.marketPda === "string" && isAddress(market.marketPda) ? [market.marketPda] : []);
+}
+
 async function findJupiterMarket(opensAt: number) {
   const time = Buffer.alloc(8);
   time.writeBigUInt64LE(BigInt(opensAt));
-  const rows = await fromRpc([mainnetRpc, publicNode], rpc => rpc.getProgramAccounts(forecastIssuer, {
+  const search = async (rpc: typeof mainnetRpc) => (await rpc.getProgramAccounts(forecastIssuer, {
     commitment: "finalized", encoding: "base64", withContext: false, dataSlice: { offset: 0, length: 0 },
     filters: [
       { dataSize: 676n },
@@ -137,17 +154,34 @@ async function findJupiterMarket(opensAt: number) {
       { memcmp: { offset: 9n, bytes: base58.decode(time) as Base58EncodedBytes, encoding: "base58" } },
       { memcmp: { offset: 22n, bytes: base58.decode(Buffer.from(spotFeed, "hex")) as Base58EncodedBytes, encoding: "base58" } },
     ],
-  }).send(rpcRequest()), "Solana");
-  const candidates = await Promise.all(rows.map(row => readJupiterMarket(row.pubkey)
-    .then(() => row.pubkey)
-    .catch(error => {
-      if (error instanceof ReviewError && error.status === 422) return null;
-      throw error;
-    })));
-  const matches = candidates.filter(market => market !== null);
-  if (matches.length === 0) throw missingMarket(opensAt, "Jupiter Forecast has no finalized BTC 15-minute market for this window yet.");
-  requireProof(matches.length === 1, "Several Jupiter markets match this window. Import the intended Jupiter market link.");
-  return matches[0];
+  }).send(rpcRequest())).map(({ pubkey }) => pubkey);
+
+  const now = Math.floor(Date.now() / 1_000);
+  const sources = [() => search(mainnetRpc)];
+  if (now >= opensAt - 300 && now < opensAt + 900) {
+    sources.push(() => catalogCandidates(opensAt, now < opensAt));
+  }
+  sources.push(() => search(alternateIndex));
+  let completed = 0;
+  for (const findCandidates of sources) {
+    try {
+      const addresses = [...new Set(await findCandidates())];
+      const candidates = await Promise.all(addresses.map(market => readJupiterMarket(market)
+        .then(account => account.opensAt === opensAt ? market : null)
+        .catch(error => {
+          if (error instanceof ReviewError && error.status === 422) return null;
+          throw error;
+        })));
+      const matches = candidates.filter(market => market !== null);
+      requireProof(matches.length <= 1, "Several Jupiter markets match this window. Import the intended Jupiter market link.");
+      if (matches.length === 1) return matches[0];
+      completed++;
+    } catch (error) {
+      if (error instanceof ReviewError && error.status < 500) throw error;
+    }
+  }
+  if (completed < sources.length) throw new ReviewError(503, "Jupiter Forecast market lookup is temporarily unavailable.");
+  throw missingMarket(opensAt, "Jupiter Forecast has no finalized BTC 15-minute market for this window yet.");
 }
 
 async function readPolymarket(opensAt: number) {
