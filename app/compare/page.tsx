@@ -14,10 +14,39 @@ import { PositionCheck, type PositionProof, PositionProofForm, PositionProofLink
 import { RetryImport } from "./retry-import";
 import { WindowClock } from "./window-clock";
 
-export const metadata: Metadata = {
-  title: "Compare BTC settlements · Aftline",
-  description: "Match Jupiter Forecast and Polymarket by the exact BTC window, compare their rules, and verify finalized payouts.",
-};
+type CompareQuery = Awaited<Parameters<typeof ComparePage>[0]["searchParams"]>;
+
+function previewOpensAt(query: CompareQuery) {
+  if (query.live !== undefined || query.jupiter !== undefined || query.polymarket !== undefined) return;
+  if (query.market === undefined) {
+    if (query.receipt !== undefined) return;
+    if (query.example === undefined) return forecastReference.pair.opensAt;
+    if (query.example === "reverse") return reverseForecastReference.pair.opensAt;
+    return;
+  }
+  if (typeof query.market !== "string") return;
+  let input: ReturnType<typeof parseForecastLink>;
+  try {
+    input = parseForecastLink(query.market.trim().slice(0, 360));
+  } catch {
+    return;
+  }
+  const entry = journal.find(row => "market" in input ? row.jupiter.market === input.market : row.opensAt === input.opensAt);
+  if (!entry) return;
+  if (query.receipt !== undefined && query.receipt !== [
+    entry.jupiter.openingTransaction, entry.jupiter.settlementTransaction,
+    entry.polymarket.reportTransaction, entry.polymarket.settlementTransaction,
+  ].join(",")) return;
+  return entry.opensAt;
+}
+
+export async function generateMetadata({ searchParams }: Parameters<typeof ComparePage>[0]): Promise<Metadata> {
+  const opensAt = previewOpensAt(await searchParams);
+  const title = opensAt === undefined ? "Compare BTC settlements · Aftline" :
+    `BTC settlements · ${new Date(opensAt * 1_000).toISOString().slice(0, 10)} ${time(opensAt)}–${time(opensAt + 900)} UTC · Aftline`;
+  const description = "Match Jupiter Forecast and Polymarket by the exact BTC window, compare their rules, and verify finalized payouts.";
+  return { title, description, openGraph: { title, description } };
+}
 
 type Evidence = NonNullable<Awaited<ReturnType<typeof replayJupiter>>>;
 type Status = { evidence?: Evidence; message?: string; rejected?: boolean };
