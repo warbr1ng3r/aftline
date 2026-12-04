@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { setImmediate } from "node:timers/promises";
 import { address } from "@solana/kit";
 import { forecastIssuer, importForecastPair, parseForecastLink, PolymarketCatalogUnavailable, readJupiterMarket, spotFeed } from "../lib/forecast-market";
 import { responseError } from "../lib/http";
@@ -374,6 +375,74 @@ test("keeps retrying for a missing market near its window and stops for archived
     await assert.rejects(importForecastPair(link), error =>
       error instanceof ReviewError && error.status === 404 && error.message.startsWith(venue));
   }
+});
+
+test("keeps the strongest backoff across concurrent Polymarket URL discovery", async t => {
+  const { window, jupiter, polymarket } = capturedReceipt.receipt;
+  const market = jupiter.market;
+  const slug = polymarket.slug;
+  const link = `https://polymarket.com/event/${slug}`;
+  const account = capturedReceipt.captured.find(record => record.method === "getAccountInfo" && record.param === market);
+  assert(account);
+  let now = (window.opensAt + 60) * 1_000;
+  let slow: "Gamma" | "Jupiter" = "Gamma";
+  let index: "available" | "absent" | number = 13;
+  let gamma: "available" | "conflict" | "absent" | number = 61;
+  const limited = (status: number, hint: number) => new Response(null, {
+    status, headers: { "Retry-After": String(hint) },
+  });
+  t.mock.method(Date, "now", () => now);
+  t.mock.method(globalThis, "fetch", async (input: unknown, init?: RequestInit) => {
+    const url = new URL(String(input));
+    if (url.hostname === "gamma-api.polymarket.com") {
+      assert.equal(url.pathname, `/markets/slug/${slug}`);
+      if (slow === "Gamma") await setImmediate();
+      if (typeof gamma === "number") return limited(429, gamma);
+      if (gamma === "absent") return new Response(null, { status: 404 });
+      return Response.json({ slug, conditionId: polymarket.condition,
+        eventStartTime: new Date(window.opensAt * 1_000).toISOString(),
+        endDate: new Date(window.closesAt * 1_000).toISOString(),
+        resolutionSource: "https://data.chain.link/streams/btc-usd-twap-60s-streams",
+        outcomes: gamma === "conflict" ? ["Down", "Up"] : ["Up", "Down"],
+      });
+    }
+    if (url.hostname === "lite-api.jup.ag") return Response.json({ data: [] });
+    const { id, method, params } = JSON.parse(String(init?.body));
+    const reply = (result: unknown) => Response.json({ jsonrpc: "2.0", id, result });
+    if (method === "getProgramAccounts") {
+      if (slow === "Jupiter") await setImmediate();
+      if (typeof index === "number") return limited(503, index);
+      return reply(index === "available" ? [{ pubkey: market }] : []);
+    }
+    assert.equal(method, "getAccountInfo");
+    assert.equal(params[0], market);
+    return reply(account.result);
+  });
+
+  const load = () => importForecastPair(link);
+  await assert.rejects(load(), { status: 503, retryAfter: 61 });
+
+  slow = "Jupiter";
+  index = 72;
+  await assert.rejects(load(), { status: 503, retryAfter: 72 });
+
+  slow = "Gamma";
+  gamma = "conflict";
+  await assert.rejects(load(), { status: 422, retryAfter: undefined });
+
+  now = (window.closesAt + 600) * 1_000;
+  gamma = "absent";
+  await assert.rejects(load(), error => error instanceof PolymarketCatalogUnavailable &&
+    error.status === 404 && error.retryAfter === undefined);
+
+  slow = "Jupiter";
+  gamma = 61;
+  index = "absent";
+  await assert.rejects(load(), { status: 404, retryAfter: undefined });
+
+  index = "available";
+  gamma = "available";
+  assert.deepEqual(await load(), { ...window, jupiter: { market }, polymarket: { condition: polymarket.condition, slug } });
 });
 
 test("treats an unreadable Gamma success as unavailable and rejects readable market conflicts", async t => {

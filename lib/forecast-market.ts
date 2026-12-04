@@ -358,6 +358,16 @@ export async function importForecastPair(link: string): Promise<ForecastPair> {
     return { opensAt, closesAt, jupiter, polymarket: await readPolymarket(opensAt, jupiter.compacted) };
   }
   const { opensAt } = input;
-  const [jupiter, polymarket] = await Promise.all([findJupiterMarket(opensAt), readPolymarket(opensAt)]);
+  let unavailable: ReviewError | undefined;
+  function recordUnavailable(error: unknown) {
+    if (!(error instanceof ReviewError) || error.status !== 503) throw error;
+    if (!unavailable || (error.retryAfter ?? -1) > (unavailable.retryAfter ?? -1)) unavailable = error;
+    return null;
+  }
+  const [jupiter, polymarket] = await Promise.all([
+    findJupiterMarket(opensAt).catch(recordUnavailable),
+    readPolymarket(opensAt).catch(recordUnavailable),
+  ]);
+  if (!jupiter || !polymarket) throw unavailable;
   return { opensAt, closesAt: opensAt + 900, jupiter, polymarket };
 }
