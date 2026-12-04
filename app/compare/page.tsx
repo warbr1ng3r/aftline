@@ -288,7 +288,9 @@ export default async function ComparePage({ searchParams }: {
         <button className="primary" type="submit">Find matching market</button>
       </form>
       {error && <div className="notice error" role="alert">
-        {error}{" "}{canRetry && <><RetryImport />{" · "}</>}<Link href="/compare">Open verified example ↗</Link>
+        {error}{" "}{canRetry && <>
+          <RetryImport href={shareUrl(link, { reverse, recheck, jupiter, polymarket, receipt: sharedReceipt?.token })} />{" · "}
+        </>}<Link href="/compare">Open verified example ↗</Link>
       </div>}
     </section>
     {scope && <>

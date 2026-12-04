@@ -5,6 +5,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, test as browserTest, type Page, type Request } from "@playwright/test";
+import windows from "../../app/evidence/btc-windows.json" with { type: "json" };
 
 const market = "https://polymarket.com/event/btc-updown-15m-1796325300";
 const jupiter = "https://jup.ag/prediction/BISON-4cSdaNzQtg8Dmf1BHypZr75TN33QhyEgPUzTJMqcQQ2w";
@@ -61,6 +62,40 @@ function isImportRefresh(request: Request, link: string) {
     new URL(request.url()).searchParams.get("market") === link;
 }
 
+test("retries the same market, pins and side from a native link without JavaScript", async ({ browser, importServer }) => {
+  const { base, published } = importServer;
+  const context = await browser.newContext({ javaScriptEnabled: false, viewport: { width: 320, height: 800 } });
+  try {
+    const page = await context.newPage();
+    const journalEntry = windows.find(entry => entry.opensAt === 1796325300)!;
+    const receipt = [journalEntry.jupiter.openingTransaction, journalEntry.jupiter.settlementTransaction,
+      journalEntry.polymarket.reportTransaction, journalEntry.polymarket.settlementTransaction].join(",");
+    const retryPath = `/compare?${new URLSearchParams({ market: jupiter, receipt, side: "DOWN" })}`;
+    await page.goto(`${base}${retryPath}`);
+
+    await expect(page.getByText("Polymarket has no BTC 15-minute market for this exact window yet.")).toBeVisible();
+    const retry = page.getByRole("link", { name: "Retry market import" });
+    await expect(retry).toHaveAttribute("href", retryPath, { timeout: 3_000 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+
+    await writeFile(published, "");
+    await retry.focus();
+    const navigation = page.waitForRequest(request => request.isNavigationRequest() && request.url() === `${base}${retryPath}`);
+    await page.keyboard.press("Enter");
+    expect((await navigation).method()).toBe("GET");
+    await expect(page).toHaveURL(`${base}${retryPath}`);
+    await expect(page.getByRole("region", { name: "Matched UTC window" })).toContainText("19:15–19:30");
+    await expect(page.getByRole("button", { name: "Jupiter DOWN" })).toHaveAttribute("aria-pressed", "true");
+
+    const offBoundary = "https://polymarket.com/event/btc-updown-15m-1796325301";
+    await page.goto(`${base}/compare?${new URLSearchParams({ market: offBoundary, side: "DOWN" })}`);
+    await expect(page.getByText("The Polymarket link does not start on a UTC quarter hour.")).toBeVisible();
+    await expect(retry).toHaveCount(0);
+  } finally {
+    await context.close();
+  }
+});
+
 test("imports the same live pair once the catalog publishes while its tab is hidden", async ({ page, importServer }) => {
   const { base, published } = importServer;
   await page.clock.install({ time: new Date("2026-12-03T19:16:00Z") });
@@ -80,7 +115,7 @@ test("imports the same live pair once the catalog publishes while its tab is hid
     const initialUrl = page.url();
     expect(new URL(initialUrl).searchParams.get("market")).toBe(market);
     await expect(page.getByText("Polymarket has no BTC 15-minute market for this exact window yet.")).toBeVisible();
-    await expect(page.getByRole("button", { name: "Retry market import" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Retry market import" })).toBeVisible();
     await setVisibility(page, "hidden");
     await page.clock.fastForward(310_000);
     expect(retries).toBe(0);
@@ -109,7 +144,7 @@ test("keeps retrying a pending import when the device clock jumps forward", asyn
   const { base, published } = importServer;
   await page.clock.install({ time: new Date("2026-12-03T19:16:00Z") });
   await page.goto(`${base}/compare?live=1`);
-  await expect(page.getByRole("button", { name: "Retry market import" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Retry market import" })).toBeVisible();
   await page.clock.runFor(1_000);
 
   await writeFile(published, "");
@@ -126,12 +161,12 @@ test("keeps retrying a pending import when the device clock jumps forward", asyn
 
 test("keeps manual import available when the one late automatic attempt fails", async ({ page, importServer }) => {
   const { base, published } = importServer;
-  const initialUrl = `${base}/compare?${new URLSearchParams({ market: jupiter })}`;
+  const initialUrl = `${base}/compare?${new URLSearchParams({ market: jupiter, side: "UP" })}`;
   const isRetry = (request: Request) => isImportRefresh(request, jupiter);
   await page.clock.install({ time: new Date("2026-12-03T19:16:00Z") });
   await page.goto(initialUrl);
 
-  const retry = page.getByRole("button", { name: "Retry market import" });
+  const retry = page.getByRole("link", { name: "Retry market import" });
   await expect(retry).toBeVisible();
   await setVisibility(page, "hidden");
   await page.clock.fastForward(310_000);
@@ -147,8 +182,20 @@ test("keeps manual import available when the one late automatic attempt fails", 
   await page.clock.fastForward(24_000);
   expect(await unexpected).toBeUndefined();
 
+  const [newTab] = await Promise.all([
+    page.context().waitForEvent("page", { timeout: 5_000 }),
+    retry.click({ modifiers: ["ControlOrMeta"] }),
+  ]);
+  try {
+    await expect(newTab).toHaveURL(initialUrl);
+    await expect(newTab.getByRole("link", { name: "Retry market import" })).toBeVisible();
+  } finally {
+    await newTab.close();
+  }
+  expect(page.url()).toBe(initialUrl);
+
   await writeFile(published, "");
-  await Promise.all([page.waitForRequest(isRetry), retry.click()]);
+  await Promise.all([page.waitForRequest(isRetry, { timeout: 5_000 }), retry.click()]);
   await expect(page.getByRole("region", { name: "Matched UTC window" })).toContainText("Live window");
   await expect(page.getByRole("region", { name: "Polymarket" }).getByRole("link", { name: /Open market/ })).toHaveAttribute("href", market);
   expect(page.url()).toBe(initialUrl);

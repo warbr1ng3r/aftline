@@ -328,7 +328,7 @@ test("verifies a closed pinned settlement after the catalog removes its listing"
   const link = (query: Record<string, string>) => `${base}/compare?${new URLSearchParams(query)}`;
   const window = page.getByRole("region", { name: "Matched UTC window" });
   const missing = page.getByText("Polymarket has no BTC 15-minute market for this exact window yet.");
-  const retry = page.getByRole("button", { name: "Retry market import" });
+  const retry = page.getByRole("link", { name: "Retry market import" });
   await writeFile(mode, "missing");
   await page.goto(link({ market, receipt, side: "UP" }));
   await expect(window).toContainText("04:30–04:45");

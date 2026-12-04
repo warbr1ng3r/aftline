@@ -2,8 +2,9 @@
 
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, useTransition } from "react";
+import { PositionProofLink } from "./position-check";
 
-export function RetryImport() {
+export function RetryImport({ href }: { href: string }) {
   const router = useRouter();
   const [expiresAt] = useState(() => performance.now() + 300_000);
   const [pending, startTransition] = useTransition();
@@ -37,7 +38,11 @@ export function RetryImport() {
     };
   }, [expiresAt, pending, retry]);
 
-  return <button className="text-button" type="button" disabled={pending} onClick={retry}>
+  return <PositionProofLink className="text-button" href={href} aria-disabled={pending} onClick={event => {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    retry();
+  }}>
     {pending ? "Retrying market import…" : "Retry market import"}
-  </button>;
+  </PositionProofLink>;
 }
