@@ -262,20 +262,25 @@ async function readPolymarket(opensAt: number) {
       resolutionSource?: unknown; outcomes?: unknown;
     } | null) ?? {};
   const condition = typeof conditionId === "string" ? conditionId : undefined;
-  const outcomeOrder = Array.isArray(outcomes) ? JSON.stringify(outcomes) :
-    typeof outcomes === "string" ? outcomes.replace(/\s/g, "") : undefined;
+  const readableOutcomes = Array.isArray(outcomes) || typeof outcomes === "string";
+  let outcomeOrder: unknown = outcomes;
+  if (typeof outcomes === "string") {
+    try { outcomeOrder = JSON.parse(outcomes); }
+    catch { outcomeOrder = undefined; }
+  }
+  const exactOutcomes = Array.isArray(outcomeOrder) && outcomeOrder.length === 2 &&
+    outcomeOrder[0] === "Up" && outcomeOrder[1] === "Down";
   const checks = [
     [catalogSlug, catalogSlug === slug],
     [condition, condition !== undefined && /^0x[0-9a-f]{64}$/.test(condition)],
     [eventStartTime, typeof eventStartTime === "string" && Date.parse(eventStartTime) === opensAt * 1_000],
     [endDate, typeof endDate === "string" && Date.parse(endDate) === (opensAt + 900) * 1_000],
     [resolutionSource, resolutionSource === "https://data.chain.link/streams/btc-usd-twap-60s-streams"],
-    [outcomeOrder, outcomeOrder === '["Up","Down"]'],
   ] as const;
   // A partial response can still contradict the requested market.
-  requireProof(checks.every(([value, matches]) => typeof value !== "string" || matches),
+  requireProof(checks.every(([value, matches]) => typeof value !== "string" || matches) && (!readableOutcomes || exactOutcomes),
   "The Polymarket contract could not be matched by exact window, outcome order, and published BTC TWAP rule.");
-  if (condition === undefined || checks.some(([value]) => typeof value !== "string")) {
+  if (condition === undefined || !exactOutcomes || checks.some(([value]) => typeof value !== "string")) {
     throw new PolymarketCatalogUnavailable(opensAt, { condition });
   }
   return { condition, slug };

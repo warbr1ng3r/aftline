@@ -326,13 +326,21 @@ test("treats an unreadable Gamma success as unavailable and rejects readable mar
       error instanceof PolymarketCatalogUnavailable && error.status === 503 && error.opensAt === catalogOpensAt);
   }
 
-  catalog = Response.json({ ...known, outcomes: {} });
-  await assert.rejects(importForecastPair(canonical), error =>
-    error instanceof PolymarketCatalogUnavailable && error.condition === known.conditionId);
+  for (const outcomes of [undefined, null, {}, 42]) {
+    catalog = Response.json({ ...known, outcomes });
+    await assert.rejects(importForecastPair(canonical), error =>
+      error instanceof PolymarketCatalogUnavailable && error.condition === known.conditionId);
+  }
 
   for (const body of [
     { ...known, eventStartTime: "2026-12-01T00:00:00Z", outcomes: {} },
     { ...known, resolutionSource: "https://example.com", outcomes: ["Up", "Down"] },
+    { ...known, outcomes: '["U p", "Down"]' },
+    { ...known, outcomes: '["Up", "Down "]' },
+    { ...known, outcomes: '["Down", "Up"]' },
+    { ...known, outcomes: '["Up", "Down",]' },
+    { ...known, outcomes: 'null' },
+    { ...known, outcomes: ["U p", "Down"] },
     { ...known, outcomes: ["Down", "Up"] },
     { ...known, outcomes: ["Yes", "No"] },
     { ...known, outcomes: ["Up", null] },
@@ -347,8 +355,10 @@ test("treats an unreadable Gamma success as unavailable and rejects readable mar
   catalog = Response.json(known);
   const pair = await importForecastPair(canonical);
   assert.equal(pair.polymarket.condition, known.conditionId);
-  catalog = Response.json({ ...known, outcomes: JSON.parse(known.outcomes) });
-  assert.deepEqual(await importForecastPair(canonical), pair);
+  for (const outcomes of [JSON.parse(known.outcomes), ' [\n "Up",\t"Down"\n ] ', '["\\u0055p", "Down"]']) {
+    catalog = Response.json({ ...known, outcomes });
+    assert.deepEqual(await importForecastPair(canonical), pair);
+  }
 });
 
 test("falls back from empty and stale Jupiter indexes, and rejects ambiguous or foreign matches", async t => {
