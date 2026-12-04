@@ -159,6 +159,16 @@ test("keeps pinned copies when only Polygon payout is unavailable with a healthy
   await expect(page.getByRole("region", { name: "Jupiter Forecast" }).getByText("Matches finalized payout")).toBeVisible();
   await expect(payment.getByRole("alert")).toContainText("Proof temporarily unavailable");
   await expect(page.getByRole("link", { name: "Open receipt JSON" })).toHaveCount(0);
+  await page.setViewportSize({ width: 701, height: 800 });
+  const pendingLeg = positions.locator(".facts > div").filter({ hasText: "Polymarket DOWN" });
+  await expect(pendingLeg).toContainText("Payout proof unavailable");
+  expect(await pendingLeg.locator("dt, dd").evaluateAll(cells => cells.every(cell => {
+    const text = document.createRange();
+    text.selectNodeContents(cell);
+    const bounds = cell.getBoundingClientRect();
+    return Array.from(text.getClientRects()).every(line => line.left >= bounds.left - 1 && line.right <= bounds.right + 1);
+  }))).toBe(true);
+  await page.setViewportSize({ width: 320, height: 800 });
   const proofCopy = strip.getByRole("button", { name: "Copy proof link", exact: true });
   await expect(proofCopy).toBeVisible({ timeout: 3_000 });
   await proofCopy.focus();

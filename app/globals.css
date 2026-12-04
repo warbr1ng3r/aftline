@@ -340,7 +340,7 @@ legend { font-size: .87rem; font-weight: 650; margin-bottom: .45rem; }
 .position-check .choices { margin-top: .65rem; }
 .position-check .choice { padding: .44rem .3rem; font-size: .79rem; }
 .position-check strong { color: var(--text); }
-.position-check .facts > div { grid-template-columns: minmax(0, 1fr) max-content; }
+.position-check .facts > div { grid-template-columns: minmax(min-content, 1fr) minmax(0, 1fr); }
 .position-check .position-result strong { color: var(--accent); }
 .combined-amount { display: block; margin-top: .55rem; color: var(--purple); font-variant-numeric: tabular-nums; font-size: clamp(1.48rem, 3vw, 2.3rem); line-height: 1.2; }
 .venue-grid { gap: .7rem; margin: .7rem 0; }
@@ -357,7 +357,7 @@ legend { font-size: .87rem; font-weight: 650; margin-bottom: .45rem; }
 }
 .outcome-up { background: var(--success-bg); color: var(--accent); }
 .outcome-down { background: var(--purple-fill); color: var(--purple); }
-.proof-prices dd { font-size: .83rem; }
+.proof-prices dd { font-size: .83rem; word-break: break-all; }
 .proof-confirmed { color: var(--accent); font-size: .78rem; margin: .7rem 0 0; }
 .forecast-records { padding: 0; display: flex; list-style: none; gap: .36rem .9rem; flex-wrap: wrap; font-size: .78rem; }
 .venue-link, .refresh-proofs { font-size: .83rem; }
