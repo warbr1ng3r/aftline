@@ -142,6 +142,7 @@ export function PositionCheck({ market, proofs, sharedSide, comparisonPath, rech
       </dl>}
       {bothVerified && <p className="position-result"><strong>{wins} of 2 positions pay out</strong> in the verified result.</p>}
     </div>
+    {!proofs && <p><a className="text-button" href="#rule-comparison">See settlement rules ↑</a></p>}
     {sharePath && (ready || sharedSide) && <div className="receipt-share">
       <CopyLink path={sharePath} subject={recheckSharedPositions ? "recheck" : "comparison"} nativeFallback={Boolean(sharedSide)} />
     </div>}
