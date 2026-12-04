@@ -48,13 +48,19 @@ export default async function BtcSettlementEvidence({ searchParams }: {
       </thead>
       <tbody>
         {rows.map(({ opensAt, jupiter, polymarket }) => {
-          const market = `https://polymarket.com/event/btc-updown-15m-${opensAt}`;
           const different = jupiter.outcome !== polymarket.outcome;
+          const recheck = new URLSearchParams({
+            market: `https://jup.ag/prediction/BISON-${jupiter.market}`,
+            recheck: "1",
+            receipt: [jupiter.openingTransaction, jupiter.settlementTransaction,
+              polymarket.reportTransaction, polymarket.settlementTransaction].join(","),
+          });
+          if (different) recheck.set("side", polymarket.outcome);
           return <tr key={opensAt} className={different ? "different-outcomes" : undefined}>
             <th scope="row">
               <span className="evidence-time">{utcTime(opensAt)}–{utcTime(opensAt + 900)}</span>
               {different && <span className="evidence-divergence">Outcomes differ</span>}
-              <Link href={`/compare?${new URLSearchParams({ market, recheck: "1" })}`} prefetch={false}>Recheck ↗</Link>
+              <Link href={`/compare?${recheck}`} prefetch={false}>Recheck ↗</Link>
             </th>
             <td>
               <span className={`outcome outcome-${jupiter.outcome.toLowerCase()}`}>{jupiter.outcome}</span>

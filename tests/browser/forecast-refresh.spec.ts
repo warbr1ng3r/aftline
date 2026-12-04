@@ -341,14 +341,17 @@ test("rechecks a journal window through finalized records while market and histo
 
   const jupiter = page.getByRole("region", { name: "Jupiter Forecast" });
   const polymarket = page.getByRole("region", { name: "Polymarket" });
+  const payouts = page.getByLabel("Hypothetical position payouts").locator("dd");
+  await expect(payouts).toHaveText(["Would pay $0", "Would pay $0"]);
   await page.getByLabel("Jupiter settlement signature").fill(windows[0].jupiter.settlementTransaction);
   await page.getByRole("button", { name: "Check Jupiter transaction" }).click();
   await expect(jupiter.getByRole("alert")).toContainText("This transaction belongs to a different Jupiter Forecast market.");
   await expect(polymarket.getByText("Matches finalized payout")).toBeVisible();
-  await expect(page.getByLabel("Hypothetical position payouts").locator("dd")).toHaveText(["Payout proof rejected", "Would pay out"]);
+  await expect(payouts).toHaveText(["Payout proof rejected", "Would pay $0"]);
 
   await page.getByLabel("Polymarket payout hash").fill(windows[0].polymarket.settlementTransaction);
   await page.getByRole("button", { name: "Check Polymarket transaction" }).click();
   await expect(polymarket.getByRole("alert")).toContainText("This transaction belongs to a different Polymarket condition.");
   await expect(jupiter.getByText("Matches finalized payout")).toBeVisible();
+  await expect(payouts).toHaveText(["Would pay $0", "Payout proof rejected"]);
 });

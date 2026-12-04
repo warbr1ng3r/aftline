@@ -4,6 +4,17 @@ import windows from "../../app/evidence/btc-windows.json" with { type: "json" };
 
 test.use({ javaScriptEnabled: false, viewport: { width: 320, height: 800 } });
 
+function expectedRecheck({ jupiter, polymarket }: typeof windows[number]) {
+  const query = new URLSearchParams({
+    market: `https://jup.ag/prediction/BISON-${jupiter.market}`,
+    recheck: "1",
+    receipt: [jupiter.openingTransaction, jupiter.settlementTransaction,
+      polymarket.reportTransaction, polymarket.settlementTransaction].join(","),
+  });
+  if (jupiter.outcome !== polymarket.outcome) query.set("side", polymarket.outcome);
+  return `/compare?${query}`;
+}
+
 test("finds all six opposing outcomes and returns to the full journal by keyboard", async ({ page }) => {
   await page.goto("/evidence");
   const views = page.getByRole("navigation", { name: "Journal views" });
@@ -13,6 +24,11 @@ test("finds all six opposing outcomes and returns to the full journal by keyboar
   await expect(all).toHaveAttribute("aria-current", "page", { timeout: 3_000 });
   await expect(table.getByRole("row")).toHaveCount(49);
   await expect(table.getByRole("link", { name: /\btx\b/ })).toHaveCount(192);
+  const hrefs = await table.getByRole("link", { name: "Recheck" }).evaluateAll(links => links.map(link => link.getAttribute("href")));
+  expect(hrefs).toHaveLength(windows.length);
+  for (const [index, entry] of windows.entries()) {
+    expect(hrefs[index], `Recheck identity for UTC epoch ${entry.opensAt}`).toBe(expectedRecheck(entry));
+  }
 
   await all.focus();
   await page.keyboard.press("Tab");
@@ -35,8 +51,7 @@ test("finds all six opposing outcomes and returns to the full journal by keyboar
     await expect(row.getByRole("cell").nth(0).getByText(jupiter, { exact: true })).toBeVisible();
     await expect(row.getByRole("cell").nth(1).getByText(polymarket, { exact: true })).toBeVisible();
     const link = row.getByRole("rowheader").getByRole("link", { name: "Recheck" });
-    const market = `https://polymarket.com/event/btc-updown-15m-${opensAt}`;
-    await expect(link).toHaveAttribute("href", `/compare?${new URLSearchParams({ market, recheck: "1" })}`);
+    await expect(link).toHaveAttribute("href", expectedRecheck(windows.find(window => window.opensAt === opensAt)!));
   }
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 
@@ -58,4 +73,35 @@ test("finds all six opposing outcomes and returns to the full journal by keyboar
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/\/evidence$/);
   await expect(table.getByRole("row")).toHaveCount(49);
+});
+
+test("rechecks a divergent row and shows the two zero-paying positions without JavaScript", async ({ page }) => {
+  const entry = windows.find(window => window.opensAt === 1796297400)!;
+  await page.goto("/evidence?view=opposite");
+  const row = page.getByRole("rowheader").filter({ hasText: "11:30–11:45" });
+  const recheck = row.getByRole("link", { name: "Recheck" });
+  await recheck.focus();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(new URL(expectedRecheck(entry), page.url()).href);
+  await expect(page.getByRole("region", { name: "Matched UTC window" })).toContainText("11:30–11:45");
+
+  await expect(page.getByText("Matches finalized payout")).toHaveCount(2);
+  const jupiter = page.getByRole("region", { name: "Jupiter Forecast" });
+  const polymarket = page.getByRole("region", { name: "Polymarket" });
+  await expect(jupiter.getByRole("link", { name: "Opening price transaction" }))
+    .toHaveAttribute("href", `https://explorer.solana.com/tx/${entry.jupiter.openingTransaction}`);
+  await expect(jupiter.getByRole("link", { name: "Closing price and outcome transaction" }))
+    .toHaveAttribute("href", `https://explorer.solana.com/tx/${entry.jupiter.settlementTransaction}`);
+  await expect(polymarket.getByRole("link", { name: "Price report transaction" }))
+    .toHaveAttribute("href", `https://polygonscan.com/tx/${entry.polymarket.reportTransaction}`);
+  await expect(polymarket.getByRole("link", { name: "Payout transaction" }))
+    .toHaveAttribute("href", `https://polygonscan.com/tx/${entry.polymarket.settlementTransaction}`);
+
+  await expect(page.getByRole("button", { name: "Jupiter UP", exact: true })).toHaveAttribute("aria-pressed", "true");
+  const positions = page.getByLabel("Hypothetical position payouts");
+  await expect(positions.locator("dt")).toHaveText(["Jupiter Forecast UP", "Polymarket DOWN"]);
+  await expect(positions.locator("dd")).toHaveText(["Would pay $0", "Would pay $0"]);
+  await expect(page.getByText("0 of 2 positions pay out")).toBeVisible();
+  await expect(page.getByTestId("combined-payout")).toContainText("$0 + $0");
+  await expect(page.getByRole("button", { name: /connect wallet/i })).toHaveCount(0);
 });
