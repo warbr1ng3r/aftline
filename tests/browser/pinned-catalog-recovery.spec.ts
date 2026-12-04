@@ -156,8 +156,9 @@ test("keeps the longest Jupiter backoff when a pinned opening and bounded accoun
   const api = new URL(capture.path, base);
   const comparison = new URL(`/compare${api.search}`, base);
   comparison.searchParams.set("side", "DOWN");
+  comparison.hash = "opposing-positions";
   const receipt = comparison.searchParams.get("receipt");
-  const context = await browser.newContext({ javaScriptEnabled: false });
+  const context = await browser.newContext({ javaScriptEnabled: false, viewport: { width: 320, height: 568 } });
   try {
     const page = await context.newPage();
     const fault = "captured-proof-jupiter-split-backoff";
@@ -170,6 +171,9 @@ test("keeps the longest Jupiter backoff when a pinned opening and bounded accoun
     await expect(jupiter.getByRole("alert")).toContainText("Try again in 61 seconds.");
     await expect(jupiter.getByText("Matches finalized payout")).toHaveCount(0);
     await expect(polygon.getByText("Matches finalized payout")).toBeVisible();
+    const verifiedVenue = page.getByText("Polymarket settlement verified.", { exact: true });
+    await expect(verifiedVenue).toBeInViewport({ ratio: 1 });
+    await expect(page.getByLabel("Hypothetical position payouts").getByText("Payout proof unavailable")).toBeInViewport({ ratio: 1 });
     await expect(page.getByRole("link", { name: "Open receipt JSON" })).toHaveCount(0);
     const reads = (await readFile(`${mode}.${fault}`, "utf8")).trim().split("\n");
     expect(reads.sort()).toEqual(["api.mainnet-beta.solana.com", "solana-rpc.publicnode.com"].flatMap(host =>
@@ -180,19 +184,22 @@ test("keeps the longest Jupiter backoff when a pinned opening and bounded accoun
     await retry.focus();
     await page.keyboard.press("Enter");
     await expect(page.getByText("Matches finalized payout", { exact: true })).toHaveCount(2);
+    await expect(page.getByText(/settlement verified\.$/)).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Jupiter DOWN", exact: true })).toHaveAttribute("aria-pressed", "true");
     const recovered = await request.get(api.href);
     expect(recovered.status()).toBe(200);
     expect(await recovered.json()).toEqual(capture.receipt);
 
     await writeFile(mode, "captured-proof-jupiter-account-unavailable");
-    await page.goto(comparison.href);
+    await page.reload();
     await expect(jupiter.getByRole("alert")).toContainText("Try again in 19 seconds.");
 
     await writeFile(mode, "captured-proof-jupiter-account-conflict");
-    await page.goto(comparison.href);
+    await page.reload();
     await expect(jupiter.getByRole("alert")).toContainText("Transaction rejected");
     await expect(jupiter.getByRole("alert")).toContainText("The address is not a Jupiter Forecast market.");
+    await expect(verifiedVenue).toBeInViewport({ ratio: 1 });
+    await expect(page.getByLabel("Hypothetical position payouts").getByText("Payout proof rejected")).toBeInViewport({ ratio: 1 });
     await expect(jupiter.getByText("Matches finalized payout")).toHaveCount(0);
     await expect(page.getByRole("link", { name: "Open receipt JSON" })).toHaveCount(0);
   } finally {
@@ -460,9 +467,11 @@ test.describe("proof retries without JavaScript", () => {
     await page.goto(url.href);
     const window = page.getByRole("region", { name: "Matched UTC window" });
     const up = page.getByRole("button", { name: "Jupiter UP", exact: true });
+    const verifiedVenue = page.getByText("Jupiter Forecast settlement verified.", { exact: true });
     await expect(window).toContainText("06:30–06:45");
     await expect(window).toContainText("Live window");
     await expect(up).toBeInViewport({ ratio: 1 });
+    await expect(page.getByText(/settlement verified\.$/)).toHaveCount(0);
 
     for (const [label, phase, status] of [
       ["Refresh window status", "partial", "Awaiting proof"],
@@ -487,7 +496,13 @@ test.describe("proof retries without JavaScript", () => {
       await expect(window).toContainText(status);
       await expect(up).toHaveAttribute("aria-pressed", "true");
       await expect(up).toBeInViewport({ ratio: 1 });
-      if (phase === "partial") await expect(window.getByRole("link", { name: "Open receipt JSON" })).toHaveCount(0);
+      if (phase === "partial") {
+        await expect(verifiedVenue).toBeInViewport({ ratio: 1 });
+        await expect(page.getByLabel("Hypothetical position payouts").getByText("Payout proof unavailable")).toBeInViewport({ ratio: 1 });
+        await expect(window.getByRole("link", { name: "Open receipt JSON" })).toHaveCount(0);
+      } else {
+        await expect(page.getByText(/settlement verified\.$/)).toHaveCount(0);
+      }
     }
 
     await expect(page.getByText("1 of 2 positions pay out")).toBeInViewport({ ratio: 1 });
