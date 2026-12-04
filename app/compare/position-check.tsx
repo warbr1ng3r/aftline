@@ -1,9 +1,25 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { type ComponentProps, useEffect, useRef, useState } from "react";
 import { CopyLink } from "../receipts/_components/copy-link";
 
 type Side = "UP" | "DOWN";
+
+function positionSide(params: URLSearchParams) {
+  const [side, duplicate] = params.getAll("side");
+  return duplicate === undefined && (side === "UP" || side === "DOWN") ? side : undefined;
+}
+
+export function PositionProofInput() {
+  const side = positionSide(useSearchParams());
+  return side ? <input type="hidden" name="side" value={side} /> : null;
+}
+
+export function PositionProofLink({ href, ...props }: ComponentProps<"a"> & { href: string }) {
+  const side = positionSide(useSearchParams());
+  return <a {...props} href={side ? `${href}${href.includes("?") ? "&" : "?"}side=${side}` : href} />;
+}
 
 export function PositionCheck({ market, outcomes, sharedSide, comparisonPath }: {
   market: string;
@@ -39,8 +55,8 @@ export function PositionCheck({ market, outcomes, sharedSide, comparisonPath }: 
   function choose(side: Side) {
     setJupiter(side);
     const url = new URL(window.location.href);
-    const [current, duplicate] = url.searchParams.getAll("side");
-    if (duplicate === undefined && (current === "UP" || current === "DOWN") && current !== side) {
+    const current = positionSide(url.searchParams);
+    if (current && current !== side) {
       url.searchParams.set("side", side);
       window.history.replaceState(null, "", url);
     }

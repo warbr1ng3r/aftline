@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, useTransition } from "react";
+import { PositionProofLink } from "./position-check";
 
 export function WindowClock({ opensAt, closesAt, serverTime, waiting, manualRetryHref }: {
   opensAt: number;
@@ -73,11 +74,11 @@ export function WindowClock({ opensAt, closesAt, serverTime, waiting, manualRetr
   const countdown = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
   if (now >= closesAt) return <>
     <span className="window-clock">Window closed</span>
-    {manualRetryHref && <a className="text-button" href={manualRetryHref} aria-disabled={refreshing} onClick={event => {
+    {manualRetryHref && <PositionProofLink className="text-button" href={manualRetryHref} aria-disabled={refreshing} onClick={event => {
       if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       event.preventDefault();
       refresh();
-    }}>Refresh finalized proofs ↗</a>}
+    }}>Refresh finalized proofs ↗</PositionProofLink>}
   </>;
   return <span className="window-clock">{now < opensAt ? "Opens in" : "Closes in"} <strong>{countdown}</strong></span>;
 }
