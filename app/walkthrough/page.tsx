@@ -14,12 +14,17 @@ const recordedProof = {
   polymarketReport: "0x235c0947e9c911b19c88b6e2fe7273d6a83d7f8b5bc58c7f9880a998d7e85cd2",
   polymarketPayout: "0x76a11231c85e132ec60183d9fa0e94d6f3e0b99d25ee878a0d7b1ed6632a136f",
 };
+const recordedReceipt = [recordedProof.jupiterOpening, recordedProof.jupiterClosing, recordedProof.polymarketReport,
+  recordedProof.polymarketPayout].join(",");
 const recordedWindow = `/compare?${new URLSearchParams({
   market: recordedProof.market,
-  receipt: [recordedProof.jupiterOpening, recordedProof.jupiterClosing, recordedProof.polymarketReport,
-    recordedProof.polymarketPayout].join(","),
+  receipt: recordedReceipt,
   side: "DOWN",
 })}`;
+const referenceMarket = `https://jup.ag/prediction/BISON-${forecastReference.pair.jupiter.market}`;
+const referenceReceipt = [...forecastReference.jupiter.records.slice(0, 2), ...forecastReference.polymarket.records.slice(0, 2)]
+  .map(({ url }) => new URL(url).pathname.split("/").at(-1)).join(",");
+const receiptJson = (market: string, receipt: string) => `/api/forecast/receipt?${new URLSearchParams({ market, receipt })}`;
 const settlementSignature = "33txPZLbz2oF33WB8Nn4LW7rsaRTpPM1VZvF2buYTM8QTJpE9VkGZxt2L8RWyc3Gxyiz4JYZbM9qtaCttThGyAze";
 const tradeSignature = "5j2yDSN99amTMZ83C5CtF1UsVRbsFUMhFFbXr4mavmooRwbMEQTYFTxW62omdGuBtr4TLM7Hes476UVabLDxXacR";
 const payoutSignature = "Ws2TciA6YCyJPqG539tME2pJG4oaLxmdS7uHQp3akt4V3vUPm33k9mNVYSyvfzeWvTxFBcUZXBzzEgiFmarK1Lz";
@@ -55,6 +60,7 @@ export default function WalkthroughPage() {
         <div className="audit-examples">
           <a href={`https://explorer.solana.com/tx/${recordedProof.jupiterClosing}`} target="_blank" rel="noreferrer">Jupiter closing transaction ↗</a>
           <a href={`https://polygonscan.com/tx/${recordedProof.polymarketPayout}`} target="_blank" rel="noreferrer">Polymarket payout transaction ↗</a>
+          <a href={receiptJson(recordedProof.market, recordedReceipt)}>Open recorded window receipt JSON</a>
         </div>
       </section>
       <section id="solana-proof" className="panel walkthrough-proof" aria-labelledby="solana-heading">
@@ -68,6 +74,7 @@ export default function WalkthroughPage() {
         <div className="audit-examples">
           {forecastReference.jupiter.records.map(record => <a key={record.url} href={record.url} target="_blank" rel="noreferrer">{record.label} ↗</a>)}
           <Link href="/compare?recheck=1">Recheck the receipt ↗</Link>
+          <a href={receiptJson(referenceMarket, referenceReceipt)}>Open $0 + $0 receipt JSON</a>
         </div>
       </section>
       <section id="payout-proof" className="panel walkthrough-proof" aria-labelledby="payout-heading">
