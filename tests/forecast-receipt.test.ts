@@ -52,6 +52,87 @@ function jupiterAccount(settledSlot = 12n) {
   return { owner: forecastIssuer, executable: false, data: [account.toString("base64"), "base64"] };
 }
 
+test("discovers exact unpinned ClosedMarket transactions only from covered finalized history", async t => {
+  const archived = windows.find(window => window.opensAt === 1796286600)!;
+  const pair = { opensAt: archived.opensAt, closesAt: archived.opensAt + 900,
+    jupiter: { market: address(archived.jupiter.market) } };
+  const { openingTransaction, settlementTransaction } = archived.jupiter;
+  const actual = closedMarket.history;
+  const auxiliary = closedMarket.auxiliary.transaction.signatures[0];
+  const duplicate = actual.at(-1)!.signature;
+  const primary = "solana-rpc.publicnode.com";
+  const alternate = "api.mainnet-beta.solana.com";
+  let primaryHistory = actual;
+  let alternateHistory = actual;
+  let missingAuxiliary = false;
+  const reads: { host: string; method: string; value: string }[] = [];
+  t.mock.method(globalThis, "fetch", async (input: unknown, init?: RequestInit) => {
+    const host = new URL(String(input)).hostname;
+    const { id, method, params } = JSON.parse(String(init?.body));
+    const value = params[0];
+    assert.equal(params[1].commitment ?? "finalized", "finalized");
+    reads.push({ host, method, value });
+    let result: unknown;
+    if (method === "getAccountInfo") {
+      assert.equal(value, pair.jupiter.market);
+      result = { context: closedMarket.context, value: closedMarket.value };
+    } else if (method === "getSignaturesForAddress") {
+      assert.equal(value, pair.jupiter.market);
+      assert.equal(params[1].minContextSlot, actual[0].slot);
+      assert.equal(params[1].limit, 100);
+      result = host === primary ? primaryHistory : alternateHistory;
+    } else {
+      assert.equal(method, "getTransaction");
+      if (value === auxiliary && missingAuxiliary) {
+        return new Response(null, { status: 429, headers: { "Retry-After": "47" } });
+      }
+      result = value === openingTransaction ? closedMarket.opening : value === settlementTransaction ? closedMarket.settlement :
+        value === auxiliary ? closedMarket.auxiliary : value === duplicate ? {
+          ...closedMarket.opening, transaction: { ...closedMarket.opening.transaction, signatures: [duplicate] },
+        } : undefined;
+      assert.notEqual(result, undefined);
+    }
+    return Response.json({ jsonrpc: "2.0", id, result });
+  });
+  const replay = () => replayJupiter(pair);
+  const proof = await replay();
+  assert.equal(proof?.outcome, "UP");
+  assert.equal(proof.open, 56018399304258125000000n);
+  assert.equal(proof.close, 56154265000342700000000n);
+  assert.deepEqual(proof.records.slice(0, 2).map(row => row.url),
+    [openingTransaction, settlementTransaction].map(signature => `https://explorer.solana.com/tx/${signature}`));
+  assert.deepEqual(reads.map(read => read.method),
+    ["getAccountInfo", "getSignaturesForAddress", "getTransaction", "getTransaction", "getTransaction"]);
+
+  reads.length = 0;
+  primaryHistory = actual.slice(1);
+  assert.deepEqual(await replay(), proof);
+  assert.deepEqual(reads.filter(read => read.method === "getSignaturesForAddress").map(read => read.host), [primary, alternate]);
+  assert(reads.filter(read => read.method === "getTransaction").every(read => read.host === alternate));
+
+  reads.length = 0;
+  primaryHistory = alternateHistory = actual.slice(0, 4);
+  await assert.rejects(replay(), { status: 503 });
+  assert.equal(reads.filter(read => read.method === "getTransaction").length, 0);
+
+  reads.length = 0;
+  const extra = windows.slice(0, 8).map(window => ({
+    ...actual[3], signature: window.jupiter.openingTransaction,
+  }));
+  primaryHistory = alternateHistory = [...actual.slice(0, 4), ...extra, ...actual.slice(4)];
+  await assert.rejects(replay(), { status: 503 });
+  assert.equal(reads.filter(read => read.method === "getTransaction").length, 0);
+
+  primaryHistory = alternateHistory = [...actual.slice(0, 4), { ...actual[3], signature: duplicate }, actual[4]];
+  await assert.rejects(replay(), { status: 503 });
+
+  primaryHistory = alternateHistory = actual;
+  missingAuxiliary = true;
+  await assert.rejects(replay(), { status: 503, retryAfter: 47 });
+  missingAuxiliary = false;
+  assert.deepEqual(await replay(), proof);
+});
+
 test("verifies archived Jupiter payouts from the original issuer event after account compaction", async t => {
   const archived = windows.find(window => window.opensAt === 1796286600)!;
   const pair = { opensAt: archived.opensAt, closesAt: archived.opensAt + 900,
@@ -77,7 +158,6 @@ test("verifies archived Jupiter payouts from the original issuer event after acc
   assert.equal(result?.close, 56154265000342700000000n);
   assert.deepEqual(result?.records.slice(0, 2).map(record => record.url),
     [openingTransaction, settlementTransaction].map(signature => `https://explorer.solana.com/tx/${signature}`));
-  await assert.rejects(replayJupiter(pair), { status: 503 });
 
   for (const [offset, value] of [[17, 0], [49, 0], [57, 0], [59, 0]] as const) {
     settlement = structuredClone(closedMarket.settlement);

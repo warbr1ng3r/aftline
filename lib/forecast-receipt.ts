@@ -125,6 +125,8 @@ const marketResolvedEvent = Buffer.concat([Buffer.from("e445a52e51cb9a1d", "hex"
 const issuerEventAuthority = "DSv6nw6XZoW9TAqeSrXNMJJecBxocEWVFpg9Rq7RM2pG";
 
 type JupiterPair = Pick<ForecastPair, "opensAt" | "closesAt" | "jupiter">;
+type JupiterSnapshot = Awaited<ReturnType<typeof readJupiterMarket>>;
+type ClosedJupiterSnapshot = Extract<JupiterSnapshot, { compactedSlot: bigint }>;
 type SolanaHistory = Awaited<ReturnType<typeof jupiterHistory>>;
 type JupiterHistoryRead = Promise<SolanaTransaction | ReviewError | undefined>;
 
@@ -156,6 +158,25 @@ async function jupiterHistory(rpc: typeof solanaRpcs[number], market: ForecastPa
   return rpc.getSignaturesForAddress(market, {
     commitment: "finalized", minContextSlot: closeSlot, limit: 100, before: before ? signature(before) : undefined,
   }).send(rpcRequest());
+}
+
+async function jupiterHistoryThroughOpening(rpc: typeof solanaRpcs[number], market: JupiterPair["jupiter"]["market"],
+  minimumSlot: bigint, opensAt: bigint) {
+  const history: SolanaHistory[number][] = [];
+  let before: string | undefined;
+  for (let page = 0; page < 3; page += 1) {
+    const rows = await jupiterHistory(rpc, market, minimumSlot, before);
+    history.push(...rows);
+    const oldest = rows.at(-1);
+    if (!oldest || rows.length < 100 || (oldest.blockTime != null && oldest.blockTime < opensAt)) break;
+    before = oldest.signature;
+  }
+  return history;
+}
+
+function hasJupiterInstruction(tx: SolanaTransaction, market: string, tag: Uint8Array) {
+  return tx.transaction.message.instructions.some(ix => ix.programId === issuer && "data" in ix &&
+    ix.accounts[1] === market && Buffer.from(base58.encode(ix.data)).subarray(0, 8).equals(tag));
 }
 
 async function findJupiterTransactions(pair: JupiterPair, closeSlot: bigint) {
@@ -195,23 +216,13 @@ async function findJupiterTransactions(pair: JupiterPair, closeSlot: bigint) {
         continue;
       }
       if (!tx || (instruction === openInstruction && !isOpeningTime(tx.blockTime))) continue;
-      if (tx.transaction.message.instructions.some(ix => ix.programId === issuer && "data" in ix &&
-          ix.accounts[1] === market &&
-          Buffer.from(base58.encode(ix.data)).subarray(0, 8).equals(tag))) return { tx };
+      if (hasJupiterInstruction(tx, market, tag)) return { tx };
     }
     return { retryAfter };
   }
 
   return fromRpc(solanaRpcs, async rpc => {
-    const history: SolanaHistory[number][] = [];
-    let before: string | undefined;
-    for (let page = 0; page < 3; page += 1) {
-      const rows = await jupiterHistory(rpc, market, closeSlot, before);
-      history.push(...rows);
-      const oldest = rows.at(-1);
-      if (!oldest || rows.length < 100 || (oldest.blockTime != null && oldest.blockTime < opensAt)) break;
-      before = oldest.signature;
-    }
+    const history = await jupiterHistoryThroughOpening(rpc, market, closeSlot, opensAt);
     const recent = history.filter(row => row.err === null);
     const beforeClose = recent.filter(row => row.slot < closeSlot).reverse();
     const opening = [
@@ -233,11 +244,55 @@ async function findJupiterTransactions(pair: JupiterPair, closeSlot: bigint) {
   }, "Solana");
 }
 
+async function replayClosedJupiterHistory(pair: JupiterPair, snapshot: ClosedJupiterSnapshot) {
+  const market = pair.jupiter.market;
+  const { compactedSlot } = snapshot;
+  const opensAt = BigInt(pair.opensAt);
+  const openTag = anchorTag(openInstruction);
+  const closeTag = anchorTag(closeInstruction);
+  const unavailable = () => new ReviewError(503, "The original Jupiter Forecast transactions are unavailable for this closed market.");
+  const finalized = new Map<string, SolanaTransaction>();
+
+  return fromRpc(solanaRpcs, async rpc => {
+    const history = await jupiterHistoryThroughOpening(rpc, market, compactedSlot, opensAt);
+    const older = history.find(row => row.slot < compactedSlot && row.blockTime != null && row.blockTime < opensAt);
+    if (!older || !history.some(row => row.slot === compactedSlot && row.err === null) ||
+        new Set(history.map(row => row.signature)).size !== history.length ||
+        history.some((row, index) => !isSignature(row.signature) || typeof row.slot !== "bigint" ||
+          row.confirmationStatus !== "finalized" || row.err === undefined || (index > 0 && row.slot > history[index - 1].slot))) {
+      throw unavailable();
+    }
+    // A clipped or unreadable candidate set cannot demonstrate a unique resolution.
+    const candidates = history.filter(row => row.slot > older.slot && row.slot < compactedSlot && row.err === null);
+    if (candidates.length > 8) throw unavailable();
+
+    try {
+      const transactions = await Promise.all(candidates.map(async row => {
+        const key = `${row.signature}:${row.slot}`;
+        const earlier = finalized.get(key);
+        if (earlier) return earlier;
+        const transaction = await solanaTransaction(row.signature, { expectedSlot: row.slot, preferredRpc: rpc });
+        finalized.set(key, transaction);
+        return transaction;
+      }));
+      const openings = transactions.filter(tx => hasJupiterInstruction(tx, market, openTag));
+      const closings = transactions.filter(tx => hasJupiterInstruction(tx, market, closeTag));
+      const [opening] = openings;
+      if (openings.length !== 1 || closings.length !== 1 || opening.blockTime == null ||
+          opening.blockTime < opensAt || opening.blockTime > BigInt(pair.closesAt)) throw unavailable();
+      return verifyJupiterReceipt(pair, snapshot, opening, closings[0]);
+    } catch (error) {
+      if (error instanceof ReviewError && error.status < 500) throw unavailable();
+      throw error;
+    }
+  }, "Solana");
+}
+
 export async function replayJupiter(pair: JupiterPair, settlement?: string, journal?: {
   openingTransaction: string;
   settlementTransaction: string;
-}, snapshot?: Awaited<ReturnType<typeof readJupiterMarket>>) {
-  const { jupiter, opensAt, closesAt } = pair;
+}, snapshot?: JupiterSnapshot) {
+  const { jupiter, closesAt } = pair;
   const knownSettlement = settlement ?? journal?.settlementTransaction;
   const supplied = knownSettlement === undefined ? undefined : await solanaTransaction(knownSettlement);
   if (supplied) oraclePrice(supplied, jupiter.market, closesAt, closeInstruction);
@@ -251,12 +306,19 @@ export async function replayJupiter(pair: JupiterPair, settlement?: string, jour
   void pinnedOpening?.catch(() => undefined);
   const market = await marketRead;
   if (market.settledSlot === 0n) return null;
+  if ("compactedSlot" in market && supplied === undefined && journal === undefined) {
+    return replayClosedJupiterHistory(pair, market);
+  }
   const transactions = journal && supplied
     ? [await (pinnedOpening ?? solanaTransaction(journal.openingTransaction, { preferredRpc: supplied.rpc })), supplied]
     : "compactedSlot" in market ? undefined : await findJupiterTransactions(pair, market.settledSlot);
   if (!transactions) throw new ReviewError(503, "Open a receipt with the original Jupiter Forecast transactions for this closed market.");
   const [openTx, detectedClose] = transactions;
-  const closeTx = supplied ?? detectedClose;
+  return verifyJupiterReceipt(pair, market, openTx, supplied ?? detectedClose);
+}
+
+function verifyJupiterReceipt(pair: JupiterPair, market: JupiterSnapshot, openTx: SolanaTransaction, closeTx: SolanaTransaction) {
+  const { jupiter, opensAt, closesAt } = pair;
   const open = oraclePrice(openTx, jupiter.market, opensAt, openInstruction);
   const close = oraclePrice(closeTx, jupiter.market, closesAt, closeInstruction);
   const outcome = marketOutcome(open, close);

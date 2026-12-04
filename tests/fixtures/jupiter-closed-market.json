@@ -162,5 +162,130 @@
         "Program 2sVcg2dBSUzXkmdZ8M5cp1LbnzDrWJmr6hktkHwB8nY3 success"
       ]
     }
+  },
+  "history": [
+    {
+      "blockTime": 1796373915,
+      "confirmationStatus": "finalized",
+      "err": null,
+      "memo": null,
+      "signature": "2yznTEpekfo9obypJS5CDa8xSaK1sggzsfV66KoGHkmaqp3g97iqohM2zhgfog2pBE1mm3rQLsYWs25AhxBgYy9P",
+      "slot": 477311382,
+      "transactionIndex": 84
+    },
+    {
+      "blockTime": 1796287509,
+      "confirmationStatus": "finalized",
+      "err": null,
+      "memo": null,
+      "signature": "2ye5mn3r3mT8mgDGEhmC1nCbuhyT9c4ETTgXU1ifK6sPNTvgA3DjYEAnJG9TJ7rxPSwGtaUgtQk7aWDzpxpQTsSo",
+      "slot": 476908601,
+      "transactionIndex": 136
+    },
+    {
+      "blockTime": 1796287509,
+      "confirmationStatus": "finalized",
+      "err": null,
+      "memo": null,
+      "signature": "3Sz3fJqDP38ijrdVKZenXFv5AN69SxnZMXCcbeHcnzQY8RuuzwbZGoYVvKiCDf1mYQXJ6kT7kow8uexcBS5iUaSs",
+      "slot": 476908600,
+      "transactionIndex": 92
+    },
+    {
+      "blockTime": 1796286603,
+      "confirmationStatus": "finalized",
+      "err": null,
+      "memo": null,
+      "signature": "3UP8wn9gQuMwiJ7T1mThcyXeCMtoDBUrSupgrR56xJg949W9Xq7ZrefoUVQ9PBwUjeEvpxG9BNHPVXx2onu2sYcd",
+      "slot": 476904397,
+      "transactionIndex": 16
+    },
+    {
+      "blockTime": 1796200249,
+      "confirmationStatus": "finalized",
+      "err": null,
+      "memo": null,
+      "signature": "3PzGZPCZV62h6xrNG5QcKxtWje14kQsZLiCij4ULUAP1KJWqCbdxqYaiK8zjuDj1XusGkoPuBcRMgZHTURExnawN",
+      "slot": 476502031,
+      "transactionIndex": 139
+    },
+    {
+      "blockTime": 1796200248,
+      "confirmationStatus": "finalized",
+      "err": null,
+      "memo": null,
+      "signature": "uFN2C9Z6kPdCUcr9XAapQgJajcXCeDYapaBLD9bmJn1rssrbpk9kLFyA5snzbu8S135ArRknqh5dRsCMSCKMyHo",
+      "slot": 476502028,
+      "transactionIndex": 89
+    }
+  ],
+  "auxiliary": {
+    "slot": 476908601,
+    "blockTime": 1796287509,
+    "transaction": {
+      "signatures": [
+        "2ye5mn3r3mT8mgDGEhmC1nCbuhyT9c4ETTgXU1ifK6sPNTvgA3DjYEAnJG9TJ7rxPSwGtaUgtQk7aWDzpxpQTsSo"
+      ],
+      "message": {
+        "instructions": [
+          {
+            "accounts": [
+              "5cADVukkZfyDoJcir9nDhC6u1PsNuzcacMtjgduonwj",
+              "5cNfA978vbzr79wD5Me7Zg2TKcyJK3tM5kdMLTiTZtMT",
+              "8fL4QoucZBAbHsiM1sAbQmWru2D3NLAoanF4QiEppgbV",
+              "FtVtqRZeDT1gZMuZDC7EQHKDaFipcN9SqJXcW2Tb8PMx",
+              "5R6ZuF2k5SvKJG32vtbkyNpde8MC3BPYugrhZwsBR9fa",
+              "EV6CDBnb2xSBmd6pfDWSB1tsk77h5wd8eAM1djDnfoXk",
+              "uvgakuwaQzTspGv7SrcjPMQBGsve8E7t2hvJtWdMCUT",
+              "2sVcg2dBSUzXkmdZ8M5cp1LbnzDrWJmr6hktkHwB8nY3",
+              "3E3psjpTPDNMynJ2bsDVbPCNEmDTnBBwk95xUyJXZVtw",
+              "5qRS4httMwibaR4nmZcnwtWCJspnJNnDomXjooyCdbfm",
+              "QsQQCkHZxsvJNhzPptVxeFjHXMYwoP9K5qNePT45URq",
+              "6BybCn1UqfFs76GW3BtFGBPHhz4wKynopuS5SCoW6qqc",
+              "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+              "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+              "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+              "A7ZM9taSGyR1AqJS66V5BfUiH8yGqyGVtSpadqh2D2Fr",
+              "9L9pGXfSs5XpYJnRR7SMZQRtJkUHQKsshEQ56dmQUvAg"
+            ],
+            "data": "337t",
+            "programId": "2DNbzPochEcyCcWMbL4d9S3u9QqQEj5bbe6cSZFvKsbh",
+            "stackHeight": 1
+          }
+        ]
+      }
+    },
+    "meta": {
+      "err": null,
+      "innerInstructions": [
+        {
+          "index": 0,
+          "instructions": [
+            {
+              "accounts": [
+                "8fL4QoucZBAbHsiM1sAbQmWru2D3NLAoanF4QiEppgbV",
+                "3E3psjpTPDNMynJ2bsDVbPCNEmDTnBBwk95xUyJXZVtw",
+                "9L9pGXfSs5XpYJnRR7SMZQRtJkUHQKsshEQ56dmQUvAg",
+                "8fL4QoucZBAbHsiM1sAbQmWru2D3NLAoanF4QiEppgbV"
+              ],
+              "data": "GdvnQ9BzQht",
+              "programId": "2sVcg2dBSUzXkmdZ8M5cp1LbnzDrWJmr6hktkHwB8nY3",
+              "stackHeight": 2
+            }
+          ]
+        }
+      ],
+      "logMessages": [
+        "Program 2DNbzPochEcyCcWMbL4d9S3u9QqQEj5bbe6cSZFvKsbh invoke [1]",
+        "Program 2sVcg2dBSUzXkmdZ8M5cp1LbnzDrWJmr6hktkHwB8nY3 invoke [2]",
+        "Program log: Instruction: ClearAutoSettleOptOut",
+        "Program data: OMhIbdbyXjohDx58zJiV6JDC3Om7twOMqHZWmS8LE6JVKp9LeXfotHHTbdiEdRL8hT8gLdXAB9HdWaXYYIG40AW7ZHOEzjF0AA==",
+        "Program 2sVcg2dBSUzXkmdZ8M5cp1LbnzDrWJmr6hktkHwB8nY3 consumed 7286 of 195177 compute units",
+        "Program 2sVcg2dBSUzXkmdZ8M5cp1LbnzDrWJmr6hktkHwB8nY3 success",
+        "Program data: tAEAAAAAAAAAcdNt2IR1EvyFPyAt1cAH0d1ZpdhggbjQBbtkc4TOMXQ=",
+        "Program 2DNbzPochEcyCcWMbL4d9S3u9QqQEj5bbe6cSZFvKsbh consumed 12460 of 200000 compute units",
+        "Program 2DNbzPochEcyCcWMbL4d9S3u9QqQEj5bbe6cSZFvKsbh success"
+      ]
+    }
   }
 }
