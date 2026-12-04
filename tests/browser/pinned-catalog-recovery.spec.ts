@@ -5,7 +5,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { expect, test as browserTest } from "@playwright/test";
+import { expect, test as browserTest, type APIResponse } from "@playwright/test";
 import { retryAfterSeconds } from "../../lib/retry-after";
 import capture from "../fixtures/forecast-receipt-concurrency.json" with { type: "json" };
 
@@ -296,6 +296,39 @@ test("serves only verified pinned settlements as JSON through RPC and catalog ou
     malformed.search = query.toString();
     expect((await request.get(malformed.href)).status()).toBe(400);
   }
+});
+
+test("preserves shared Polygon backoff across the comparison and receipt endpoints", async ({ request, pinnedServer }) => {
+  const { base, mode } = pinnedServer;
+  const jsonUrl = new URL(capture.path, base);
+  const links = { html: new URL(`/compare${jsonUrl.search}`, base).href, json: jsonUrl.href };
+  const verify = async (html: APIResponse, json: APIResponse) => {
+    expect(html.status()).toBe(200);
+    expect(await html.text()).toContain("Try again in 67 seconds.");
+    expect(json.status()).toBe(503);
+    expect(json.headers()["retry-after"]).toBe("67");
+    expect(await json.json()).toEqual({ error: expect.stringContaining("Polygon evidence") });
+  };
+
+  for (const owner of ["html", "json"] as const) {
+    const scenario = `captured-proof-shared-${owner}`;
+    const mark = (event: string) => `${mode}.${scenario}.${event}`;
+    const waitFor = (event: string) => expect.poll(() => readFile(mark(event)).then(() => true, () => false)).toBe(true);
+    await writeFile(mode, scenario);
+    const first = request.get(links[owner]);
+    await waitFor("payout");
+    const second = request.get(links[owner === "html" ? "json" : "html"]);
+    try {
+      await waitFor(owner === "html" ? "question" : "bounded-account");
+    } finally {
+      await writeFile(mark("release"), "");
+    }
+    const [initiated, shared] = await Promise.all([first, second]);
+    await verify(owner === "html" ? initiated : shared, owner === "html" ? shared : initiated);
+  }
+
+  await writeFile(mode, "captured-proof-shared-serial");
+  await verify(await request.get(links.html), await request.get(links.json));
 });
 
 test.describe("proof retries without JavaScript", () => {

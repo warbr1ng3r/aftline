@@ -408,30 +408,41 @@ function readablePolygonReceiptLog(log: PolygonLog) {
     hasAbiWords(log.transactionHash, 1) && (log.removed === undefined || typeof log.removed === "boolean");
 }
 
-// The comparison page and receipt API can load separate bundles in the same process.
+type PolygonReceiptRead = { receipt: PolygonReceipt } |
+  { error: Pick<ReviewError, "status" | "message" | "retryAfter"> };
+
+// The comparison page and receipt API can load separate ReviewError classes.
 const globalPolygonReads = globalThis as typeof globalThis & {
-  aftlineInFlightPolygonReceiptReads?: Map<string, Promise<PolygonReceipt>>;
+  aftlineInFlightPolygonReceiptResults?: Map<string, Promise<PolygonReceiptRead>>;
 };
-const inFlightPolygonReceiptReads = globalPolygonReads.aftlineInFlightPolygonReceiptReads ??= new Map();
+const inFlightPolygonReceiptReads = globalPolygonReads.aftlineInFlightPolygonReceiptResults ??= new Map();
 
-function polygonReceipt(id: string) {
-  const active = inFlightPolygonReceiptReads.get(id);
-  if (active) return active;
+async function polygonReceipt(id: string) {
+  let pending = inFlightPolygonReceiptReads.get(id);
+  if (!pending) {
+    pending = fromRpc(polygonRpcs, async url => {
+      const receipt = await polygonRequest<PolygonReceipt>(url, "eth_getTransactionReceipt", [id]);
+      const hasHash = hasAbiWords(receipt.transactionHash, 1);
+      requireProof((!hasHash || receipt.transactionHash === id) && receipt.status !== "0x0",
+        "The Polygon transaction did not succeed.");
+      if (!hasHash || receipt.status !== "0x1" || !hasAbiWords(receipt.blockHash, 1) ||
+          typeof receipt.blockNumber !== "string" || !/^0x[0-9a-f]+$/i.test(receipt.blockNumber) ||
+          !Array.isArray(receipt.logs) || !receipt.logs.every(readablePolygonReceiptLog)) {
+        throw new ReviewError(503, "The Polygon transaction receipt is temporarily unavailable.");
+      }
+      return receipt;
+    }, "Polygon").then(receipt => ({ receipt }), (error: unknown) => {
+      if (!(error instanceof ReviewError)) throw error;
+      const { status, message, retryAfter } = error;
+      return { error: { status, message, retryAfter } };
+    }).finally(() => { inFlightPolygonReceiptReads.delete(id); });
+    inFlightPolygonReceiptReads.set(id, pending);
+  }
 
-  const pending = fromRpc(polygonRpcs, async url => {
-    const receipt = await polygonRequest<PolygonReceipt>(url, "eth_getTransactionReceipt", [id]);
-    const hasHash = hasAbiWords(receipt.transactionHash, 1);
-    requireProof((!hasHash || receipt.transactionHash === id) && receipt.status !== "0x0",
-      "The Polygon transaction did not succeed.");
-    if (!hasHash || receipt.status !== "0x1" || !hasAbiWords(receipt.blockHash, 1) ||
-        typeof receipt.blockNumber !== "string" || !/^0x[0-9a-f]+$/i.test(receipt.blockNumber) ||
-        !Array.isArray(receipt.logs) || !receipt.logs.every(readablePolygonReceiptLog)) {
-      throw new ReviewError(503, "The Polygon transaction receipt is temporarily unavailable.");
-    }
-    return receipt;
-  }, "Polygon").finally(() => { inFlightPolygonReceiptReads.delete(id); });
-  inFlightPolygonReceiptReads.set(id, pending);
-  return pending;
+  const result = await pending;
+  if ("receipt" in result) return result.receipt;
+  const { status, message, retryAfter } = result.error;
+  throw new ReviewError(status, message, retryAfter);
 }
 
 function polygonEvents(receipt: PolygonReceipt, contract: string, event: string) {

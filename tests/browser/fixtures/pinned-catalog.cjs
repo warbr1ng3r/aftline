@@ -1,4 +1,5 @@
-const { appendFileSync, readFileSync } = require("node:fs");
+const { appendFileSync, existsSync, readFileSync, writeFileSync } = require("node:fs");
+const { setTimeout: delay } = require("node:timers/promises");
 const captured = require("../../fixtures/forecast-receipt-concurrency.json");
 
 const modeFile = process.env.AFTLINE_TEST_PINNED_CATALOG_MODE_FILE;
@@ -27,7 +28,7 @@ const capturedRecords = new Map(captured.captured.map(({ method, param, result }
 const capturedPayout = captured.receipt.polymarket.proofs[1].url.split("/").at(-1);
 const capturedPayoutBlock = capturedRecords.get(JSON.stringify(["eth_getTransactionReceipt", capturedPayout])).blockNumber;
 
-function capturedProofReply(mode, url, options) {
+async function capturedProofReply(mode, url, options) {
   const { window, polymarket } = captured.receipt;
   if (url.hostname === "gamma-api.polymarket.com" && url.pathname === `/markets/slug/${polymarket.slug}`) {
     if (mode === "captured-proof-import") return new Response(null, { status: 503, headers: { "Retry-After": "12" } });
@@ -40,6 +41,20 @@ function capturedProofReply(mode, url, options) {
   const { id, method, params } = JSON.parse(String(options?.body));
   const reply = result => Response.json({ jsonrpc: "2.0", id, result });
   const limited = seconds => new Response(null, { status: 429, headers: { "Retry-After": String(seconds) } });
+  if (mode.startsWith("captured-proof-shared-")) {
+    const mark = event => `${modeFile}.${mode}.${event}`;
+    if (method === "eth_call" && params[0].data.startsWith("0xefbcb9d5")) writeFileSync(mark("question"), "");
+    if (method === "getAccountInfo" && params[1]?.minContextSlot) writeFileSync(mark("bounded-account"), "");
+    if (method === "eth_getTransactionReceipt" && params[0] === capturedPayout) {
+      if (mode !== "captured-proof-shared-serial" && url.hostname === "polygon.drpc.org") {
+        writeFileSync(mark("payout"), "");
+        const deadline = Date.now() + 5_000;
+        while (!existsSync(mark("release")) && Date.now() < deadline) await delay(5);
+        if (!existsSync(mark("release"))) throw new Error("The shared payout fixture was not released");
+      }
+      return limited(67);
+    }
+  }
   if (method === "eth_getTransactionReceipt" && params[0] === capturedPayout) {
     if (mode === "captured-proof-partial") return limited(1);
     if (mode === "captured-proof-rate-limit") return limited(61);
