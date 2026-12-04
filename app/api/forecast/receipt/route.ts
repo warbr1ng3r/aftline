@@ -30,10 +30,20 @@ async function verifyReceipt(market: Address, receipt: NonNullable<ReturnType<ty
   const { opensAt, closesAt } = snapshot;
   if (Date.now() < closesAt * 1_000 || (!("compactedSlot" in snapshot) && snapshot.settledSlot === 0n)) return null;
   const window = { opensAt, closesAt };
-  const [jupiter, { polymarket: { condition, slug }, evidence: polymarket }] = await Promise.all([
-    replayJupiter({ ...window, jupiter: { market } }, undefined, receipt.jupiter, snapshot),
-    replayPinnedPolymarket(window, receipt.payout, receipt.report),
+  let unavailable: { error: unknown; retryAfter: number } | undefined;
+  function recordUnavailable(error: unknown) {
+    if (error instanceof ReviewError && error.status < 500) throw error;
+    const retryAfter = error instanceof ReviewError ? error.retryAfter ?? -1 : -1;
+    if (!unavailable || retryAfter > unavailable.retryAfter) unavailable = { error, retryAfter };
+    return null;
+  }
+  const [jupiter, polygon] = await Promise.all([
+    replayJupiter({ ...window, jupiter: { market } }, undefined, receipt.jupiter, snapshot).catch(recordUnavailable),
+    replayPinnedPolymarket(window, receipt.payout, receipt.report).catch(recordUnavailable),
   ]);
+  if (unavailable) throw unavailable.error;
+  if (!polygon) return null;
+  const { polymarket: { condition, slug }, evidence: polymarket } = polygon;
   if (!jupiter || !polymarket) return null;
   return {
     window,

@@ -200,3 +200,47 @@ test("preserves Polygon retry hints on an unavailable receipt and report-only re
   assert.equal(recovered.headers.get("Retry-After"), null);
   assert.deepEqual(await recovered.json(), fixture.receipt);
 });
+
+test("keeps the strongest chain retry hint and reports a confirmed foreign proof during a separate outage", { timeout: 5_000 }, async t => {
+  t.mock.method(Date, "now", () => (fixture.receipt.window.closesAt + 120) * 1_000);
+  const [,,, payout] = pins;
+  let foreignProof = false;
+  let gate = holdFirstClosingRead();
+  t.mock.method(globalThis, "fetch", async (_input: unknown, options?: RequestInit) => {
+    const { id, method, params } = JSON.parse(String(options?.body));
+    const param = params[0];
+    const slowRead = foreignProof ? fixture.foreignClose : payout;
+    if (param === slowRead) {
+      gate.entered.resolve();
+      await gate.release.promise;
+    }
+    if (param === payout || param === closing) {
+      return new Response(null, { status: 429, headers: { "Retry-After": param === payout ? "61" : "23" } });
+    }
+    const result = records.get(captureKey(method, param));
+    assert.notEqual(result, undefined, `Unexpected ${method} read`);
+    return Response.json({ jsonrpc: "2.0", id, result });
+  });
+
+  async function send(requestUrl: URL) {
+    const response = GET(new Request(requestUrl));
+    await gate.entered.promise;
+    await setImmediate();
+    gate.release.resolve();
+    return response;
+  }
+
+  const unavailable = await send(url);
+  assert.equal(unavailable.status, 503);
+  assert.equal(unavailable.headers.get("Retry-After"), "61");
+  assert.equal(unavailable.headers.get("Cache-Control"), "no-store");
+
+  gate = holdFirstClosingRead();
+  foreignProof = true;
+  const foreign = new URL(url);
+  foreign.searchParams.set("receipt", [opening, fixture.foreignClose, ...pins.slice(2)].join(","));
+  const rejected = await send(foreign);
+  assert.equal(rejected.status, 422);
+  assert.equal(rejected.headers.get("Retry-After"), null);
+  assert.deepEqual(await rejected.json(), { error: "This transaction belongs to a different Jupiter Forecast market." });
+});
