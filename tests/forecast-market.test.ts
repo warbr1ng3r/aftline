@@ -293,10 +293,13 @@ test("treats an unreadable Gamma success as unavailable and rejects readable mar
   };
   const canonical = `https://jup.ag/prediction/BISON-${archivedMarket}`;
   let catalog: Response;
+  let catalogReads = 0;
+  t.mock.method(Date, "now", () => Date.parse("2026-12-04T07:15:40.348Z"));
   t.mock.method(globalThis, "fetch", async (input: string, init?: RequestInit) => {
     const url = new URL(input);
     if (url.hostname === "gamma-api.polymarket.com") {
       assert.equal(url.pathname, `/markets/slug/${known.slug}`);
+      catalogReads++;
       return catalog;
     }
     const { id, method, params } = JSON.parse(String(init?.body));
@@ -304,6 +307,18 @@ test("treats an unreadable Gamma success as unavailable and rejects readable mar
     assert.equal(params[0], archivedMarket);
     return Response.json({ jsonrpc: "2.0", id, result: archived.result });
   });
+
+  for (const [status, hint, expected] of [
+    [429, "37", 37], [429, new Date("2026-12-04T07:16:17Z").toUTCString(), 37],
+    [429, "0", 0], [429, null, undefined], [429, "-1", undefined],
+    [503, "37", undefined], [404, "37", undefined],
+  ] as const) {
+    catalog = new Response(null, { status, headers: hint === null ? undefined : { "Retry-After": hint } });
+    catalogReads = 0;
+    await assert.rejects(importForecastPair(canonical), error => error instanceof PolymarketCatalogUnavailable &&
+      error.status === (status === 404 ? 404 : 503) && error.opensAt === catalogOpensAt && error.retryAfter === expected);
+    assert.equal(catalogReads, 1);
+  }
 
   for (const body of [new Response('{"slug":'), Response.json(null), Response.json([]), Response.json({})]) {
     catalog = body;

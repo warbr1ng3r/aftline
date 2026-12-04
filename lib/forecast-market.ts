@@ -31,11 +31,11 @@ export class PolymarketCatalogUnavailable extends ReviewError {
   readonly condition?: string;
 
   constructor(public readonly opensAt: number, {
-    condition, listingMissing = false,
-  }: { condition?: string; listingMissing?: boolean } = {}) {
+    condition, listingMissing = false, retryAfter,
+  }: { condition?: string; listingMissing?: boolean; retryAfter?: number } = {}) {
     super(listingMissing ? missingMarketStatus(opensAt) : 503, listingMissing
       ? "Polymarket has no BTC 15-minute market for this exact window yet."
-      : "The Polymarket catalog is temporarily unavailable.");
+      : "The Polymarket catalog is temporarily unavailable.", retryAfter);
     this.condition = condition;
   }
 }
@@ -246,7 +246,10 @@ async function readPolymarket(opensAt: number) {
     cache: "no-store", signal: AbortSignal.timeout(8_000),
   }).catch(() => null);
   if (response?.status === 404) throw new PolymarketCatalogUnavailable(opensAt, { listingMissing: true });
-  if (!response?.ok) throw new PolymarketCatalogUnavailable(opensAt);
+  if (!response?.ok) {
+    const retryAfter = response?.status === 429 ? retryAfterSeconds(response.headers.get("Retry-After")) : undefined;
+    throw new PolymarketCatalogUnavailable(opensAt, { retryAfter });
+  }
   const { slug: catalogSlug, conditionId, eventStartTime, endDate, resolutionSource, outcomes } =
     (await response.json().catch(() => null) as {
       slug?: unknown; conditionId?: unknown; eventStartTime?: unknown; endDate?: unknown;

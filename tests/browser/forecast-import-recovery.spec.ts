@@ -159,6 +159,48 @@ test("keeps retrying a pending import when the device clock jumps forward", asyn
   expect(new URL(page.url()).searchParams.get("market")).toBe(market);
 });
 
+test("honors Gamma's retry hint for automatic imports and keeps the manual link usable", async ({ page, importServer }) => {
+  const { base, published } = importServer;
+  const isRetry = (request: Request) => isImportRefresh(request, market);
+  const start = Date.parse("2026-12-03T19:16:00Z");
+  let retries = 0;
+  page.on("request", request => { if (isRetry(request)) retries++; });
+  await writeFile(published, "30");
+  await page.clock.install({ time: new Date(start) });
+  await page.clock.pauseAt(new Date(start + 200));
+  await page.goto(`${base}/compare?${new URLSearchParams({ market, side: "UP" })}`);
+
+  const form = page.getByRole("region", { name: "Import a market pair" });
+  const retry = form.getByRole("link", { name: "Retry market import" });
+  await expect(form.getByRole("alert")).toContainText("The Polymarket catalog is temporarily unavailable.");
+  await expect(retry).toBeVisible();
+  await page.clock.runFor(1_000);
+
+  await page.clock.runFor(12_000);
+  await setVisibility(page, "hidden");
+  await setVisibility(page, "visible");
+  await page.clock.runFor(12_000);
+  expect(retries).toBe(0);
+
+  await Promise.all([
+    page.waitForResponse(response => isRetry(response.request())),
+    page.clock.runFor(7_000),
+  ]);
+  await expect(retry).toBeEnabled();
+  expect(retries).toBe(1);
+
+  await page.clock.runFor(12_000);
+  await setVisibility(page, "hidden");
+  await setVisibility(page, "visible");
+  expect(retries).toBe(1);
+
+  await writeFile(published, "");
+  await Promise.all([page.waitForRequest(isRetry), retry.click()]);
+  await expect(page.getByRole("region", { name: "Matched UTC window" })).toContainText("Live window");
+  expect(retries).toBe(2);
+  expect(new URL(page.url()).searchParams.get("side")).toBe("UP");
+});
+
 test("keeps manual import available when the one late automatic attempt fails", async ({ page, importServer }) => {
   const { base, published } = importServer;
   const initialUrl = `${base}/compare?${new URLSearchParams({ market: jupiter, side: "UP" })}`;

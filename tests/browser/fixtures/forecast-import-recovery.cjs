@@ -1,4 +1,4 @@
-const { existsSync } = require("node:fs");
+const { existsSync, readFileSync } = require("node:fs");
 
 const publishedFile = process.env.AFTLINE_TEST_MARKET_PUBLISHED_FILE;
 const opensAt = 1796325300;
@@ -28,6 +28,8 @@ globalThis.fetch = async (input, options) => {
   const { hostname, pathname } = new URL(input.url ?? input);
   if (hostname === "gamma-api.polymarket.com") {
     if (pathname !== `/markets/slug/${slug}` || !existsSync(publishedFile)) return new Response(null, { status: 404 });
+    const retryAfter = readFileSync(publishedFile, "utf8");
+    if (retryAfter) return new Response(null, { status: 429, headers: { "Retry-After": retryAfter } });
     return Response.json({
       slug, conditionId: condition, eventStartTime: new Date(opensAt * 1_000).toISOString(),
       endDate: new Date(closesAt * 1_000).toISOString(), resolutionSource: source, outcomes: '["Up","Down"]',

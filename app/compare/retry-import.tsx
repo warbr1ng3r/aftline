@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 import { PositionProofLink } from "./position-check";
 
-export function RetryImport({ href }: { href: string }) {
+export function RetryImport({ href, retryAfter }: { href: string; retryAfter?: number }) {
   const router = useRouter();
   const [expiresAt] = useState(() => performance.now() + 300_000);
   const [pending, startTransition] = useTransition();
@@ -19,13 +19,17 @@ export function RetryImport({ href }: { href: string }) {
   useEffect(() => {
     if (pending) return;
     refreshing.current = false;
-    const timer = performance.now() >= expiresAt ? undefined : setInterval(() => {
-      if (performance.now() >= expiresAt) clearInterval(timer);
-      else if (document.visibilityState === "visible") retry();
-    }, 12_000);
+    const retryDelay = (retryAfter ?? 0) * 1_000;
+    const retryNotBefore = performance.now() + retryDelay;
+    const timer = retryNotBefore >= expiresAt ? undefined : setInterval(() => {
+      const now = performance.now();
+      if (now >= expiresAt) clearInterval(timer);
+      else if (now >= retryNotBefore && document.visibilityState === "visible") retry();
+    }, Math.max(12_000, retryDelay));
     const retryOnReturn = () => {
-      if (document.visibilityState !== "visible" || refreshing.current) return;
-      if (performance.now() >= expiresAt) {
+      const now = performance.now();
+      if (now < retryNotBefore || document.visibilityState !== "visible" || refreshing.current) return;
+      if (now >= expiresAt) {
         if (retriedAfterDeadline.current) return;
         retriedAfterDeadline.current = true;
       }
@@ -36,7 +40,7 @@ export function RetryImport({ href }: { href: string }) {
       clearInterval(timer);
       document.removeEventListener("visibilitychange", retryOnReturn);
     };
-  }, [expiresAt, pending, retry]);
+  }, [expiresAt, pending, retry, retryAfter]);
 
   return <PositionProofLink className="text-button" href={href} aria-disabled={pending} onClick={event => {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;

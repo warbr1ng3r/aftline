@@ -197,6 +197,7 @@ export default async function ComparePage({ searchParams }: {
   let journalEntry: typeof journal[number] | undefined;
   let error: string | undefined;
   let canRetry = false;
+  let importRetryAfter: number | undefined;
   try {
     if (Array.isArray(query.market)) throw new ReviewError(400, "Import one market link at a time.");
     sharedReceipt = readSharedReceipt(query.receipt);
@@ -226,6 +227,7 @@ export default async function ComparePage({ searchParams }: {
   } catch (failure) {
     error = failure instanceof ReviewError ? failure.message : "The market pair could not be loaded. Try again shortly.";
     canRetry = !(failure instanceof ReviewError) || failure.status >= 500;
+    importRetryAfter = failure instanceof ReviewError ? failure.retryAfter : undefined;
   }
   const scope = pair;
   const testing = query.jupiter !== undefined || query.polymarket !== undefined;
@@ -301,7 +303,8 @@ export default async function ComparePage({ searchParams }: {
       </form>
       {error && <div className="notice error" role="alert">
         {error}{" "}{canRetry && <>
-          <RetryImport href={shareUrl(link, { reverse, recheck, jupiter, polymarket, receipt: sharedReceipt?.token })} />{" · "}
+          <RetryImport href={shareUrl(link, { reverse, recheck, jupiter, polymarket, receipt: sharedReceipt?.token })}
+            retryAfter={importRetryAfter} />{" · "}
         </>}<Link href="/compare">Open verified example ↗</Link>
       </div>}
     </section>
