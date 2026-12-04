@@ -278,20 +278,37 @@ test("keeps retrying for a missing market near its window and stops for archived
 });
 
 test("treats an unreadable Gamma success as unavailable and rejects readable market conflicts", async t => {
-  const known = await catalogResponse().json();
-  const canonical = `https://jup.ag/prediction/BISON-${market}`;
+  const archivedMarket = "3fQKpYTCoR8rQArF9fNYdoUxUw6ZZaE8PhPTD9yh3CA6";
+  const archived = capturedReceipt.captured.find(record =>
+    record.method === "getAccountInfo" && record.param === archivedMarket);
+  assert(archived);
+  const catalogOpensAt = 1796365800;
+  const known = {
+    slug: `btc-updown-15m-${catalogOpensAt}`,
+    conditionId: "0x01c13d04350d745f48e43de15bc87b36ff000000000000000000000000000000",
+    eventStartTime: "2026-12-04T06:30:00Z",
+    endDate: "2026-12-04T06:45:00Z",
+    resolutionSource: "https://data.chain.link/streams/btc-usd-twap-60s-streams",
+    outcomes: '["Up", "Down"]',
+  };
+  const canonical = `https://jup.ag/prediction/BISON-${archivedMarket}`;
   let catalog: Response;
   t.mock.method(globalThis, "fetch", async (input: string, init?: RequestInit) => {
-    if (new URL(input).hostname === "gamma-api.polymarket.com") return catalog;
-    const { id, method } = JSON.parse(String(init?.body));
+    const url = new URL(input);
+    if (url.hostname === "gamma-api.polymarket.com") {
+      assert.equal(url.pathname, `/markets/slug/${known.slug}`);
+      return catalog;
+    }
+    const { id, method, params } = JSON.parse(String(init?.body));
     assert.equal(method, "getAccountInfo");
-    return Response.json({ jsonrpc: "2.0", id, result: { context: { slot: 1 }, value: jupiterAccount(opensAt) } });
+    assert.equal(params[0], archivedMarket);
+    return Response.json({ jsonrpc: "2.0", id, result: archived.result });
   });
 
   for (const body of [new Response('{"slug":'), Response.json(null), Response.json([]), Response.json({})]) {
     catalog = body;
     await assert.rejects(importForecastPair(canonical), error =>
-      error instanceof PolymarketCatalogUnavailable && error.status === 503 && error.opensAt === opensAt);
+      error instanceof PolymarketCatalogUnavailable && error.status === 503 && error.opensAt === catalogOpensAt);
   }
 
   catalog = Response.json({ ...known, outcomes: {} });
@@ -300,13 +317,23 @@ test("treats an unreadable Gamma success as unavailable and rejects readable mar
 
   for (const body of [
     { ...known, eventStartTime: "2026-12-01T00:00:00Z", outcomes: {} },
+    { ...known, resolutionSource: "https://example.com", outcomes: ["Up", "Down"] },
     { ...known, outcomes: ["Down", "Up"] },
+    { ...known, outcomes: ["Yes", "No"] },
+    { ...known, outcomes: ["Up", null] },
+    { ...known, outcomes: ["Up", "Down", "Other"] },
   ]) {
     catalog = Response.json(body);
     await assert.rejects(importForecastPair(canonical), { status: 422 });
   }
-  catalog = catalogResponse();
-  assert.equal((await importForecastPair(canonical)).polymarket.condition, known.conditionId);
+  catalog = Response.json({ ...known, outcomes: ["Up", "Down"], endDate: undefined });
+  await assert.rejects(importForecastPair(canonical), { status: 503 });
+
+  catalog = Response.json(known);
+  const pair = await importForecastPair(canonical);
+  assert.equal(pair.polymarket.condition, known.conditionId);
+  catalog = Response.json({ ...known, outcomes: JSON.parse(known.outcomes) });
+  assert.deepEqual(await importForecastPair(canonical), pair);
 });
 
 test("falls back from empty and stale Jupiter indexes, and rejects ambiguous or foreign matches", async t => {

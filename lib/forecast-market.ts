@@ -262,7 +262,7 @@ async function readPolymarket(opensAt: number) {
   // A partial response can still contradict the requested market.
   requireProof(checks.every(([value, matches]) => typeof value !== "string" || matches),
   "The Polymarket contract could not be matched by exact window, outcome order, and published BTC TWAP rule.");
-  if (condition === undefined || typeof outcomes !== "string" || checks.some(([value]) => typeof value !== "string")) {
+  if (condition === undefined || checks.some(([value]) => typeof value !== "string")) {
     throw new PolymarketCatalogUnavailable(opensAt, { condition });
   }
   return { condition, slug };
