@@ -159,6 +159,72 @@ test("shares a pending live rule read and verifies it again after success or rat
   ]);
 });
 
+test("keeps the explicit position when recovering a damaged receipt link", async ({ browser, importServer }) => {
+  const { base, published } = importServer;
+  const receipt = new URL(archive.path, base).searchParams;
+  const archivedMarket = receipt.get("market")!;
+  const pins = receipt.get("receipt")!;
+  const valid = new URL(`/compare?${receipt}&side=UP`, base);
+  const restored = `/compare?${new URLSearchParams({ market: archivedMarket, side: "UP" })}`;
+  const reads = () => readFile(`${published}.archive-reads`, "utf8").catch(error => {
+    if (error.code !== "ENOENT") throw error;
+    return "";
+  });
+  await writeFile(published, "archive-healthy");
+
+  for (const javaScriptEnabled of [false, true]) {
+    const context = await browser.newContext({ javaScriptEnabled });
+    try {
+      const page = await context.newPage();
+      const malformed = new URL(valid);
+      if (javaScriptEnabled) {
+        await page.goto(valid.href);
+        await expect(page.getByRole("button", { name: "Copy comparison link" })).toBeVisible();
+        malformed.searchParams.append("receipt", pins);
+      } else {
+        malformed.searchParams.set("receipt", pins.split(",").slice(0, 3).join(","));
+      }
+      const before = await reads();
+      await page.goto(malformed.href);
+      const alert = page.getByRole("region", { name: "Import a market pair" }).getByRole("alert");
+      await expect(alert).toContainText("Shared receipt rejected");
+      await expect(page.getByRole("region", { name: "Matched UTC window" })).toHaveCount(0);
+      expect(await reads()).toBe(before);
+      const recovery = alert.getByRole("link", { name: "Open this market" });
+      await expect(recovery).toHaveAttribute("href", restored);
+      await recovery.focus();
+      await page.keyboard.press("Enter");
+      await expect(page).toHaveURL(new URL(restored, base).href);
+      await expect(page.getByText("Matches finalized payout")).toHaveCount(2);
+      await expect(page.getByRole("button", { name: "Jupiter UP" })).toHaveAttribute("aria-pressed", "true");
+
+      for (const sides of [[], ["UP", "UP"], ["UP", "DOWN"], ["invalid"]]) {
+        const ambiguous = new URL(malformed);
+        ambiguous.searchParams.delete("side");
+        sides.forEach(side => ambiguous.searchParams.append("side", side));
+        await page.goto(ambiguous.href);
+        await expect(alert).toContainText("Shared receipt rejected");
+        await expect(recovery).toHaveCount(0);
+      }
+      const invalidMarket = new URL(malformed);
+      invalidMarket.searchParams.set("market", "https://example.com/");
+      await page.goto(invalidMarket.href);
+      await expect(recovery).toHaveCount(0);
+
+      if (javaScriptEnabled) {
+        await page.goto(malformed.href);
+        await page.getByRole("textbox", { name: "Market link" }).fill(market);
+        await writeFile(published, "rule-healthy");
+        await page.getByRole("button", { name: "Find matching market" }).click();
+        await expect(page).toHaveURL(`${base}/compare?${new URLSearchParams({ market })}`);
+        await expect(page.getByRole("button", { name: "Jupiter DOWN" })).toHaveAttribute("aria-pressed", "true");
+      }
+    } finally {
+      await context.close();
+    }
+  }
+});
+
 test("reuses an archived match without reusing its payout proofs during discovery loss", async ({ browser, importServer }) => {
   const { base, published } = importServer;
   const { jupiter, polymarket } = archive.receipt;

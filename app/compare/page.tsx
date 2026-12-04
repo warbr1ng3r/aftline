@@ -234,6 +234,7 @@ export default async function ComparePage({ searchParams }: {
   let error: string | undefined;
   let canRetry = false;
   let importRetryAfter: number | undefined;
+  let receiptRecoveryMarket: string | undefined;
   try {
     if (Array.isArray(query.market)) throw new ReviewError(400, "Import one market link at a time.");
     sharedReceipt = readSharedReceipt(query.receipt);
@@ -270,6 +271,14 @@ export default async function ComparePage({ searchParams }: {
     error = failure instanceof ReviewError ? failure.message : "The market pair could not be loaded. Try again shortly.";
     canRetry = !(failure instanceof ReviewError) || failure.status >= 500;
     importRetryAfter = failure instanceof ReviewError ? failure.retryAfter : undefined;
+    if (failure instanceof ReviewError && failure.status === 400 &&
+        link && side && query.receipt !== undefined && sharedReceipt === undefined) {
+      try {
+        receiptRecoveryMarket = canonicalImportUrl(parseForecastLink(link));
+      } catch {
+        // A recovery link must identify the original market unambiguously.
+      }
+    }
   }
   const scope = pair;
   const testing = query.jupiter !== undefined || query.polymarket !== undefined;
@@ -349,6 +358,8 @@ export default async function ComparePage({ searchParams }: {
         {retryMessage(error, importRetryAfter)}{" "}{canRetry && <>
           <RetryImport href={shareUrl(link, { reverse, recheck, jupiter, polymarket, receipt: sharedReceipt?.token })}
             retryAfter={importRetryAfter} />{" · "}
+        </>}{receiptRecoveryMarket && <>
+          <PositionProofLink href={shareUrl(receiptRecoveryMarket)}>Open this market ↗</PositionProofLink>{" · "}
         </>}<Link href="/compare">Open verified example ↗</Link>
       </div>}
     </section>
