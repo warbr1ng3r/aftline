@@ -4,11 +4,12 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 import { PositionProofLink } from "./position-check";
 
-export function WindowClock({ opensAt, closesAt, serverTime, waiting, manualRetryHref }: {
+export function WindowClock({ opensAt, closesAt, serverTime, waiting, retryAfter, manualRetryHref }: {
   opensAt: number;
   closesAt: number;
   serverTime: number;
   waiting: boolean;
+  retryAfter?: number;
   manualRetryHref?: string;
 }) {
   const router = useRouter();
@@ -39,36 +40,36 @@ export function WindowClock({ opensAt, closesAt, serverTime, waiting, manualRetr
 
   useEffect(() => {
     if (!waiting || refreshing || serverTime >= closesAt + 300) return;
-    let requested = false;
-    const requestRefresh = () => {
-      if (requested || document.visibilityState !== "visible") return;
-      requested = refresh();
-    };
+    const retryDelay = serverTime >= closesAt ? (retryAfter ?? 0) * 1_000 : 0;
+    const retryNotBefore = readClock() + retryDelay;
     const transition = serverTime < opensAt ? opensAt : closesAt;
     const expiresAt = (closesAt + 300) * 1_000;
+    let requested = false;
+    const requestRefresh = () => {
+      if (requested || document.visibilityState !== "visible" || readClock() < retryNotBefore) return false;
+      requested = refresh();
+      return requested;
+    };
     const refreshBeforeDeadline = () => {
       if (readClock() < expiresAt) requestRefresh();
       else clearTimeout(timer);
     };
     const refreshOnReturn = () => {
       const currentTime = readClock();
-      if (requested || document.visibilityState !== "visible" || currentTime < transition * 1_000) return;
-      if (currentTime >= expiresAt) {
-        // A hidden tab may have missed the entire polling window.
-        if (recheckedAfterDeadline.current === closesAt) return;
-        recheckedAfterDeadline.current = closesAt;
-      }
-      requestRefresh();
+      const afterDeadline = currentTime >= expiresAt;
+      if (currentTime < transition * 1_000 || (afterDeadline && recheckedAfterDeadline.current === closesAt)) return;
+      // A hidden tab may have missed the entire polling window.
+      if (requestRefresh() && afterDeadline) recheckedAfterDeadline.current = closesAt;
     };
     const timer = serverTime < transition
       ? setTimeout(refreshBeforeDeadline, Math.max(100, transition * 1_000 - readClock() + 1_000))
-      : setInterval(refreshBeforeDeadline, 12_000);
+      : setInterval(refreshBeforeDeadline, Math.max(12_000, Math.min(retryDelay, expiresAt - readClock())));
     document.addEventListener("visibilitychange", refreshOnReturn);
     return () => {
       clearTimeout(timer);
       document.removeEventListener("visibilitychange", refreshOnReturn);
     };
-  }, [readClock, refresh, opensAt, closesAt, serverTime, waiting, refreshing]);
+  }, [readClock, refresh, opensAt, closesAt, serverTime, waiting, refreshing, retryAfter]);
 
   const seconds = Math.max(0, (now < opensAt ? opensAt : closesAt) - now);
   const countdown = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;

@@ -1,4 +1,4 @@
-const { appendFileSync, existsSync } = require("node:fs");
+const { appendFileSync, existsSync, readFileSync } = require("node:fs");
 
 const outageFile = process.env.AFTLINE_TEST_OUTAGE_FILE;
 const polygonHosts = ["polygon.drpc.org", "polygon-bor-rpc.publicnode.com"];
@@ -24,6 +24,11 @@ globalThis.fetch = async (input, options) => {
   }
   if (polygonHosts.includes(hostname) && existsSync(`${outageFile}.polygon`)) {
     throw new TypeError("Simulated Polygon settlement RPC outage");
+  }
+  if (existsSync(`${outageFile}.throttle`) && ["solana-rpc.publicnode.com", "api.mainnet-beta.solana.com"].includes(hostname) &&
+      typeof options?.body === "string" && JSON.parse(options.body).method === "getTransaction") {
+    return hostname === "solana-rpc.publicnode.com" ? new Response(null, { status: 503 })
+      : new Response(null, { status: 429, headers: { "Retry-After": readFileSync(`${outageFile}.throttle`, "utf8") } });
   }
   if (existsSync(`${outageFile}.indexes`)) {
     if (catalogHosts.has(hostname)) {

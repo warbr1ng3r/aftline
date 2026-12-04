@@ -198,22 +198,80 @@ test("keeps checking a just-closed window when the device clock is ahead", async
   await expect(page.getByRole("button", { name: "Jupiter UP", exact: true })).toHaveAttribute("aria-pressed", "true");
 });
 
-test("keeps a position changed after opening a shared link through a manual proof refresh", async ({ page, settlementServer }) => {
+test("waits for the RPC retry hint through timers and visibility changes before verifying both payouts", async ({ page, settlementServer }) => {
   const { base, outage } = settlementServer;
+  const throttle = `${outage}.throttle`;
+  await writeFile(throttle, "35");
+  await rm(outage);
+  const initialTime = Date.parse("2026-12-03T18:30:01Z");
+  await page.clock.install({ time: new Date(initialTime) });
+  await page.clock.pauseAt(new Date(initialTime + 200));
+  const refreshes: Request[] = [];
+  page.on("request", request => { if (isRecheckRefresh(request)) refreshes.push(request); });
+  await page.goto(`${base}/compare?recheck=1&side=DOWN`);
+
+  const window = page.getByRole("region", { name: "Matched UTC window" });
+  const position = page.getByRole("button", { name: "Jupiter DOWN", exact: true });
+  await expect(window).toContainText("Awaiting proof");
+  await expect(page.getByRole("region", { name: "Jupiter Forecast" }).getByRole("alert")).toContainText("Try again in 35 seconds");
+  await expect(page.getByRole("region", { name: "Polymarket" }).getByText("Matches finalized payout")).toBeVisible();
+  await expect(page.getByTestId("combined-payout")).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Refresh finalized proofs" })).toBeVisible();
+  await expect(position).toHaveAttribute("aria-pressed", "true");
+
+  await page.clock.runFor(12_200);
+  expect(refreshes).toHaveLength(0);
+  const setVisibility = (value: DocumentVisibilityState) => page.evaluate(state => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: state });
+    document.dispatchEvent(new Event("visibilitychange"));
+  }, value);
+  await setVisibility("hidden");
+  await page.clock.runFor(10_000);
+  await setVisibility("visible");
+  await page.clock.runFor(12_000);
+  expect(refreshes).toHaveLength(0);
+
+  await rm(throttle);
+  const resumed = page.waitForRequest(isRecheckRefresh, { timeout: 4_000 });
+  await page.clock.runFor(1_500);
+  await resumed;
+  await expect(window).toContainText("Payouts verified", { timeout: 35_000 });
+  await expect(page.getByText("Matches finalized payout", { exact: true })).toHaveCount(2);
+  await expect(position).toHaveAttribute("aria-pressed", "true");
+  expect(refreshes).toHaveLength(1);
+});
+
+test("keeps a changed position on manual proof refresh while a long retry hint outlasts the polling window", async ({ page, settlementServer }) => {
+  const { base, outage } = settlementServer;
+  const throttle = `${outage}.throttle`;
+  await writeFile(throttle, "360");
+  await rm(outage);
   await page.setViewportSize({ width: 320, height: 800 });
   await page.clock.install({ time: new Date("2026-12-03T16:30:01Z") });
   const url = `${base}/compare?recheck=1&side=DOWN`;
+  const refreshes: Request[] = [];
+  page.on("request", request => { if (isRecheckRefresh(request)) refreshes.push(request); });
   await page.goto(url);
 
   const up = page.getByRole("button", { name: "Jupiter UP", exact: true });
   const down = page.getByRole("button", { name: "Jupiter DOWN", exact: true });
   await expect(down).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByText("Awaiting proof", { exact: true })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Jupiter Forecast" }).getByRole("alert")).toContainText("Try again in 360 seconds");
   await up.click();
   await expect(up).toHaveAttribute("aria-pressed", "true");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 
-  await rm(outage);
+  const setVisibility = (value: DocumentVisibilityState) => page.evaluate(state => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: state });
+    document.dispatchEvent(new Event("visibilitychange"));
+  }, value);
+  await setVisibility("hidden");
+  await page.clock.fastForward(310_000);
+  await setVisibility("visible");
+  expect(refreshes).toHaveLength(0);
+
+  await rm(throttle);
   const [refreshed] = await Promise.all([
     page.waitForRequest(isRecheckRefresh, { timeout: 5_000 }),
     page.getByRole("link", { name: "Refresh finalized proofs" }).click(),

@@ -49,7 +49,7 @@ export async function generateMetadata({ searchParams }: Parameters<typeof Compa
 }
 
 type Evidence = NonNullable<Awaited<ReturnType<typeof replayJupiter>>>;
-type Status = { evidence?: Evidence; message?: string; rejected?: boolean };
+type Status = { evidence?: Evidence; message?: string; rejected?: boolean; retryAfter?: number };
 
 function positionProof(status: Status): PositionProof {
   return status.evidence?.outcome ?? (status.rejected ? "rejected" : status.message ? "unavailable" : "pending");
@@ -78,6 +78,7 @@ async function check(read: () => Promise<Evidence | null>): Promise<Status> {
     return {
       message: error instanceof ReviewError ? error.message : "The chain evidence could not be read. Try again shortly.",
       rejected: error instanceof ReviewError && error.status < 500,
+      retryAfter: error instanceof ReviewError ? error.retryAfter : undefined,
     };
   }
 }
@@ -300,7 +301,8 @@ export default async function ComparePage({ searchParams }: {
           <strong className={["Payouts verified", "Live window"].includes(mode) ? "live-status" : "pending-status"}>{mode}</strong></div>
         <div className="strip-tools">
           <WindowClock opensAt={scope.opensAt} closesAt={scope.closesAt} serverTime={now}
-            waiting={waiting} manualRetryHref={closed && waiting ? retryLink : undefined} />
+            waiting={waiting} retryAfter={Math.max(sol.retryAfter ?? 0, poly.retryAfter ?? 0)}
+            manualRetryHref={closed && waiting ? retryLink : undefined} />
           <CopyLink path={copyPath} subject={copySubject} />
           {receiptJsonHref && <a className="text-button" href={receiptJsonHref}>Open receipt JSON ↗</a>}
         </div>
