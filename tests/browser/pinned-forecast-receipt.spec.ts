@@ -49,6 +49,7 @@ test("shares verified transactions outside the journal when indexes and historic
     expect(shared.searchParams.get("market")).toBe(market);
     expect(shared.searchParams.get("side")).toBe("UP");
     expect(shared.searchParams.get("receipt")).toBe(hashes.join(","));
+    expect(shared.hash).toBe("#opposing-positions");
 
     await writeFile(outage, "");
     const recipient = await receiver.newPage();
@@ -62,15 +63,19 @@ test("shares verified transactions outside the journal when indexes and historic
     await expect(strip.getByRole("button", { name: "Link copied" })).toBeVisible();
     const pendingMarket = new URL(await recipient.evaluate(() => navigator.clipboard.readText()));
     expect([...pendingMarket.searchParams]).toEqual([["market", market]]);
+    expect(pendingMarket.hash).toBe("");
 
     const positions = recipient.locator(".position-check");
     await positions.getByRole("button", { name: "Copy comparison link" }).click();
     await expect(positions.getByRole("button", { name: "Link copied" })).toBeVisible();
     const pendingComparison = new URL(await recipient.evaluate(() => navigator.clipboard.readText()));
     expect([...pendingComparison.searchParams]).toEqual([["market", market], ["side", "UP"]]);
-    await page.goto(pendingComparison.href);
-    await expect(page.getByText("Awaiting proof", { exact: true })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Jupiter UP", exact: true })).toHaveAttribute("aria-pressed", "true");
+    expect(pendingComparison.hash).toBe("#opposing-positions");
+    const pendingRecipient = await receiver.newPage();
+    await pendingRecipient.goto(pendingComparison.href);
+    await expect(pendingRecipient.getByText("Awaiting proof", { exact: true })).toBeVisible();
+    await expect(pendingRecipient.getByRole("button", { name: "Jupiter UP", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await pendingRecipient.close();
 
     await recipient.goto(receipt.href);
     await expect(recipient.getByText("Matches finalized payout")).toHaveCount(2);
