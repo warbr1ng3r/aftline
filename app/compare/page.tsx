@@ -228,29 +228,38 @@ export default async function ComparePage({ searchParams }: {
     canRetry = !(failure instanceof ReviewError) || failure.status >= 500;
   }
   const scope = pair;
-  const now = Math.floor(Date.now() / 1_000);
-  const closed = scope !== undefined && now >= scope.closesAt;
   const testing = query.jupiter !== undefined || query.polymarket !== undefined;
   const knownPayout = sharedReceipt?.payout ?? (link === undefined ? reference.polygonPayout : journalEntry?.polymarket.settlementTransaction);
   const polygonProof = Array.isArray(query.polymarket) ? "" : polymarket ?? knownPayout;
   const isReference = link === undefined && !testing;
-  const showingReference = closed && isReference && !recheck;
-  const [sol, poly, rule]: [Status, Status, { source: string; conflict?: boolean }] = showingReference ? [
-    { evidence: reference.jupiter }, { evidence: reference.polymarket },
-    { source: "Saved receipt from finalized mainnet records." },
-  ] : scope ? await Promise.all([
-    closed || query.jupiter !== undefined
-      ? check(() => replayJupiter(scope, Array.isArray(query.jupiter) ? "" : jupiter, sharedReceipt?.jupiter ?? journalEntry?.jupiter)) : {},
-    closed || query.polymarket !== undefined
-      ? recoveredPolymarket ?? check(() => replayPolymarket(scope, polygonProof, sharedReceipt?.report ?? journalEntry?.polymarket.reportTransaction)) : {},
-    !closed ? verifyPolymarketWindow(scope)
+  const liveRuleCheck = scope && Date.now() < scope.closesAt * 1_000
+    ? verifyPolymarketWindow(scope)
       .then(() => ({ source: "Both windows confirmed on-chain. Polymarket publishes the TWAP rule for this condition." }))
       .catch(error => error instanceof ReviewError && error.status < 500
         ? { source: error.message, conflict: true }
         : { source: "Jupiter window confirmed on Solana. Polymarket rule shown from the market listing." })
-      : { source: "Settlement evidence for each venue is shown below." },
-  ]) : [{}, {}, { source: "" }];
-  const outcomes = closed && sol.evidence && poly.evidence
+    : undefined;
+  const readJupiter = scope && (() =>
+    check(() => replayJupiter(scope, Array.isArray(query.jupiter) ? "" : jupiter, sharedReceipt?.jupiter ?? journalEntry?.jupiter)));
+  const readPolymarket = scope && (() => recoveredPolymarket ??
+    check(() => replayPolymarket(scope, polygonProof, sharedReceipt?.report ?? journalEntry?.polymarket.reportTransaction)));
+  const jupiterOverride = query.jupiter !== undefined ? readJupiter?.() : undefined;
+  const polymarketOverride = query.polymarket !== undefined ? readPolymarket?.() : undefined;
+  const liveRule: { source: string; conflict?: boolean } | undefined = await liveRuleCheck;
+  const now = Math.floor(Date.now() / 1_000);
+  const closed = scope !== undefined && now >= scope.closesAt;
+  const shouldVerifyPayouts = closed && !liveRule?.conflict;
+  const showingReference = shouldVerifyPayouts && isReference && !recheck;
+  const [sol, poly]: [Status, Status] = showingReference ? [
+    { evidence: reference.jupiter }, { evidence: reference.polymarket },
+  ] : await Promise.all([
+    jupiterOverride ?? (shouldVerifyPayouts ? readJupiter?.() : undefined) ?? {},
+    polymarketOverride ?? (shouldVerifyPayouts ? readPolymarket?.() : undefined) ?? {},
+  ]);
+  const rule = shouldVerifyPayouts
+    ? { source: showingReference ? "Saved receipt from finalized mainnet records." : "Settlement evidence for each venue is shown below." }
+    : liveRule ?? { source: "" };
+  const outcomes = shouldVerifyPayouts && sol.evidence && poly.evidence
     ? { jupiter: sol.evidence.outcome, polymarket: poly.evidence.outcome } : undefined;
   const different = outcomes && outcomes.jupiter !== outcomes.polymarket;
   const mode = !scope ? "Pair unavailable" : rule.conflict ? "Pair contested" : outcomes ? "Payouts verified" :

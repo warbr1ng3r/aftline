@@ -1,4 +1,4 @@
-const { readFileSync } = require("node:fs");
+const { appendFileSync, readFileSync } = require("node:fs");
 
 const modeFile = process.env.AFTLINE_TEST_PINNED_CATALOG_MODE_FILE;
 const checkout = globalThis.fetch;
@@ -11,14 +11,23 @@ const payout = "0x08a31067eb64de205fefdbae9069c64c1112bf405ec69edf9daf17692d2149
 const polygonHosts = new Set(["polygon.drpc.org", "polygon-bor-rpc.publicnode.com"]);
 const primaryRpcs = new Set(["solana-rpc.publicnode.com", "polygon.drpc.org"]);
 const alternateRpcs = new Set(["api.mainnet-beta.solana.com", "polygon-bor-rpc.publicnode.com"]);
+// Finalized reporter response for the recorded 04:30–04:45 UTC condition.
+const reporterWindow = [
+  "0x4254435f5553445f545741505f36300000000000000000000000000000000000",
+  "0000000000000000000000000000000000000000000000000000000000000384",
+  "000000000000000000000000000000000000000000000000000000006b1241c8",
+  "000000000000000000000000000000000000000000000000000000006b12454c",
+].join("");
 const polygonBinary = "0x1000008dd9001b968442c1000017eae6e0da00ba";
 const payoutTopic = "0xe560c1a2847d4cf2e66de11fe592605556989449f38cc3ab96e2e287daa68caa";
 
 const readMode = () => readFileSync(modeFile, "utf8");
-let catalogReturned = false;
+let crossedClose = false;
 Date.now = () => {
   const mode = readMode();
-  if (mode === "closing-during-import") return (closesAt + (catalogReturned ? 1 : -1)) * 1_000;
+  if (mode === "closing-during-import" || mode.startsWith("reporter-")) {
+    return (closesAt + (crossedClose ? 1 : -1)) * 1_000;
+  }
   if (mode === "before-close" || mode === "missing-before-close") return (opensAt + 60) * 1_000;
   return actualClock();
 };
@@ -32,7 +41,8 @@ globalThis.fetch = async (input, options) => {
   }
   if (hostname === "gamma-api.polymarket.com") {
     if (mode === "healthy") return checkout(input, options);
-    const catalogAvailable = mode === "payout-unavailable-healthy-catalog" || mode === "closing-during-import";
+    const catalogAvailable = mode === "payout-unavailable-healthy-catalog" || mode === "closing-during-import" ||
+      mode.startsWith("reporter-");
     if (mode === "missing" || mode === "missing-before-close") return new Response(null, { status: 404 });
     if (mode === "truncated") {
       return new Response('{"slug":', { headers: { "content-type": "application/json" } });
@@ -41,7 +51,7 @@ globalThis.fetch = async (input, options) => {
         pathname === `/markets/slug/${slug}`) {
       if (mode === "closing-during-import") {
         await new Promise(resolve => setTimeout(resolve, 25));
-        catalogReturned = true;
+        crossedClose = true;
       }
       const wrongTime = mode === "conflict" || mode === "mixed-conflict";
       return Response.json({
@@ -57,6 +67,18 @@ globalThis.fetch = async (input, options) => {
   if (hostname === "data-api.polymarket.com") return new Response(null, { status: 503 });
   if (!polygonHosts.has(hostname)) return checkout(input, options);
   const { id, method, params } = JSON.parse(String(options?.body));
+  if (mode.startsWith("reporter-") && !crossedClose) {
+    appendFileSync(`${modeFile}.before-close-rpc`, `${hostname} ${method}\n`);
+  }
+  if (mode.startsWith("reporter-") && !crossedClose && method === "eth_call" && params[0]?.data === `0x310e8bae${condition.slice(2)}`) {
+    if (mode !== "reporter-live") {
+      if (hostname === "polygon.drpc.org") return new Response(null, { status: 503 });
+      await new Promise(resolve => setTimeout(resolve, 25));
+      crossedClose = true;
+    }
+    const result = mode === "reporter-close-conflict" ? `${reporterWindow.slice(0, -1)}0` : reporterWindow;
+    return Response.json({ jsonrpc: "2.0", id, result });
+  }
   if (method === "eth_getLogs") return new Response(null, { status: 503 });
   if (mode.startsWith("payout-unavailable") && method === "eth_getTransactionReceipt" && params[0] === payout) {
     return new Response(null, { status: 503 });

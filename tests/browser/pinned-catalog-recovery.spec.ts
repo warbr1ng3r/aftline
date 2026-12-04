@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -293,6 +293,45 @@ test.describe("market closing during import", () => {
     await expect(page.getByRole("button", { name: "Jupiter UP" })).toHaveAttribute("aria-pressed", "true");
     const json = await window.getByRole("link", { name: /Open receipt JSON/ }).getAttribute("href");
     expect(new URL(json!, base).searchParams.get("receipt")).toBe(receipt);
+  });
+});
+
+test.describe("market closing during Polygon rule verification", () => {
+  test.use({ javaScriptEnabled: false });
+
+  test("starts payout verification if the reserve RPC returns after close", async ({ page, pinnedServer }) => {
+    const { base, mode } = pinnedServer;
+    const url = `${base}/compare?${new URLSearchParams({ market, receipt, side: "UP" })}`;
+    const window = page.getByRole("region", { name: "Matched UTC window" });
+    const payouts = page.getByText("Matches finalized payout", { exact: true });
+
+    await writeFile(mode, "reporter-live");
+    await page.goto(url);
+    await expect(window).toContainText("Live window");
+    await expect(page.getByText(/Both windows confirmed on-chain/)).toBeVisible();
+    await expect(payouts).toHaveCount(0);
+    expect(await readFile(`${mode}.before-close-rpc`, "utf8")).toBe("polygon.drpc.org eth_call\n");
+
+    await writeFile(`${mode}.before-close-rpc`, "");
+    await writeFile(mode, "reporter-close");
+    await page.goto(url);
+    expect(await readFile(`${mode}.before-close-rpc`, "utf8"))
+      .toBe("polygon.drpc.org eth_call\npolygon-bor-rpc.publicnode.com eth_call\n");
+    await expect(window).toContainText("Window closed");
+    await expect(window).toContainText("Payouts verified");
+    await expect(payouts).toHaveCount(2);
+    await expect(page.getByRole("button", { name: "Jupiter UP" })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  test("keeps a conflicting reporter rule contested after the window closes", async ({ page, pinnedServer }) => {
+    const { base, mode } = pinnedServer;
+    await writeFile(mode, "reporter-close-conflict");
+    await page.goto(`${base}/compare?${new URLSearchParams({ market, receipt })}`);
+    const window = page.getByRole("region", { name: "Matched UTC window" });
+    await expect(window).toContainText("Window closed");
+    await expect(window).toContainText("Pair contested");
+    await expect(page.getByText(/The Polygon reporter is not bound to this BTC window/)).toBeVisible();
+    await expect(page.getByText("Matches finalized payout", { exact: true })).toHaveCount(0);
   });
 });
 
