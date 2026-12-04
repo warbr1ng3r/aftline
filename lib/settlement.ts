@@ -1,6 +1,7 @@
 import {
   type Address,
   type Blockhash,
+  type CompiledTransactionMessage,
   type Signature,
   SOLANA_ERROR__JSON_RPC__SERVER_ERROR_MIN_CONTEXT_SLOT_NOT_REACHED,
   SOLANA_ERROR__RPC__TRANSPORT_HTTP_ERROR,
@@ -13,7 +14,7 @@ import {
   signature,
   verifySignature,
 } from "@solana/kit";
-import { devnetRateLimit, devnetReader, explorerUrl, getDevnetRpc, rpcRequest } from "./devnet";
+import { devnetRateLimit, devnetReader, explorerUrl, getDevnetRpc, PREDICT_PROGRAM, rpcRequest } from "./devnet";
 import {
   BLOCK_MEMO_PREFIX,
   SOURCE_MEMO_PREFIX,
@@ -31,7 +32,7 @@ import {
 import { readMarket, type MarketSnapshot } from "./markets";
 import { ReviewError } from "./review-error";
 import { PYTH_RESOLVER_PROGRAM, readPythReceipt } from "./pyth-receipt";
-import { buildSettlementTransaction, inspectSettlement, readWireTransaction, wireTransaction } from "./transaction";
+import { buildSettlementTransaction, inspectSettlement, readWireTransaction, sameBytes, wireTransaction } from "./transaction";
 
 type Simulation = "passed" | "failed" | "unavailable";
 
@@ -264,6 +265,25 @@ export async function getReceipt(input: string): Promise<PublicProof | null> {
   throw new ReviewError(status, message, retryAfter);
 }
 
+// The pinned PM-AMM IDL defines claim_winnings with one u64 argument.
+const claimWinningsDiscriminator = new Uint8Array([161, 215, 24, 59, 14, 236, 242, 221]);
+const claimSetupPrograms = new Set<string>([
+  "ComputeBudget111111111111111111111111111111",
+  "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL",
+]);
+
+function isPredictWinningsClaim(message: CompiledTransactionMessage) {
+  if (message.version !== "legacy") return false;
+  const { staticAccounts, instructions, header } = message;
+  const claims = instructions.filter(({ programAddressIndex }) => !claimSetupPrograms.has(staticAccounts[programAddressIndex]));
+  if (claims.length !== 1) return false;
+  const [{ programAddressIndex, accountIndices, data }] = claims;
+  return staticAccounts[programAddressIndex] === PREDICT_PROGRAM && data?.length === 16 &&
+    sameBytes(data.subarray(0, 8), claimWinningsDiscriminator) && accountIndices?.length === 10 &&
+    accountIndices[0] < header.numSignerAccounts - header.numReadonlySignerAccounts &&
+    staticAccounts[accountIndices[9]] === "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
+}
+
 async function readFinalizedReceipt(id: Signature): Promise<PublicProof | null> {
   const rpc = await getDevnetRpc();
   const result = await rpc.getTransaction(id, {
@@ -290,6 +310,9 @@ async function readFinalizedReceipt(id: Signature): Promise<PublicProof | null> 
     const receipt = await readPythReceipt(id, result, compiled);
     cacheProof(id, receipt);
     return receipt;
+  }
+  if (isPredictWinningsClaim(compiled)) {
+    throw new ReviewError(422, "This transaction is a PREDICT winnings claim. Paste the market’s Resolve Market transaction link to verify the settlement.");
   }
   const details = inspectSettlement(transaction.messageBytes);
   let market: MarketSnapshot;

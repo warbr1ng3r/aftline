@@ -2,11 +2,19 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import {
+  AccountRole,
+  address,
+  appendTransactionMessageInstructions,
   blockhash,
+  compileTransaction,
+  createTransactionMessage,
+  getAddressDecoder,
   generateKeyPairSigner,
   getBase58Decoder,
   getSignatureFromTransaction,
   partiallySignTransactionWithSigners,
+  setTransactionMessageFeePayer,
+  setTransactionMessageLifetimeUsingBlockhash,
   unixTimestamp,
 } from "@solana/kit";
 import { getSysvarClockEncoder, SYSVAR_CLOCK_ADDRESS } from "@solana/sysvars";
@@ -14,6 +22,8 @@ import { GET as getMarket } from "../app/api/markets/[market]/route";
 import { GET as getMarketReceipt } from "../app/api/markets/[market]/receipt/route";
 import { GET as getCreationStatus } from "../app/api/markets/create/route";
 import { POST as reviewMarket } from "../app/api/review/route";
+import { GET as getPublicReceipt } from "../app/api/receipts/[signature]/route";
+import idl from "../idl/pm_amm.json";
 import { COLLATERAL_MINT, DEVNET_GENESIS, DEVNET_RPC_URL, MEMO_PROGRAM, PREDICT_PROGRAM, SYSTEM_PROGRAM } from "../lib/devnet";
 import { auditMarket } from "../lib/market-audit";
 import { readMarket } from "../lib/markets";
@@ -22,7 +32,7 @@ import { getResolveMarketInstructionDataEncoder } from "../lib/predict-generated
 import { findMarketPda } from "../lib/predict-generated/pdas/market";
 import { Side } from "../lib/predict-generated/types/side";
 import { findMarketReceipt, getReceipt, reviewSettlement, submitSettlement } from "../lib/settlement";
-import { buildSettlementTransaction, wireTransaction } from "../lib/transaction";
+import { buildSettlementTransaction, settlementInstructions, wireTransaction } from "../lib/transaction";
 import { evidenceDigest, evidenceMemo, type BlockEvidence } from "../lib/evidence";
 
 const marketId = 987_654_321n;
@@ -212,7 +222,7 @@ async function setup(t: TestContext) {
           slot: state.settlementSlot,
           version: "legacy",
           blockTime: endTime + 22,
-          meta: { err: null },
+          meta: { err: state.failed ? "AccountNotFound" : null },
           transaction: [state.signedTx, "base64"],
         } : null;
         break;
@@ -428,6 +438,63 @@ test("refuses a failed transaction in the receipt route", async t => {
   await signed("NO");
   state.failed = true;
   await assert.rejects(getReceipt(state.transactionId), /transaction failed/i);
+});
+
+test("rejects a PREDICT winnings claim with guidance to open the market resolution", async t => {
+  const { market, payer, signed, state } = await setup(t);
+  await signed("NO");
+  const otherSignature = state.transactionId;
+  const claimDefinition = idl.instructions.find(instruction => instruction.name === "claim_winnings");
+  assert(claimDefinition);
+  const computeBudget = { programAddress: address("ComputeBudget111111111111111111111111111111"),
+    data: new Uint8Array([2, 192, 92, 21, 0]) };
+  const ata = { programAddress: address("ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL") };
+  const [resolve] = settlementInstructions(market, payer.address, "NO", snapshot);
+  const claim = {
+    programAddress: PREDICT_PROGRAM,
+    data: Uint8Array.from([...claimDefinition.discriminator, 1, 0, 0, 0, 0, 0, 0, 0]),
+    accounts: claimDefinition.accounts.map((account, index) => ({
+      address: account.name === "signer" ? payer.address : account.name === "market" ? market :
+        "address" in account && account.address ? address(account.address) : getAddressDecoder().decode(new Uint8Array(32).fill(index)),
+      role: account.signer ? AccountRole.WRITABLE_SIGNER : account.writable ? AccountRole.WRITABLE : AccountRole.READONLY,
+    })),
+  };
+
+  type Instructions = Parameters<typeof appendTransactionMessageInstructions>[0];
+  async function check(instructions: Instructions, expected: RegExp, requestedSignature?: string) {
+    const message = setTransactionMessageLifetimeUsingBlockhash({ blockhash: blockhash(fixedHash), lastValidBlockHeight: 40n },
+      setTransactionMessageFeePayer(payer.address, createTransactionMessage({ version: "legacy" })));
+    const transaction = compileTransaction(appendTransactionMessageInstructions(instructions, message));
+    const envelope = await partiallySignTransactionWithSigners([payer], transaction);
+    state.signedTx = wireTransaction(envelope);
+    const signature = requestedSignature ?? getSignatureFromTransaction(envelope);
+    const response = await getPublicReceipt(new Request(`http://localhost/api/receipts/${signature}`),
+      { params: Promise.resolve({ signature }) });
+    assert.equal(response.status, 422);
+    const body = await response.json();
+    assert.deepEqual(Object.keys(body), ["error"]);
+    assert.match(body.error, expected);
+  }
+
+  state.finalized = true;
+  const guidance = /winnings claim.*Resolve Market/;
+  const generic = /unexpected programs, accounts, or authority/;
+  await check([computeBudget, claim], guidance);
+  await check([computeBudget, ata, claim], guidance);
+  await check([computeBudget, { ...claim, programAddress: SYSTEM_PROGRAM }], generic);
+  await check([computeBudget, { ...claim, data: claim.data.slice(0, 8) }], generic);
+  await check([computeBudget, { ...claim, data: claim.data.with(0, 0) }], generic);
+  await check([computeBudget, { ...claim, accounts: claim.accounts.slice(0, 9) }], generic);
+  await check([computeBudget, { ...claim, accounts: [...claim.accounts.slice(0, 9),
+    { address: SYSTEM_PROGRAM, role: AccountRole.READONLY }] }], generic);
+  await check([computeBudget, { ...claim, accounts: [claim.accounts[1], claim.accounts[0], ...claim.accounts.slice(2)] }], generic);
+  await check([claim, resolve], generic);
+  await check([claim, { programAddress: SYSTEM_PROGRAM }], generic);
+  await check([computeBudget, claim], /does not match the requested signature/, otherSignature);
+  state.failed = true;
+  await check([computeBudget, claim], /transaction failed on Solana/);
+  assert.deepEqual(state.marketReadSlots, []);
+  assert.equal(state.sendCount, 0);
 });
 
 test("audits a finalized resolver even when another market transaction is unavailable", async t => {
