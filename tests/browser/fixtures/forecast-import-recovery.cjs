@@ -13,6 +13,15 @@ const source = "https://data.chain.link/streams/btc-usd-twap-60s-streams";
 const fromNetwork = globalThis.fetch;
 const actualClock = Date.now;
 const liveShareOpensAt = Math.floor(actualClock() / 900_000) * 900;
+const liveShareMarket = "11111111111111111111111111111112";
+// The Jupiter catalog lists the DOWN and UP legs of one window under the same market PDA.
+const liveShareCatalog = () => Response.json({ data: [{
+  eventId: `BISON-${liveShareMarket}`, category: "crypto", tags: ["crypto", "15m"], isActive: true,
+  markets: ["DOWN", "UP"].map(side => ({
+    provider: "bisonfi", marketId: `BISON-${liveShareMarket}-${side}`, status: "open", sideLabel: side,
+    marketPda: liveShareMarket, openTime: liveShareOpensAt, closeTime: liveShareOpensAt + 900,
+  })),
+}] });
 
 const published = () => existsSync(publishedFile) ? readFileSync(publishedFile, "utf8") : undefined;
 // Next compares the write timestamp with a real monotonic clock when it reads the match cache.
@@ -111,6 +120,8 @@ globalThis.fetch = async (input, options) => {
   const testingLiveShare = mode?.startsWith("live-share-");
   const opening = testingLiveShare ? liveShareOpensAt : opensAt;
   const expectedSlug = testingLiveShare ? `btc-updown-15m-${opening}` : slug;
+  // A hedged lookup must never reach the real catalog, whatever live-share mode it starts in.
+  if (testingLiveShare && hostname === "lite-api.jup.ag" && pathname === "/prediction/v1/events") return liveShareCatalog();
   if (mode?.startsWith("live-share-overlap-")) {
     const method = hostname === "gamma-api.polymarket.com" ? "Gamma" : JSON.parse(String(options?.body ?? "null"))?.method;
     if (["Gamma", "getProgramAccounts", "getAccountInfo"].includes(method)) {
@@ -128,11 +139,18 @@ globalThis.fetch = async (input, options) => {
       endDate: new Date((opening + 900) * 1_000).toISOString(), resolutionSource: source, outcomes: '["Up","Down"]',
     });
   }
-  if (["api.mainnet-beta.solana.com", "solana-rpc.publicnode.com", "polygon.drpc.org", "polygon-bor-rpc.publicnode.com"].includes(hostname)) {
+  // The alternate index is included: a hedged lookup asks it too, and it must never reach the network.
+  if (["api.mainnet-beta.solana.com", "api.mainnet.solana.com", "solana-rpc.publicnode.com", "polygon.drpc.org", "polygon-bor-rpc.publicnode.com"].includes(hostname)) {
     const { id, method, params } = JSON.parse(String(options?.body));
     const snapshot = testingLiveShare ? liveShareAccount : account;
-    const marketAddress = testingLiveShare ? "11111111111111111111111111111112" : market;
-    if (method === "getProgramAccounts") return Response.json({ jsonrpc: "2.0", id, result: [{ pubkey: marketAddress, account: snapshot }] });
+    const marketAddress = testingLiveShare ? liveShareMarket : market;
+    if (method === "getProgramAccounts") {
+      // The primary index alone is slow; the catalog and the alternate index answer at once.
+      if (mode === "live-share-slow-index" && hostname === "api.mainnet-beta.solana.com") {
+        await new Promise(resolve => setTimeout(resolve, 2_500));
+      }
+      return Response.json({ jsonrpc: "2.0", id, result: [{ pubkey: marketAddress, account: snapshot }] });
+    }
     if (method === "getAccountInfo" && params[0] === marketAddress) {
       return Response.json({ jsonrpc: "2.0", id, result: { context: { slot: 1 }, value: snapshot } });
     }
