@@ -621,7 +621,7 @@ test("verifies a saved public devnet submission without signing again", async ({
   console.log("Recovered public receipt:", confirmedUrl);
 });
 
-test("recalculates the finalized Pyth receipt without a wallet", async ({ page }) => {
+test("recalculates the finalized Pyth receipt without a wallet", async ({ browser, page }) => {
   test.skip(process.env.SETTLEMENT_E2E_RPC_KIND === "fork", "Run this check against the public devnet endpoint.");
   await page.goto("/");
   await page.getByRole("link", { name: "See a finalized Pyth settlement on devnet" }).click();
@@ -639,6 +639,21 @@ test("recalculates the finalized Pyth receipt without a wallet", async ({ page }
   await expect(ruleTest.getByRole("status")).toContainText("different Pyth feed");
   await ruleTest.getByRole("button", { name: "Actual update" }).click();
   await expect(ruleTest.getByRole("status")).toContainText("Accepted · NO");
+
+  const receiver = await browser.newContext({ javaScriptEnabled: false, viewport: { width: 280, height: 800 } });
+  try {
+    const reopened = await receiver.newPage();
+    await reopened.goto(page.url());
+    await reopened.getByRole("navigation", { name: "Primary" }).getByRole("link", { name: "Receipts" }).focus();
+    await reopened.keyboard.press("Tab");
+    const share = reopened.getByRole("link", { name: "Open receipt link", exact: true });
+    await expect(share).toHaveAttribute("href", new URL(page.url()).pathname);
+    await expect(share).toBeFocused();
+    await reopened.keyboard.press("Tab");
+    await expect(reopened.getByRole("link", { name: "Ftwpwa1xswwq6prPpsqAtrL68qLoHXND7xoWYXt6ZSVL" })).toBeFocused();
+  } finally {
+    await receiver.close();
+  }
 });
 
 test("opens a different Pyth settlement by signature and verifies its YES outcome", async ({ page }) => {

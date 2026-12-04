@@ -19,7 +19,7 @@ export function PythReceipt({ receipt }: { receipt: Awaited<ReturnType<typeof re
         <span className="tag success">✓ Finalized on Solana</span>
         <h2 id="receipt-name">{receipt.market.name}</h2>
         <p>YES if the verified Pyth SOL/USD price is above ${receipt.strikeUsd}.</p>
-        <div className="receipt-share"><CopyLink /></div>
+        <div className="receipt-share"><CopyLink path={`/receipts/${final.signature}`} nativeFallback /></div>
       </div>
       <div className="verdict">
         <span>Recorded outcome</span>
