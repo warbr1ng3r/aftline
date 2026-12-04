@@ -48,9 +48,13 @@ const globalSolanaReads = globalThis as typeof globalThis & {
 const inFlightSolanaTransactionReads = globalSolanaReads.aftlineInFlightSolanaTransactionReads ??=
   new Map<string, SolanaTransactionRead>();
 
-async function solanaTransaction(id: string, expectedSlot?: bigint) {
+async function solanaTransaction(id: string, { expectedSlot, preferredRpc }: {
+  expectedSlot?: bigint; preferredRpc?: typeof solanaRpcs[number];
+} = {}) {
   requireProof(isSignature(id), "Enter a valid Solana transaction signature.");
-  return fromRpc(solanaRpcs, async rpc => {
+  const rpcs = preferredRpc && preferredRpc !== solanaRpcs[0]
+    ? [preferredRpc, ...solanaRpcs.filter(rpc => rpc !== preferredRpc)] : solanaRpcs;
+  return fromRpc(rpcs, async rpc => {
     const key = `${solanaRpcs.indexOf(rpc)}:${id}`;
     let read = inFlightSolanaTransactionReads.get(key);
     if (!read) {
@@ -76,7 +80,7 @@ async function solanaTransaction(id: string, expectedSlot?: bigint) {
         !Array.isArray(meta.logMessages) || meta.logMessages.some(line => typeof line !== "string")) {
       throw new ReviewError(503, "The finalized Solana transaction data is incomplete.");
     }
-    return { ...value, meta };
+    return { ...value, meta, rpc };
   }, "Solana");
 }
 
@@ -148,7 +152,7 @@ async function findJupiterTransactions(pair: JupiterPair, closeSlot: bigint) {
       const cached = finalized.get(key) ?? throttled.get(key);
       let read = reads.get(key);
       if (!cached && !read) {
-        read = solanaTransaction(row.signature, row.slot).then(tx => {
+        read = solanaTransaction(row.signature, { expectedSlot: row.slot }).then(tx => {
           finalized.set(key, tx);
           return tx;
         }, (error: unknown) => {
@@ -214,7 +218,7 @@ export async function replayJupiter(pair: JupiterPair, settlement?: string, jour
   const market = await readJupiterMarket(jupiter.market, { minContextSlot: supplied?.slot, preferSettled: true });
   if (market.settledSlot === 0n) return null;
   const [openTx, detectedClose] = journal && supplied
-    ? [await solanaTransaction(journal.openingTransaction), supplied]
+    ? [await solanaTransaction(journal.openingTransaction, { preferredRpc: supplied.rpc }), supplied]
     : await findJupiterTransactions(pair, market.settledSlot);
   const closeTx = supplied ?? detectedClose;
   const open = oraclePrice(openTx, jupiter.market, opensAt, openInstruction);

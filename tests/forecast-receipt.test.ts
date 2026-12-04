@@ -53,14 +53,20 @@ function jupiterAccount(settledSlot = 12n) {
 
 test("verifies known Jupiter transactions while market history is unavailable", async t => {
   const { openingTransaction, settlementTransaction, market } = row.jupiter;
+  const primary = "solana-rpc.publicnode.com", alternate = "api.mainnet-beta.solana.com";
+  const opening = jupiterTransaction(openingTransaction, market, true);
   const transactions = new Map([
-    [openingTransaction, jupiterTransaction(openingTransaction, market, true)],
+    [openingTransaction, opening],
     [settlementTransaction, jupiterTransaction(settlementTransaction, market)],
     [foreign.jupiter.settlementTransaction, jupiterTransaction(foreign.jupiter.settlementTransaction, foreign.jupiter.market)],
   ]);
   let historyAvailable = true;
   let historyReads = 0;
-  t.mock.method(globalThis, "fetch", async (_: unknown, init?: RequestInit) => {
+  let primaryClosingUnavailable = false;
+  let alternateOpening: unknown = opening;
+  const proofReads: [string, string][] = [];
+  t.mock.method(globalThis, "fetch", async (input: unknown, init?: RequestInit) => {
+    const host = new URL(String(input)).hostname;
     const { id, method, params } = JSON.parse(String(init?.body));
     assert.equal(params[1].commitment ?? "finalized", "finalized");
     let result: unknown;
@@ -72,9 +78,15 @@ test("verifies known Jupiter transactions while market history is unavailable", 
         return { signature, slot, blockTime, err: null };
       });
     } else if (method === "getTransaction") {
-      result = transactions.get(params[0]);
+      const signature = params[0];
+      proofReads.push([host, signature]);
+      if (primaryClosingUnavailable && host === primary && signature === settlementTransaction) {
+        return new Response(null, { status: 503 });
+      }
+      result = host === alternate && signature === openingTransaction ? alternateOpening : transactions.get(signature);
     } else {
       assert.equal(method, "getAccountInfo");
+      if (!historyAvailable) assert.equal(Number(params[1].minContextSlot), 12);
       result = { context: { slot: 12 }, value: jupiterAccount() };
     }
     return Response.json({ jsonrpc: "2.0", id, result });
@@ -83,7 +95,36 @@ test("verifies known Jupiter transactions while market history is unavailable", 
   const discovered = await replayJupiter(pair);
   assert.equal(discovered?.outcome, "UP");
   historyAvailable = false;
-  assert.deepEqual(await replayJupiter(pair, undefined, row.jupiter), discovered);
+  const replay = () => replayJupiter(pair, undefined, row.jupiter);
+  proofReads.length = 0;
+  assert.deepEqual(await replay(), discovered);
+  assert.deepEqual(proofReads, [[primary, settlementTransaction], [primary, openingTransaction]]);
+
+  primaryClosingUnavailable = true;
+  const alternateReads = [[primary, settlementTransaction], [alternate, settlementTransaction], [alternate, openingTransaction]];
+  proofReads.length = 0;
+  assert.deepEqual(await replay(), discovered);
+  assert.deepEqual(proofReads, alternateReads);
+
+  for (const incomplete of [null, { ...opening, meta: null }]) {
+    alternateOpening = incomplete;
+    proofReads.length = 0;
+    assert.deepEqual(await replay(), discovered);
+    assert.deepEqual(proofReads, [...alternateReads, [primary, openingTransaction]]);
+  }
+
+  for (const conflict of [jupiterTransaction(settlementTransaction, market, true),
+    jupiterTransaction(openingTransaction, foreign.jupiter.market, true)]) {
+    alternateOpening = conflict;
+    proofReads.length = 0;
+    await assert.rejects(replay(), { status: 422 });
+    assert.deepEqual(proofReads, alternateReads);
+  }
+
+  primaryClosingUnavailable = false;
+  proofReads.length = 0;
+  assert.deepEqual(await replay(), discovered);
+  assert.deepEqual(proofReads, [[primary, settlementTransaction], [primary, openingTransaction]]);
   await assert.rejects(replayJupiter(pair, foreign.jupiter.settlementTransaction, row.jupiter), /different Jupiter Forecast market/);
   assert.equal(historyReads, 1);
 });
