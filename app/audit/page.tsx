@@ -1,3 +1,4 @@
+import type { Address } from "@solana/kit";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { auditMarket } from "@/lib/market-audit";
@@ -16,10 +17,17 @@ const verifiedExample = "GLWqVSfoehLezSmHDL3Ah1cSWcuD6qESn28cbukqwtBq";
 const mismatchExample = "123TEzCivYhQo7yjdRbijB2Jk1ZMsaxbNsm3TUeJthAg";
 
 async function loadAudit(search: string) {
+  let requestedMarket: Address | undefined;
   try {
-    return { result: await auditMarket(await marketAddress(search)), error: null };
+    requestedMarket = await marketAddress(search);
+    return { result: await auditMarket(requestedMarket), error: null };
   } catch (error) {
-    return { result: null, error: error instanceof ReviewError ? error.message : "Could not read the market from Solana. Try again shortly." };
+    const knownError = error instanceof ReviewError;
+    return {
+      result: null,
+      error: knownError ? error.message : "Could not read the market from Solana. Try again shortly.",
+      retryMarket: !knownError || error.status >= 500 ? requestedMarket : undefined,
+    };
   }
 }
 
@@ -28,10 +36,11 @@ export default async function MarketAuditPage({ searchParams }: {
 }) {
   const { market: value } = await searchParams;
   const search = typeof value === "string" ? value.trim().slice(0, 240) : "";
-  const { result, error } = search ? await loadAudit(search) : { result: null, error: null };
-  const market = result?.market;
-  const audit = result?.audit;
+  const loaded = search ? await loadAudit(search) : undefined;
+  const market = loaded?.result?.market;
+  const audit = loaded?.result?.audit;
   const canRecheck = audit?.source.status === "unavailable" || audit?.transaction.status === "unavailable";
+  const retryMarket = loaded?.retryMarket ?? (canRecheck ? market?.address : undefined);
 
   return (
     <main className="shell receipt-shell">
@@ -53,7 +62,7 @@ export default async function MarketAuditPage({ searchParams }: {
           <Link href={`/audit?market=${mismatchExample}`} prefetch={false}>Deliberate mismatch on devnet</Link>
           <Link href={`/audit?market=${autocallExample}`} prefetch={false}>AutoCall example</Link>
         </div>
-        {error && <p className="notice error" role="alert">{error}</p>}
+        {loaded?.error && <p className="notice error" role="alert">{loaded.error}</p>}
       </section>
       {market && (
         <section className="panel audit-summary receipt-summary" aria-labelledby="audited-market">
@@ -109,7 +118,7 @@ export default async function MarketAuditPage({ searchParams }: {
           </section>
         </div>
       )}
-      {market && canRecheck && <p><a className="secondary action-link" href={`/audit?market=${market.address}`}>Recheck this market ↗</a></p>}
+      {retryMarket && <p><a className="secondary action-link" href={`/audit?market=${retryMarket}`}>Recheck this market ↗</a></p>}
     </main>
   );
 }

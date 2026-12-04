@@ -1,0 +1,134 @@
+[
+  {
+    "method": "getSignaturesForAddress",
+    "params": [
+      "Cz6QLAmeFr1v8scVA4zi1G8gHngkx6Vs3mdQEEhr1wtU",
+      {
+        "limit": 20
+      }
+    ],
+    "result": [
+      {
+        "blockTime": 1796228890,
+        "confirmationStatus": "finalized",
+        "err": null,
+        "memo": "[39] settlement-check:3:[1796228820,\"72.05\"]",
+        "signature": "3SVv91fUVVN2Se5MMpuMq5oLYunKaDm1LNqxktmpCuRcr89wPNDZDdSWVE2fbwwanof6GSF4sBLugf9y4ZefXAYE",
+        "slot": 528724364,
+        "transactionIndex": 21
+      }
+    ]
+  },
+  {
+    "method": "getTransaction",
+    "params": [
+      "3SVv91fUVVN2Se5MMpuMq5oLYunKaDm1LNqxktmpCuRcr89wPNDZDdSWVE2fbwwanof6GSF4sBLugf9y4ZefXAYE",
+      {
+        "encoding": "jsonParsed",
+        "maxSupportedTransactionVersion": 1
+      }
+    ],
+    "result": {
+      "slot": 528724364,
+      "blockTime": 1796228890,
+      "version": "legacy",
+      "transaction": {
+        "message": {
+          "accountKeys": [
+            {
+              "pubkey": "GSfAML4DamiTRmmtZPLNJ1cvtfVSeDoeLdRhqNSbDWMx",
+              "signer": true,
+              "source": "transaction",
+              "writable": true
+            },
+            {
+              "pubkey": "Cz6QLAmeFr1v8scVA4zi1G8gHngkx6Vs3mdQEEhr1wtU",
+              "signer": false,
+              "source": "transaction",
+              "writable": true
+            },
+            {
+              "pubkey": "GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y",
+              "signer": false,
+              "source": "transaction",
+              "writable": false
+            },
+            {
+              "pubkey": "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr",
+              "signer": false,
+              "source": "transaction",
+              "writable": false
+            }
+          ],
+          "instructions": [
+            {
+              "accounts": [
+                "GSfAML4DamiTRmmtZPLNJ1cvtfVSeDoeLdRhqNSbDWMx",
+                "Cz6QLAmeFr1v8scVA4zi1G8gHngkx6Vs3mdQEEhr1wtU"
+              ],
+              "data": "2yVtthFc6zZNg",
+              "programId": "GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y",
+              "stackHeight": 1
+            },
+            {
+              "parsed": "settlement-check:3:[1796228820,\"72.05\"]",
+              "program": "spl-memo",
+              "programId": "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr",
+              "stackHeight": 1
+            }
+          ],
+          "recentBlockhash": "UgFDKGcsNNJJYF99rpmtHYhDnbZ4ey7dG7HyojCTdfd"
+        },
+        "signatures": [
+          "3SVv91fUVVN2Se5MMpuMq5oLYunKaDm1LNqxktmpCuRcr89wPNDZDdSWVE2fbwwanof6GSF4sBLugf9y4ZefXAYE"
+        ]
+      },
+      "meta": {
+        "err": null,
+        "innerInstructions": []
+      }
+    }
+  },
+  {
+    "method": "getMultipleAccounts",
+    "params": [
+      [
+        "D1sEa1H52ctzSsuzzJs4agnmWJFMnnH7hwxrkhLrxP9p",
+        "SysvarC1ock11111111111111111111111111111111"
+      ],
+      {
+        "encoding": "base64"
+      }
+    ],
+    "result": {
+      "context": {
+        "apiVersion": "4.5.0-rc.1",
+        "slot": 529296517
+      },
+      "value": [
+        {
+          "data": [
+            "277VNwDjxpoC1FbNC/v5NjVNETRajj+hmU+2n5rEPNHZ3Qm4Nn61n8L9J/1CQAAAJT9fnCWGmj5XTTzCQISc02i1qqi5w/e8E4Qvh8D7MZbT7QMXbzKpRlcvuCAPmL3Onq8InSpsnqXQw8yox18MCmDwdYZwwaxJJhLvpQNpTBKq21hqA8QUYuFSJbQMukBpH6JpIUJuCVZ3LeqznX/WslybXBYCNBCMki+kYn9bbiYJogprAAAAAF+kCmsAAAAATWE/4AiiPjROAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAX6QKawAAAAA0WN6flgEBAAAAAAAAAAAAHSexX23+AAAAAAAAAAAAAFSs/wIAAAAAk0D2AgAAAAAAAAAAAACA8PoCAAAAAAAAAQH+QUMgU09MPjcwLjg3IEAxNzk1ODU5NTUxAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIgTAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+            "base64"
+          ],
+          "executable": false,
+          "lamports": 2900680,
+          "owner": "GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y",
+          "rentEpoch": 18446744073709552000,
+          "space": 443
+        },
+        {
+          "data": [
+            "hWyMHwAAAAB3BRJrAAAAAMkEAAAAAAAAygQAAAAAAAAOYBJrAAAAAA==",
+            "base64"
+          ],
+          "executable": false,
+          "lamports": 1169280,
+          "owner": "Sysvar1111111111111111111111111111111111111",
+          "rentEpoch": 18446744073709552000,
+          "space": 40
+        }
+      ]
+    }
+  }
+]

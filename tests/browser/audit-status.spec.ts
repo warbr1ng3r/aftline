@@ -29,7 +29,8 @@ test("keeps audit results independent and lets readers recheck only when evidenc
 
   try {
     await expect.poll(async () => (await request.get(`${base}/audit`).catch(() => undefined))?.ok()).toBe(true);
-    const market = "GLWqVSfoehLezSmHDL3Ah1cSWcuD6qESn28cbukqwtBq";
+    const market = "Cz6QLAmeFr1v8scVA4zi1G8gHngkx6Vs3mdQEEhr1wtU";
+    const signature = "3SVv91fUVVN2Se5MMpuMq5oLYunKaDm1LNqxktmpCuRcr89wPNDZDdSWVE2fbwwanof6GSF4sBLugf9y4ZefXAYE";
     const path = `/audit?market=${market}`;
     const url = `${base}${path}`;
     const explorerMarket = `https://explorer.solana.com/address/${market}?cluster=devnet`;
@@ -37,6 +38,31 @@ test("keeps audit results independent and lets readers recheck only when evidenc
     const transaction = page.getByRole("region", { name: "Evidence in the transaction" });
     const retry = page.getByRole("link", { name: "Recheck this market" });
     const resolve = transaction.getByRole("link", { name: "View the resolve transaction" });
+
+    await writeFile(outage, "account");
+    await page.goto(`${base}/audit`);
+    await page.getByLabel("PREDICT market address or link").fill(explorerMarket);
+    await page.getByRole("button", { name: "Audit market" }).click();
+    await expect(page.getByText("Could not read the market from Solana. Try again shortly.")).toBeVisible();
+    await expect(source).toHaveCount(0);
+    await expect(transaction).toHaveCount(0);
+    await expect(retry).toHaveAttribute("href", path, { timeout: 3_000 });
+
+    await writeFile(outage, "throttled");
+    await retry.focus();
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(url);
+    await expect(page.getByText("Solana devnet is rate-limiting requests. Try again in 12 seconds.")).toBeVisible();
+    await expect(retry).toHaveAttribute("href", path);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+
+    await writeFile(outage, "healthy");
+    await retry.focus();
+    await page.keyboard.press("Enter");
+    await expect(source.getByText("Outcome matches the source")).toBeVisible();
+    await expect(transaction.getByText("The recorded snapshot matches the source.")).toBeVisible();
+    await expect(resolve).toHaveAttribute("href", `https://explorer.solana.com/tx/${signature}?cluster=devnet`);
+    await expect(retry).toHaveCount(0);
 
     await writeFile(outage, "source");
     await page.goto(`${base}/audit?${new URLSearchParams({ market: explorerMarket })}`);
@@ -68,6 +94,19 @@ test("keeps audit results independent and lets readers recheck only when evidenc
     await expect(retry).toHaveCount(0);
     await expect(page.getByText(/No wallet required\./)).toBeVisible();
     await expect(page.getByRole("button", { name: /connect wallet/i })).toHaveCount(0);
+
+    for (const [mode, error] of [
+      ["missing", "This market was not found on Solana devnet."],
+      ["wrong-owner", "This account is not a PREDICT market."],
+    ]) {
+      await writeFile(outage, mode);
+      await page.goto(url);
+      await expect(page.getByText(error)).toBeVisible();
+      await expect(retry).toHaveCount(0);
+    }
+    await page.goto(`${base}/audit?market=invalid-market`);
+    await expect(page.getByText("Paste a PREDICT devnet market address, market ID, or devnet link.")).toBeVisible();
+    await expect(retry).toHaveCount(0);
   } finally {
     server.kill();
     await closed;
