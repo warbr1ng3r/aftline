@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
-type CopySubject = "receipt" | "proof" | "comparison" | "market";
+type CopySubject = "receipt" | "proof" | "comparison" | "market" | "recheck";
 type CopyState = { path?: string; subject: CopySubject; copied?: boolean; manualLink?: string };
 
 export function CopyLink({ path, subject = "receipt", nativeFallback }: {
@@ -31,8 +31,13 @@ export function CopyLink({ path, subject = "receipt", nativeFallback }: {
   // Reset feedback without remounting the focused button.
   if (feedback.path !== path || feedback.subject !== subject) setFeedback({ path, subject });
 
+  const labels = subject === "recheck"
+    ? { open: "Open market and positions to recheck", copy: "Copy market and positions to recheck",
+      manual: "Copy URL to recheck the market and positions" }
+    : { open: `Open ${subject} link`, copy: `Copy ${subject} link`, manual: `Copy this ${subject} URL` };
+
   if (nativePath && !copyReady) return <a ref={nativeLink} className="secondary action-link" href={nativePath}
-    onBlur={() => setCopyReady(true)}>Open {subject} link</a>;
+    onBlur={() => setCopyReady(true)}>{labels.open}</a>;
 
   return <>
     <button ref={button} className="secondary" type="button" onClick={async () => {
@@ -45,9 +50,9 @@ export function CopyLink({ path, subject = "receipt", nativeFallback }: {
       } catch {
         setFeedback(current => current === attempt ? { ...attempt, manualLink: link } : current);
       }
-    }}>{feedback.copied ? "Link copied" : `Copy ${subject} link`}</button>
+    }}>{feedback.copied ? "Link copied" : labels.copy}</button>
     {feedback.manualLink && <label className="copy-fallback">
-      <span>Copy this {subject} URL</span>
+      <span>{labels.manual}</span>
       <input ref={fallback} value={feedback.manualLink} readOnly onFocus={event => event.currentTarget.select()} />
     </label>}
   </>;

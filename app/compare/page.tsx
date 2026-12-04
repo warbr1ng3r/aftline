@@ -401,7 +401,8 @@ export default async function ComparePage({ searchParams }: {
           </div> : null}
           <PositionCheck key={scope.jupiter.market} market={scope.jupiter.market}
             proofs={closed ? { jupiter: positionProof(sol), polymarket: positionProof(poly) } : undefined}
-            sharedSide={side} comparisonPath={comparisonPath} />
+            sharedSide={side} comparisonPath={comparisonPath}
+            recheckSharedPositions={sharedReceipt !== undefined && retryReceipt === undefined} />
         </section>
       </div>}
       <div className="review-grid venue-grid">

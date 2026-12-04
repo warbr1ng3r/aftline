@@ -57,11 +57,12 @@ export function PositionProofLink({ href, ...props }: ComponentProps<"a"> & { hr
   return <a {...props} href={side ? `${href}${href.includes("?") ? "&" : "?"}side=${side}` : href} />;
 }
 
-export function PositionCheck({ market, proofs, sharedSide, comparisonPath }: {
+export function PositionCheck({ market, proofs, sharedSide, comparisonPath, recheckSharedPositions }: {
   market: string;
   proofs?: { jupiter: PositionProof; polymarket: PositionProof };
   sharedSide?: Side;
   comparisonPath?: string;
+  recheckSharedPositions?: boolean;
 }) {
   const storageKey = `aftline:forecast-side:${market}`;
   const jupiterProof = proofs?.jupiter;
@@ -142,7 +143,7 @@ export function PositionCheck({ market, proofs, sharedSide, comparisonPath }: {
       {bothVerified && <p className="position-result"><strong>{wins} of 2 positions pay out</strong> in the verified result.</p>}
     </div>
     {sharePath && (ready || sharedSide) && <div className="receipt-share">
-      <CopyLink path={sharePath} subject="comparison" nativeFallback={Boolean(sharedSide)} />
+      <CopyLink path={sharePath} subject={recheckSharedPositions ? "recheck" : "comparison"} nativeFallback={Boolean(sharedSide)} />
     </div>}
   </details>;
 }

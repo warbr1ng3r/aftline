@@ -287,10 +287,13 @@ test("keeps pinned copies when only Polygon payout is unavailable with a healthy
   await page.goto(foreign.href);
   await expect(payment.getByRole("alert")).toContainText("This transaction belongs to a different Polymarket condition.");
   await expectUnpinnedMarketCopy();
-  await positions.getByRole("button", { name: "Copy comparison link", exact: true }).click();
+  const copyRecheck = positions.getByRole("button", { name: "Copy market and positions to recheck", exact: true });
+  await expect(positions.getByRole("button", { name: "Copy comparison link", exact: true })).toHaveCount(0);
+  await copyRecheck.click();
   await expect(positions.getByRole("button", { name: "Link copied" })).toBeVisible();
   const foreignComparison = new URL(await page.evaluate(() => navigator.clipboard.readText()));
   expect([...foreignComparison.searchParams]).toEqual([["market", market], ["side", "UP"]]);
+  expect(foreignComparison.hash).toBe("#opposing-positions");
 
   const manual = new URL(link);
   manual.searchParams.set("jupiter", closing);
