@@ -14,13 +14,15 @@ const date = new Date(first * 1_000).toISOString().slice(0, 10);
 const divergent = windows.filter(({ jupiter, polymarket }) => jupiter.outcome !== polymarket.outcome);
 const jupiterUp = divergent.filter(({ jupiter }) => jupiter.outcome === "UP").length;
 const retried = windows.filter(window => window.retried).length;
+const jupiterVenue = "Jupiter · Solana";
+const polymarketVenue = "Polymarket · Polygon";
 
 export default async function BtcSettlementEvidence({ searchParams }: {
   searchParams: Promise<{ view?: string | string[] }>;
 }) {
   const oppositeOnly = (await searchParams).view === "opposite";
   const rows = oppositeOnly ? divergent : windows;
-  return <main className="shell">
+  return <main className="shell evidence-journal">
     <header className="intro">
       <h1>BTC settlement evidence</h1>
       <p>{date} · {utcTime(first)}–{utcTime(end)} UTC · Jupiter Forecast and Polymarket</p>
@@ -42,11 +44,15 @@ export default async function BtcSettlementEvidence({ searchParams }: {
       <Link href="/evidence?view=opposite" className={`${oppositeOnly ? "primary" : "secondary"} action-link`}
         aria-current={oppositeOnly ? "page" : undefined}>{divergent.length} opposite outcomes</Link>
     </nav>
-    <table className="evidence-table" aria-label="Verified BTC settlement windows">
-      <thead>
-        <tr><th scope="col">Window · UTC</th><th scope="col">Jupiter · Solana</th><th scope="col">Polymarket · Polygon</th></tr>
+    <table className="evidence-table" role="table" aria-label="Verified BTC settlement windows">
+      <thead role="rowgroup">
+        <tr role="row">
+          <th scope="col" role="columnheader">Window · UTC</th>
+          <th scope="col" role="columnheader">{jupiterVenue}</th>
+          <th scope="col" role="columnheader">{polymarketVenue}</th>
+        </tr>
       </thead>
-      <tbody>
+      <tbody role="rowgroup">
         {rows.map(({ opensAt, jupiter, polymarket }) => {
           const different = jupiter.outcome !== polymarket.outcome;
           const recheck = new URLSearchParams({
@@ -56,19 +62,21 @@ export default async function BtcSettlementEvidence({ searchParams }: {
               polymarket.reportTransaction, polymarket.settlementTransaction].join(","),
           });
           if (different) recheck.set("side", polymarket.outcome);
-          return <tr key={opensAt} className={different ? "different-outcomes" : undefined}>
-            <th scope="row">
+          return <tr key={opensAt} role="row" className={different ? "different-outcomes" : undefined}>
+            <th scope="row" role="rowheader">
               <span className="evidence-time">{utcTime(opensAt)}–{utcTime(opensAt + 900)}</span>
               {different && <span className="evidence-divergence">Outcomes differ</span>}
               <Link href={`/compare?${recheck}`} prefetch={false}>Recheck ↗</Link>
             </th>
-            <td>
+            <td role="cell">
+              <span className="evidence-venue" aria-hidden="true">{jupiterVenue}</span>
               <span className={`outcome outcome-${jupiter.outcome.toLowerCase()}`}>{jupiter.outcome}</span>
               <a href={`https://explorer.solana.com/tx/${jupiter.openingTransaction}`}>Opening tx ↗</a>
               <a href={`https://explorer.solana.com/tx/${jupiter.settlementTransaction}`}>Settlement tx ↗</a>
               <a href={`https://explorer.solana.com/address/${jupiter.market}`}>Market account ↗</a>
             </td>
-            <td>
+            <td role="cell">
+              <span className="evidence-venue" aria-hidden="true">{polymarketVenue}</span>
               <span className={`outcome outcome-${polymarket.outcome.toLowerCase()}`}>{polymarket.outcome}</span>
               <a href={`https://polygonscan.com/tx/${polymarket.reportTransaction}`}>Price report tx ↗</a>
               <a href={`https://polygonscan.com/tx/${polymarket.settlementTransaction}`}>Payout tx ↗</a>

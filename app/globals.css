@@ -141,6 +141,7 @@ input::placeholder { color: var(--muted); }
 .walkthrough-proof + .walkthrough-proof { margin-top: 1rem; }
 .walkthrough-proof ol { padding-left: 1.45rem; line-height: 1.55; }
 .walkthrough-proof li + li { margin-top: .45rem; }
+.evidence-journal { container: journal / inline-size; }
 .evidence-table {
   width: 100%;
   table-layout: fixed;
@@ -153,9 +154,19 @@ input::placeholder { color: var(--muted); }
 .evidence-table tbody tr { background: var(--surface); }
 .evidence-table tbody tr.different-outcomes { background: var(--purple-fill); }
 .evidence-table a { display: block; margin-top: .35rem; font-size: .78rem; }
+.evidence-table .evidence-venue { display: none; }
 .evidence-time, .evidence-divergence { display: block; }
 .evidence-time { font-variant-numeric: tabular-nums; }
 .evidence-divergence { color: var(--purple); font-size: .76rem; margin-top: .35rem; }
+@container journal (max-width: 13.5em) {
+  .evidence-journal h1 { hyphens: auto; overflow-wrap: anywhere; }
+  .evidence-table, .evidence-table tbody { display: block; }
+  .evidence-table thead { @apply sr-only; }
+  .evidence-table tbody tr { display: grid; grid-template-columns: minmax(0, 1fr); }
+  .evidence-table tbody tr + tr { margin-top: .65rem; }
+  .evidence-table td { border-top: 0; }
+  .evidence-table .evidence-venue { display: block; margin-bottom: .35rem; font-weight: 700; }
+}
 .text-button { color: var(--accent); border: 0; padding: 0; background: transparent; text-align: left; font-size: .875rem; font-weight: 675; }
 .text-button:hover:not(:disabled) { text-decoration: underline; }
 .import-panel .text-button { margin-top: .75rem; }

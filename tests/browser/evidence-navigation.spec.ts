@@ -15,6 +15,30 @@ function expectedRecheck({ jupiter, polymarket }: typeof windows[number]) {
   return `/compare?${query}`;
 }
 
+test("keeps all venue proofs within the journal at 200% browser text size", async ({ browserName, context, page }) => {
+  test.skip(browserName !== "chromium", "Uses Chromium's native text-size setting.");
+  const cdp = await context.newCDPSession(page);
+  await cdp.send("Page.setFontSizes", { fontSizes: { standard: 32 } });
+  await page.goto("/evidence?view=opposite");
+
+  expect(await page.evaluate(() => getComputedStyle(document.documentElement).fontSize)).toBe("32px");
+  const [scrollWidth, clientWidth] = await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]);
+  expect(scrollWidth).toBeLessThanOrEqual(clientWidth);
+  const table = page.getByRole("table", { name: "Verified BTC settlement windows" });
+  await expect(table.getByRole("columnheader")).toHaveCount(3);
+  await expect(table.getByRole("rowheader")).toHaveCount(6);
+  await expect(table.getByRole("link", { name: /\btx\b/ })).toHaveCount(24);
+  const first = table.getByRole("row").nth(1);
+  await expect(first.getByRole("cell").nth(0).getByText("Jupiter · Solana", { exact: true })).toBeVisible();
+  await expect(first.getByRole("cell").nth(1).getByText("Polymarket · Polygon", { exact: true })).toBeVisible();
+  expect(await table.locator("tbody th, tbody td").evaluateAll(cells => cells.every(cell => {
+    const bounds = cell.getBoundingClientRect();
+    const text = document.createRange();
+    text.selectNodeContents(cell);
+    return Array.from(text.getClientRects()).every(line => line.left >= bounds.left - 1 && line.right <= bounds.right + 1);
+  }))).toBe(true);
+});
+
 test("finds all six opposing outcomes and returns to the full journal by keyboard", async ({ page }) => {
   await page.goto("/evidence");
   const views = page.getByRole("navigation", { name: "Journal views" });
