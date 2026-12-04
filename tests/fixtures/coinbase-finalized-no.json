@@ -1,0 +1,93 @@
+[
+  {
+    "method": "getGenesisHash",
+    "params": [],
+    "result": "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG"
+  },
+  {
+    "method": "getTransaction",
+    "params": [
+      "3SVv91fUVVN2Se5MMpuMq5oLYunKaDm1LNqxktmpCuRcr89wPNDZDdSWVE2fbwwanof6GSF4sBLugf9y4ZefXAYE",
+      {
+        "encoding": "base64",
+        "maxSupportedTransactionVersion": 1
+      }
+    ],
+    "result": {
+      "slot": 528724364,
+      "blockTime": 1796228890,
+      "transaction": [
+        "AXoF4i3snBhFnInu+kVDABKJT3VAe9Jpn0YVp2pklx56cFxSohTYj0d+GtL99yxU0Tx3KODTkkGLIttFPLYyHgcBAAIE5XH5IBfhHKuLvcpoyvZ3HcOpcoArR/prO1wAIB8Rv7OyEMVJWiZ7OO85XH5V4fagVllfRlZPblTMWT31YNVrEeYL2KZhx3vPp6vTnOk97TU5JAnY3mdw/14iFLDmmoTCBUpTWpkpIQZNJOhxYNo4fHw1td28kruB5B+oQEEFRI0HFw5tLJhhnsSUR4QfPlIUczwiWpmJha+XFW5Hpyr5UAICAgABCZsXUK0uShfvAQMAJ3NldHRsZW1lbnQtY2hlY2s6MzpbMTc5NjIyODgyMCwiNzIuMDUiXQ==",
+        "base64"
+      ],
+      "version": "legacy",
+      "meta": {
+        "err": null
+      }
+    }
+  },
+  {
+    "method": "getMultipleAccounts",
+    "params": [
+      [
+        "Cz6QLAmeFr1v8scVA4zi1G8gHngkx6Vs3mdQEEhr1wtU",
+        "SysvarC1ock11111111111111111111111111111111"
+      ],
+      {
+        "encoding": "base64",
+        "minContextSlot": 528724364
+      }
+    ],
+    "result": {
+      "context": {
+        "apiVersion": "4.5.0-rc.1",
+        "slot": 529293617
+      },
+      "value": [
+        {
+          "data": [
+            "277VNwDjxprlcfkgF+Ecq4u9ymjK9ncdw6lygCtH+ms7XAAgHxG/s4I6PkRpCgAAJT9fnCWGmj5XTTzCQISc02i1qqi5w/e8E4Qvh8D7MZYfQkbaijXUmHYsbj+6N6CY3lR/eibrN0lyfG32KAIeYbXzkvCG8ujmPInMo8xi2UFxriJu/niu7r2mQ2ojjetz1qcP4mjfdQCbSGdDAsiIMwRgOYXL4Ie22WSUXlRDFFZdRRBrAAAAAMVGEGsAAAAAOmGZpm6MShQKAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAxUYQawAAAAC9gfL///8AAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAD9LTAAAAAAAQEtMAAAAAAAAAAAAAABAS0wAAAAAAAAAAQL/U0QzIENCIFNPTC1VU0QgPiAxMDAwMDAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIgTAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+            "base64"
+          ],
+          "executable": false,
+          "lamports": 1470325,
+          "owner": "GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y",
+          "rentEpoch": 18446744073709552000,
+          "space": 443
+        },
+        {
+          "data": [
+            "MWGMHwAAAAB3BRJrAAAAAMkEAAAAAAAAygQAAAAAAABVXRJrAAAAAA==",
+            "base64"
+          ],
+          "executable": false,
+          "lamports": 1169280,
+          "owner": "Sysvar1111111111111111111111111111111111111",
+          "rentEpoch": 18446744073709552000,
+          "space": 40
+        }
+      ]
+    }
+  },
+  {
+    "url": "https://api.exchange.coinbase.com/products/SOL-USD/candles?granularity=60&start=2026-12-02T16%3A27%3A00.000Z&end=2026-12-02T16%3A28%3A00.000Z",
+    "result": [
+      [
+        1796228880,
+        72.04,
+        72.09,
+        72.04,
+        72.06,
+        761.56448327
+      ],
+      [
+        1796228820,
+        71.97,
+        72.06,
+        71.97,
+        72.05,
+        375.02747724
+      ]
+    ]
+  }
+]

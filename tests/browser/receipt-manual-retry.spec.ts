@@ -9,7 +9,7 @@ import { expect, test, type Request } from "@playwright/test";
 test.use({ viewport: { width: 320, height: 800 } });
 test.skip(Boolean(process.env.SETTLEMENT_E2E_URL), "Requires an isolated server for receipt outages");
 
-test("retries the same receipt manually after pending and source checks stop polling", async ({ page, request }) => {
+test("keeps receipt retries available and respects the source delay before rechecking", async ({ page, request }) => {
   const listener = createServer().listen(0, "127.0.0.1");
   await once(listener, "listening");
   const address = listener.address();
@@ -31,7 +31,8 @@ test("retries the same receipt manually after pending and source checks stop pol
 
   try {
     await expect.poll(async () => (await request.get(base).catch(() => undefined))?.ok()).toBe(true);
-    const path = "/receipts/3SVv91fUVVN2Se5MMpuMq5oLYunKaDm1LNqxktmpCuRcr89wPNDZDdSWVE2fbwwanof6GSF4sBLugf9y4ZefXAYE";
+    const signature = "3SVv91fUVVN2Se5MMpuMq5oLYunKaDm1LNqxktmpCuRcr89wPNDZDdSWVE2fbwwanof6GSF4sBLugf9y4ZefXAYE";
+    const path = `/receipts/${signature}`;
     const url = `${base}${path}`;
     const initialTime = Date.parse("2026-12-03T22:00:00Z");
     const refreshes: Request[] = [];
@@ -69,12 +70,38 @@ test("retries the same receipt manually after pending and source checks stop pol
     await expect(retry).toHaveAttribute("href", path);
     await expect(page.getByText("Finalized on Solana")).toBeVisible();
 
-    await writeFile(outage, "healthy");
+    await writeFile(outage, "throttled");
     await retry.focus();
     await page.keyboard.press("Enter");
     await expect(page).toHaveURL(url);
+    await expect(page.getByText("Finalized on Solana")).toBeVisible();
+    await expect(page.getByText(/Waiting for the source to return data/)).toBeVisible();
+    await page.clock.runFor(9_000);
+
+    const api = `${base}/api${path}`;
+    const limited = await request.get(api);
+    expect(limited.status()).toBe(200);
+    expect(refreshes).toHaveLength(0);
+    expect(await limited.json()).toMatchObject({
+      kind: "price", signature, slot: "528724364", sourceCheck: "unavailable", sourceRetryAfter: 10,
+      observation: { outcome: "NO", evidence: { candleStart: 1796228820, close: "72.05" } },
+    });
+
+    await writeFile(outage, "conflict");
+    const conflict = await request.get(api);
+    expect(conflict.status()).toBe(422);
+    expect(await conflict.json()).toEqual({ error: "The signed price conflicts with the published Coinbase candle." });
+
+    await writeFile(outage, "healthy");
+    await page.clock.runFor(1_200);
+    await expect.poll(() => refreshes.length).toBe(1);
     await expect(page.getByText("Closing price matches the published Coinbase candle")).toBeVisible();
     await expect(retry).toHaveCount(0);
+    const verified = await request.get(api);
+    expect(verified.status()).toBe(200);
+    const proof = await verified.json();
+    expect(proof.sourceCheck).toBe("matches");
+    expect(proof.sourceRetryAfter).toBeUndefined();
     await expect(page.getByRole("button", { name: /connect wallet/i })).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 

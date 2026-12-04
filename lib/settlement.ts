@@ -61,6 +61,7 @@ export type Receipt = {
   rule: Rule;
   observation: Observation;
   sourceCheck: "matches" | "unavailable";
+  sourceRetryAfter?: number;
   chainUrl: string;
 };
 
@@ -301,7 +302,11 @@ async function readFinalizedReceipt(id: Signature): Promise<PublicProof | null> 
     throw new ReviewError(422, "The block witness must precede the settlement transaction.");
   }
 
-  const currentEvidence = await fetchEvidence(rule, observation.evidence).catch(() => null);
+  let sourceRetryAfter: number | undefined;
+  const currentEvidence = await fetchEvidence(rule, observation.evidence).catch((error: unknown) => {
+    if (error instanceof ReviewError) sourceRetryAfter = error.retryAfter;
+    return null;
+  });
   if (currentEvidence && evidenceMemo(currentEvidence) !== details.memo) {
     throw new ReviewError(422, rule.kind === "coinbase-price"
       ? "The signed price conflicts with the published Coinbase candle."
@@ -318,6 +323,7 @@ async function readFinalizedReceipt(id: Signature): Promise<PublicProof | null> 
     rule,
     observation,
     sourceCheck,
+    ...(sourceRetryAfter === undefined ? {} : { sourceRetryAfter }),
     chainUrl: explorerUrl("tx", id),
   };
   if (receipt.sourceCheck === "matches") cacheProof(id, receipt);

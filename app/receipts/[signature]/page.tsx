@@ -54,7 +54,7 @@ export default async function PublicReceipt({ params }: { params: Promise<{ sign
     : "The signed evidence is available. Waiting for the source to return data for a fresh check.";
 
   return <main className="shell receipt-shell">
-    {receipt.sourceCheck === "unavailable" && <ReceiptAutoRefresh signature={signature} />}
+    {receipt.sourceCheck === "unavailable" && <ReceiptAutoRefresh signature={signature} retryAfter={receipt.sourceRetryAfter} />}
     <div className="intro">
       <p className="eyebrow">PUBLIC SETTLEMENT RECEIPT</p>
       <h1>Settlement confirmed</h1>
