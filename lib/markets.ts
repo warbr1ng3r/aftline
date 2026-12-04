@@ -31,7 +31,10 @@ export async function marketAddress(input: string): Promise<Address> {
     try { url = new URL(value); } catch {
       throw new ReviewError(400, "The market link is invalid.");
     }
-    const match = /^\/address\/([^/]+)\/?$/.exec(url.pathname);
+    const explorerPath = url.host === "solscan.io" && !url.username && !url.password &&
+      url.searchParams.getAll("cluster").length === 1
+      ? /^\/(?:address|account)\/([^/]+)\/?$/ : /^\/address\/([^/]+)\/?$/;
+    const match = explorerPath.exec(url.pathname);
     if ((url.hostname === "explorer.solana.com" || url.hostname === "solscan.io")
       && url.searchParams.get("cluster") === "devnet" && match && isAddress(match[1])) {
       return address(match[1]);

@@ -61,3 +61,25 @@ test("imports an address, a devnet explorer link, or a numeric PREDICT market ID
   await assert.rejects(marketAddress(`https://explorer.solana.com/address/${market}`));
   await assert.rejects(marketAddress("18446744073709551616"));
 });
+
+test("imports the Solscan account link issued by PREDICT only for devnet", async () => {
+  const market = "Cz6QLAmeFr1v8scVA4zi1G8gHngkx6Vs3mdQEEhr1wtU";
+  const accountUrl = `https://solscan.io/account/${market}`;
+  assert.equal(await marketAddress(`${accountUrl}?cluster=devnet`), market);
+  assert.equal(await marketAddress(`https://solscan.io/address/${market}?cluster=devnet`), market);
+  assert.equal(await marketAddress("https://pm-amm-devnet.vercel.app/market/11447232772738"), market);
+
+  for (const invalid of [
+    accountUrl,
+    `${accountUrl}?cluster=mainnet-beta`,
+    `${accountUrl}?cluster=devnet&cluster=mainnet-beta`,
+    `${accountUrl}?cluster=devnet&cluster=devnet`,
+    `http://solscan.io/account/${market}?cluster=devnet`,
+    `https://solscan.io.example.com/account/${market}?cluster=devnet`,
+    `https://explorer.solana.com/account/${market}?cluster=devnet`,
+    `https://example.com@solscan.io/account/${market}?cluster=devnet`,
+    `https://solscan.io:8443/account/${market}?cluster=devnet`,
+  ]) {
+    await assert.rejects(marketAddress(invalid), { status: 400 }, invalid);
+  }
+});
