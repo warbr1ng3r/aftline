@@ -46,7 +46,9 @@ export function PositionCheck({ market, outcomes, sharedSide, comparisonPath }: 
   }
 
   const polymarket = jupiter === "UP" ? "DOWN" : "UP";
-  const wins = outcomes && Number(outcomes.jupiter === jupiter) + Number(outcomes.polymarket === polymarket);
+  const jupiterPays = outcomes?.jupiter === jupiter;
+  const polymarketPays = outcomes?.polymarket === polymarket;
+  const wins = Number(jupiterPays) + Number(polymarketPays);
   const sharePath = comparisonPath && `${comparisonPath}${comparisonPath.includes("?") ? "&" : "?"}side=${jupiter}`;
 
   return <details ref={details} className="position-check" open={expanded} suppressHydrationWarning
@@ -62,7 +64,13 @@ export function PositionCheck({ market, outcomes, sharedSide, comparisonPath }: 
     <div aria-live="polite">
       <p>Your other position is <strong>Polymarket {polymarket}</strong>.</p>
       <p>Both pay zero if Jupiter settles <strong>{polymarket}</strong> and Polymarket settles <strong>{jupiter}</strong>.</p>
-      {outcomes && <p className="position-result"><strong>{wins} of 2 positions pay out</strong> in the verified result.</p>}
+      {outcomes && <>
+        <dl className="facts" aria-label="Hypothetical position payouts">
+          <div><dt>Jupiter Forecast {jupiter}</dt><dd>{jupiterPays ? "Would pay out" : "Would pay $0"}</dd></div>
+          <div><dt>Polymarket {polymarket}</dt><dd>{polymarketPays ? "Would pay out" : "Would pay $0"}</dd></div>
+        </dl>
+        <p className="position-result"><strong>{wins} of 2 positions pay out</strong> in the verified result.</p>
+      </>}
     </div>
     {sharePath && ready && <div className="receipt-share">
       <CopyLink key={sharePath} path={sharePath} subject="comparison" />

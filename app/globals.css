@@ -340,6 +340,7 @@ legend { font-size: .87rem; font-weight: 650; margin-bottom: .45rem; }
 .position-check .choices { margin-top: .65rem; }
 .position-check .choice { padding: .44rem .3rem; font-size: .79rem; }
 .position-check strong { color: var(--text); }
+.position-check .facts > div { grid-template-columns: minmax(0, 1fr) max-content; }
 .position-check .position-result strong { color: var(--accent); }
 .combined-amount { display: block; margin-top: .55rem; color: var(--purple); font-variant-numeric: tabular-nums; font-size: clamp(1.48rem, 3vw, 2.3rem); line-height: 1.2; }
 .venue-grid { gap: .7rem; margin: .7rem 0; }
