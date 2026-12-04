@@ -320,6 +320,7 @@ async function findJupiterMarket(opensAt: number): Promise<ForecastPair["jupiter
           requireProof("compactedSlot" in account && account.opensAt === opensAt,
             "The closed Jupiter Forecast candidate does not match this window. Import the intended Jupiter market link.");
         }
+        requireProof(confirmedFull.size === 0 || confirmedFull.has(market), ambiguous);
         return { market, compacted: true, ...(retryAfter === undefined ? {} : { indexRetryAt: Date.now() + retryAfter * 1_000 }) };
       } catch (error) {
         if (error instanceof ReviewError && error.status < 500) throw error;

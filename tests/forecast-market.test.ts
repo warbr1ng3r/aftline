@@ -729,7 +729,8 @@ test("finds a compacted candidate only for an exact closed Polymarket window", a
   let alternateFullMarkets: string[] = [];
   let otherFullAccount: ReturnType<typeof jupiterAccount> | undefined;
   let unavailableMarket: string | undefined;
-  let value = closedMarket.value;
+  let value: typeof closedMarket.value | null = closedMarket.value;
+  let beforeCompaction: ReturnType<typeof jupiterAccount> | undefined;
   let catalogRateLimited = false;
   const lookups: number[] = [];
   let accountReads = 0;
@@ -773,7 +774,9 @@ test("finds a compacted candidate only for an exact closed Polymarket window", a
       return reply({ context: closedMarket.context, value: otherFullAccount });
     }
     assert.equal(params[0], market);
-    return reply({ context: closedMarket.context, value });
+    const account = beforeCompaction ?? value;
+    beforeCompaction = undefined;
+    return reply({ context: closedMarket.context, value: account });
   });
 
   assert.deepEqual(await importForecastPair(link), { opensAt, closesAt: opensAt + 900,
@@ -852,6 +855,20 @@ test("finds a compacted candidate only for an exact closed Polymarket window", a
   olderIndexMarkets = [market];
   alternateFullMarkets = [otherMarket];
   await assert.rejects(importForecastPair(link), { status: 422, message: /Import the intended Jupiter market link/ });
+
+  unavailableMarket = "4cSdaNzQtg8Dmf1BHypZr75TN33QhyEgPUzTJMqcQQ2w";
+  olderIndexMarkets = [otherMarket, unavailableMarket];
+  alternateFullMarkets = [];
+  compactedIndexes = [[market], [market]];
+  await assert.rejects(importForecastPair(link), { status: 422, message: /Several Jupiter markets/ });
+
+  value = null;
+  await assert.rejects(importForecastPair(link), { status: 503, retryAfter: 97 });
+
+  olderIndexMarkets = [market, unavailableMarket];
+  beforeCompaction = jupiterAccount(opensAt);
+  value = closedMarket.value;
+  assert.deepEqual((await importForecastPair(link)).jupiter, { market, compacted: true, indexRetryAt: now + 97_000 });
 });
 
 test("uses the live or upcoming Jupiter catalog for hints when the primary index is empty", async t => {
