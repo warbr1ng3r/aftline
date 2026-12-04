@@ -27,8 +27,8 @@ export function devnetRateLimit(error: unknown) {
   return { wait, error: new ReviewError(503, `Solana devnet is rate-limiting requests. Try again in ${retryAfter} ${unit}.`, retryAfter) };
 }
 
-export function devnetReader() {
-  const deadline = Date.now() + 28_000;
+export function devnetReader(budgetMs = 28_000) {
+  const deadline = Date.now() + budgetMs;
   let retries = 2;
   return async function read<T>(request: { send(options: { abortSignal: AbortSignal }): Promise<T> }) {
     for (;;) {

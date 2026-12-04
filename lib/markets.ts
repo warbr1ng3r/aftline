@@ -1,6 +1,6 @@
 import { address, isAddress, type Address } from "@solana/kit";
 import { getSysvarClockDecoder, SYSVAR_CLOCK_ADDRESS } from "@solana/sysvars";
-import { COLLATERAL_MINT, getDevnetRpc, PREDICT_PROGRAM, rpcRequest, SYSTEM_PROGRAM } from "./devnet";
+import { COLLATERAL_MINT, devnetRateLimit, devnetReader, getDevnetRpc, PREDICT_PROGRAM, rpcRequest, SYSTEM_PROGRAM } from "./devnet";
 import { parseRule, ruleLabel, type Outcome, type Rule } from "./evidence";
 import { getMarketDecoder, MARKET_DISCRIMINATOR } from "./predict-generated/accounts/market";
 import { findMarketPda } from "./predict-generated/pdas/market";
@@ -49,13 +49,15 @@ export async function marketAddress(input: string): Promise<Address> {
   throw new ReviewError(400, "Paste a PREDICT devnet market address, market ID, or devnet link.");
 }
 
-async function loadMarketAccounts(markets: Address[], minimumSlot?: bigint) {
+async function loadMarketAccounts(markets: Address[], minimumSlot?: bigint, retryRateLimit = false) {
   const rpc = await getDevnetRpc();
-  const { value } = await rpc.getMultipleAccounts([...markets, SYSVAR_CLOCK_ADDRESS], {
+  const request = rpc.getMultipleAccounts([...markets, SYSVAR_CLOCK_ADDRESS], {
     encoding: "base64",
     commitment: "finalized",
     minContextSlot: minimumSlot,
-  }).send(rpcRequest());
+  });
+  const response = retryRateLimit ? devnetReader(10_000)(request) : request.send(rpcRequest());
+  const { value } = await response.catch(error => { throw devnetRateLimit(error)?.error ?? error; });
 
   const accounts = value.slice(0, -1);
   const clockAccount = value.at(-1);
@@ -64,8 +66,10 @@ async function loadMarketAccounts(markets: Address[], minimumSlot?: bigint) {
   return { accounts, unixTimestamp };
 }
 
-export async function readMarket(market: Address, minimumSlot?: bigint): Promise<MarketSnapshot> {
-  const { accounts: [account], unixTimestamp } = await loadMarketAccounts([market], minimumSlot);
+export async function readMarket(
+  market: Address, minimumSlot?: bigint, { retryRateLimit = false }: { retryRateLimit?: boolean } = {},
+): Promise<MarketSnapshot> {
+  const { accounts: [account], unixTimestamp } = await loadMarketAccounts([market], minimumSlot, retryRateLimit);
   return decodeMarket(market, account, unixTimestamp);
 }
 

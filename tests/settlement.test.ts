@@ -10,8 +10,11 @@ import {
   unixTimestamp,
 } from "@solana/kit";
 import { getSysvarClockEncoder, SYSVAR_CLOCK_ADDRESS } from "@solana/sysvars";
+import { GET as getMarket } from "../app/api/markets/[market]/route";
+import { GET as getMarketReceipt } from "../app/api/markets/[market]/receipt/route";
 import { COLLATERAL_MINT, DEVNET_GENESIS, DEVNET_RPC_URL, MEMO_PROGRAM, PREDICT_PROGRAM, SYSTEM_PROGRAM } from "../lib/devnet";
 import { auditMarket } from "../lib/market-audit";
+import { readMarket } from "../lib/markets";
 import { getMarketEncoder } from "../lib/predict-generated/accounts/market";
 import { getResolveMarketInstructionDataEncoder } from "../lib/predict-generated/instructions/resolveMarket";
 import { findMarketPda } from "../lib/predict-generated/pdas/market";
@@ -39,6 +42,9 @@ async function setup(t: TestContext) {
     winningSide: 0,
     count: 9,
     witnessAvailable: true,
+    marketOwner: PREDICT_PROGRAM as string,
+    marketThrottle: [] as string[],
+    marketReadSlots: [] as (number | undefined)[],
     simulationThrottle: [] as string[],
     sendCount: 0,
     finalized: false,
@@ -88,7 +94,7 @@ async function setup(t: TestContext) {
       })).toString("base64"), "base64"],
       executable: false,
       lamports: 10,
-      owner: PREDICT_PROGRAM,
+      owner: state.marketOwner,
       rentEpoch: 0,
       space: 429,
     };
@@ -105,6 +111,10 @@ async function setup(t: TestContext) {
         break;
       case "getMultipleAccounts":
         assert.equal(params[0][1], SYSVAR_CLOCK_ADDRESS);
+        state.marketReadSlots.push(params[1].minContextSlot);
+        if (state.marketThrottle.length) {
+          return new Response(null, { status: 429, headers: { "Retry-After": state.marketThrottle.shift()! } });
+        }
         if (state.contextLag && params[1].minContextSlot) {
           return Response.json({ jsonrpc: "2.0", id, error: {
             code: -32_016, message: "Minimum context slot has not been reached", data: { contextSlot: context.slot - 1 },
@@ -214,6 +224,56 @@ async function setup(t: TestContext) {
 
   return { market, payer, state, signed };
 }
+
+test("the public market import retries a short devnet throttle and preserves permanent errors", async t => {
+  const { market, state } = await setup(t);
+  const importMarket = (input: string) => getMarket(new Request(`http://localhost/api/markets/${input}`), {
+    params: Promise.resolve({ market: input }),
+  });
+
+  state.marketThrottle = ["1"];
+  const recovered = await importMarket(market);
+  assert.equal(recovered.status, 200);
+  assert.equal((await recovered.json()).address, market);
+  assert.deepEqual(state.marketReadSlots, [undefined, undefined]);
+
+  assert.equal((await importMarket(SYSTEM_PROGRAM)).status, 404);
+  state.marketOwner = SYSTEM_PROGRAM;
+  assert.equal((await importMarket(market)).status, 422);
+  assert.equal(state.marketReadSlots.length, 4);
+});
+
+test("market import and receipt discovery expose a devnet retry hint without waiting on long throttles", async t => {
+  const { market, state } = await setup(t);
+  state.marketThrottle = ["10", "45"];
+  const options = { params: Promise.resolve({ market }) };
+  const url = `http://localhost/api/markets/${market}`;
+
+  const importResponse = await getMarket(new Request(url), options);
+  assert.equal(importResponse.status, 503);
+  assert.equal(importResponse.headers.get("Retry-After"), "10");
+  assert.match((await importResponse.json()).error, /Try again in 10 seconds/);
+  assert.equal(state.marketReadSlots.length, 1);
+
+  const discoveryResponse = await getMarketReceipt(new Request(`${url}/receipt`), options);
+  assert.equal(discoveryResponse.status, 503);
+  assert.equal(discoveryResponse.headers.get("Retry-After"), "45");
+  assert.match((await discoveryResponse.json()).error, /Try again in 45 seconds/);
+  assert.equal(state.marketReadSlots.length, 2);
+});
+
+test("direct review and slot-bound receipt account reads fail fast on devnet throttling", async t => {
+  const { market, payer, state } = await setup(t);
+  state.marketThrottle = ["0", "0"];
+  const throttled = { status: 503, retryAfter: 1 };
+
+  await assert.rejects(reviewSettlement(market, "NO", payer.address), throttled);
+  assert.deepEqual(state.marketReadSlots, [undefined]);
+
+  await assert.rejects(readMarket(market, BigInt(context.slot)), throttled);
+  assert.deepEqual(state.marketReadSlots, [undefined, context.slot]);
+  assert.equal(state.sendCount, 0);
+});
 
 test("refuses a wrong side even when simulation passes and refuses signing with the wrong wallet", async t => {
   const { market, payer, state } = await setup(t);
