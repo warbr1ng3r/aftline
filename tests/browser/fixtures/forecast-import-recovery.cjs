@@ -100,9 +100,17 @@ globalThis.fetch = async (input, options) => {
   const testingLiveShare = mode?.startsWith("live-share-");
   const opening = testingLiveShare ? liveShareOpensAt : opensAt;
   const expectedSlug = testingLiveShare ? `btc-updown-15m-${opening}` : slug;
+  if (mode?.startsWith("live-share-overlap-")) {
+    const method = hostname === "gamma-api.polymarket.com" ? "Gamma" : JSON.parse(String(options?.body ?? "null"))?.method;
+    if (["Gamma", "getProgramAccounts", "getAccountInfo"].includes(method)) {
+      appendFileSync(`${publishedFile}.overlap-reads`, `${mode} ${method}\n`);
+      await new Promise(resolve => setTimeout(resolve, 150));
+    }
+  }
   if (hostname === "gamma-api.polymarket.com") {
     if (pathname !== `/markets/slug/${expectedSlug}` || mode === undefined) return new Response(null, { status: 404 });
     if (mode === "live-share-outage") return new Response(null, { status: 503, headers: { "Retry-After": "45" } });
+    if (mode === "live-share-overlap-rate-limited") return new Response(null, { status: 429, headers: { "Retry-After": "37" } });
     if (!testingLiveShare && mode && !mode.startsWith("rule-")) return new Response(null, { status: 429, headers: { "Retry-After": mode } });
     return Response.json({
       slug: expectedSlug, conditionId: condition, eventStartTime: new Date(opening * 1_000).toISOString(),

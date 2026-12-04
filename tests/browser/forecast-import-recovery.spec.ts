@@ -99,6 +99,33 @@ test("shares a confirmed live Polymarket import after its catalog goes offline",
   }
 });
 
+test("shares a cold live import across requests and retries after a rate limit", async ({ request, importServer }) => {
+  const { base, published } = importServer;
+  const limited = "live-share-overlap-rate-limited";
+  const recovered = "live-share-overlap-recovered";
+  await writeFile(published, limited);
+  const redirect = await request.get(`${base}/compare?live=1`, { maxRedirects: 0 });
+  const url = new URL(redirect.headers().location, base);
+  const getOverlappingPages = () => Promise.all(Array.from({ length: 6 }, async () => {
+    const response = await request.get(url.href);
+    expect(response.ok()).toBe(true);
+    return response.text();
+  }));
+
+  for (const html of await getOverlappingPages()) {
+    expect(html).toContain("Try again in 37 seconds.");
+    expect(html).not.toContain("Matched UTC window");
+  }
+  await writeFile(published, recovered);
+  for (const html of await getOverlappingPages()) {
+    expect(html).toContain("Both windows confirmed on-chain.");
+    expect(html).not.toContain("Open receipt JSON");
+  }
+  const reads = (await readFile(`${published}.overlap-reads`, "utf8")).trim().split("\n");
+  expect(reads.sort()).toEqual([limited, recovered].flatMap(mode =>
+    ["Gamma", "getAccountInfo", "getProgramAccounts"].map(method => `${mode} ${method}`)).sort());
+});
+
 test("reuses an archived match without reusing its payout proofs during discovery loss", async ({ browser, importServer }) => {
   const { base, published } = importServer;
   const { jupiter, polymarket } = archive.receipt;

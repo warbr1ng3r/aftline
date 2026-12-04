@@ -58,7 +58,16 @@ function positionProof(status: Status): PositionProof {
 
 // Keep a verified match across refreshes. Prices and payouts still come from live chain reads.
 const cachedForecastPair = unstable_cache(importForecastPair, ["forecast-pair-v1"], { revalidate: 3_600 });
+const pendingForecastPairs = new Map<string, Promise<ForecastPair>>();
 const liveRuleRetrySeconds = 60;
+
+function readForecastPair(link: string) {
+  const pending = pendingForecastPairs.get(link);
+  if (pending) return pending;
+  const pair = cachedForecastPair(link).finally(() => pendingForecastPairs.delete(link));
+  pendingForecastPairs.set(link, pair);
+  return pair;
+}
 
 function canonicalImportUrl(input: ReturnType<typeof parseForecastLink>) {
   return "market" in input
@@ -238,7 +247,7 @@ export default async function ComparePage({ searchParams }: {
       closesAt: journalEntry.opensAt + 900,
       jupiter: { market: address(journalEntry.jupiter.market) },
       polymarket: { condition: journalEntry.polymarket.condition, slug: `btc-updown-15m-${journalEntry.opensAt}` },
-    } : await cachedForecastPair(importUrl).catch(async (failure: unknown) => {
+    } : await readForecastPair(importUrl).catch(async (failure: unknown) => {
       if (!(failure instanceof PolymarketCatalogUnavailable) || !sharedReceipt || !("market" in input) ||
           link !== `https://jup.ag/prediction/BISON-${input.market}`) throw failure;
       const { opensAt } = failure;
