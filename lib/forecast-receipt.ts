@@ -605,8 +605,8 @@ function isPolygonResultState(state: unknown): state is string {
   return typeof state === "string" && state.length === 66 && /^0x0{63}[01]$/.test(state);
 }
 
-async function findHistoricalPolygonPayout(condition: string, head: bigint, { state: readState, firstState, logs }: {
-  state: typeof polygonRpc; firstState: typeof polygonRpc; logs: typeof polygonRpc;
+async function findHistoricalPolygonPayout(condition: string, head: bigint, { state: readState, firstState, binaryState, logs }: {
+  state: typeof polygonRpc; firstState: typeof polygonRpc; binaryState: typeof polygonRpc; logs: typeof polygonRpc;
 }) {
   async function hasResult(height: bigint, read = readState) {
     const state = await read<unknown>("eth_call", polygonResultQuery(condition, hexBlock(height)), value => !isPolygonResultState(value));
@@ -633,7 +633,7 @@ async function findHistoricalPolygonPayout(condition: string, head: bigint, { st
   }
   while (high - low > 64n) {
     const middle = (low + high) / 2n;
-    if (await hasResult(middle)) high = middle;
+    if (await hasResult(middle, binaryState)) high = middle;
     else low = middle;
   }
   return findPolygonEvent(polygonBinary, payoutTopic, condition, low + 1n, high, logs);
@@ -645,7 +645,8 @@ async function findPolygonPayout(condition: string, head: bigint, index: Polygon
   const { block: indexed } = index;
   let requests = 0;
   let retryAfter = index.retryAfter;
-  function reader(activeSignal: AbortSignal, prestart?: "ordered" | "positive-state"): typeof polygonRpc {
+  let binaryReserveStarted = false;
+  function reader(activeSignal: AbortSignal, prestart?: "ordered" | "positive-state" | "binary-state"): typeof polygonRpc {
     return async <T>(method: string, params: unknown[], isPending?: (result: T) => boolean) => {
       async function request(url: string, readSignal = activeSignal) {
         if (readSignal.aborted || requests >= 24) {
@@ -664,11 +665,12 @@ async function findPolygonPayout(condition: string, head: bigint, index: Polygon
           throw error;
         }
       }, "Polygon", isPending);
-      if (!prestart || activeSignal.aborted) return failover(request);
+      const binaryProbe = prestart === "binary-state";
+      if (!prestart || activeSignal.aborted || (binaryProbe && binaryReserveStarted)) return failover(request);
 
       const cancel = new AbortController();
       const requestSignal = AbortSignal.any([activeSignal, cancel.signal]);
-      const earlyState = prestart === "positive-state" ? Promise.withResolvers<NonNullable<T>>() : undefined;
+      const earlyState = prestart === "ordered" ? undefined : Promise.withResolvers<NonNullable<T>>();
       const deadline = Promise.withResolvers<never>();
       const onDeadline = () => deadline.reject(activeSignal.reason);
       activeSignal.addEventListener("abort", onDeadline, { once: true });
@@ -676,9 +678,12 @@ async function findPolygonPayout(condition: string, head: bigint, index: Polygon
       let reserveReady = false;
       const timer = setTimeout(() => {
         if (activeSignal.aborted || requests >= 24) return;
+        if (binaryProbe) binaryReserveStarted = true;
         reserve = request(polygonRpcs[1], requestSignal).then(result => {
-          // A positive state at this exact block lets the archive search continue to the payout proof.
-          if (earlyState && !activeSignal.aborted && isPolygonResultState(result) && BigInt(result) === 1n) earlyState.resolve(result);
+          // Numbered state guides the range search; the payout still needs its finalized proof.
+          if (earlyState && !activeSignal.aborted && isPolygonResultState(result) && (binaryProbe || BigInt(result) === 1n)) {
+            earlyState.resolve(result);
+          }
           return result;
         }).finally(() => { reserveReady = !activeSignal.aborted; });
         void reserve.catch(() => undefined);
@@ -732,7 +737,8 @@ async function findPolygonPayout(condition: string, head: bigint, index: Polygon
   }
   try {
     return await findHistoricalPolygonPayout(condition, tip, {
-      state: read, firstState: reader(signal, "positive-state"), logs: reader(signal, "ordered"),
+      state: read, firstState: reader(signal, "positive-state"),
+      binaryState: reader(signal, "binary-state"), logs: reader(signal, "ordered"),
     });
   } catch (error) {
     if (error instanceof ReviewError && error.status === 503 && retryAfter !== undefined &&

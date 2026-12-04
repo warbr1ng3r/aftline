@@ -21,28 +21,34 @@ test("recovers an old exact payout when a necessary historical Polygon read stal
   const height = BigInt(payoutReceipt.blockNumber);
   // A later authentic finalized head from the independently checked 15:15–15:30 run.
   const head = 98_461_836n;
-  assert(head - height > 256n);
+  const positiveProbe = "0x5de238c";
+  const zeroProbe = "0x5de158c";
+  const nextProbe = "0x5de1b8c";
+  assert(head - height > 256n && BigInt(zeroProbe) < height && BigInt(positiveProbe) >= height);
   const hex = (height: bigint) => "0x" + height.toString(16);
   const word = (value: number) => "0x" + value.toString(16).padStart(64, "0");
   const timeout = AbortSignal.timeout;
   let budget = new AbortController();
   let primaryStalled = Promise.withResolvers<void>();
   let resumePrimary = Promise.withResolvers<void>();
-  let failure: "none" | "fast-fallback" | "archive-state" | "slow-state" | "archive-log" | "foreign-log" = "none";
+  let failure: "none" | "fast-fallback" | "archive-state" | "slow-state" | "archive-log" | "foreign-log" |
+    "binary-positive" | "binary-zero" | "binary-two-stalls" | "binary-malformed" | "binary-throttled" = "none";
+  let receiptReads = 0;
   const events: Array<{ host: string; phase: string; at?: string }> = [];
 
   t.mock.timers.enable({ apis: ["setTimeout"] });
   t.mock.method(AbortSignal, "timeout", (milliseconds: number) => milliseconds === 5_000 ? budget.signal : timeout(milliseconds));
   t.mock.method(globalThis, "fetch", async (input: unknown, init?: RequestInit) => {
     const { hostname } = new URL(String(input));
-    if (hostname === "data-api.polymarket.com") return Response.json({ data: [] });
+    if (hostname === "data-api.polymarket.com") return failure === "binary-throttled"
+      ? new Response(null, { status: 429, headers: { "Retry-After": "23" } }) : Response.json({ data: [] });
     assert(hostname === primary || hostname === reserve);
     const { id, method, params } = JSON.parse(String(init?.body));
     const reply = (result: unknown) => Response.json({ jsonrpc: "2.0", id, result });
     const [target, tag] = params;
 
-    async function stall(phase: "archive-state" | "archive-log") {
-      if (failure !== phase || hostname !== primary) return;
+    async function stall(shouldStall: boolean) {
+      if (!shouldStall || hostname !== primary) return;
       assert(init?.signal && !init.signal.aborted);
       const signal = init.signal;
       primaryStalled.resolve();
@@ -55,6 +61,7 @@ test("recovers an old exact payout when a necessary historical Polygon read stal
       return reply({ number: hex(head), hash: "0x380a684a0ed98cad02a06dd158a6e7ea7df572e963f0a21b845b488ca832caf3", transactions: [] });
     }
     if (method === "eth_call" && target.to === binary) {
+      assert.equal(target.data, "0x8b005065" + polymarket.condition.slice(2));
       if (tag === "finalized") return reply(word(1));
       events.push({ host: hostname, phase: "archive-state", at: tag });
       if (tag === hex(head)) {
@@ -64,8 +71,17 @@ test("recovers an old exact payout when a necessary historical Polygon read stal
           primaryStalled.resolve();
           await resumePrimary.promise;
         }
-        await stall("archive-state");
+        await stall(failure === "archive-state");
       }
+      const binaryProbe = failure === "binary-zero" ? zeroProbe : positiveProbe;
+      if (failure.startsWith("binary-") && tag === binaryProbe) {
+        if (hostname === reserve) {
+          if (failure === "binary-malformed") return reply(word(2));
+          if (failure === "binary-throttled") return new Response(null, { status: 429, headers: { "Retry-After": "61" } });
+        }
+        await stall(true);
+      }
+      await stall(failure === "binary-two-stalls" && tag === nextProbe);
       return reply(word(BigInt(tag) >= height ? 1 : 0));
     }
     if (method === "eth_getLogs" && target.address === binary) {
@@ -84,19 +100,22 @@ test("recovers an old exact payout when a necessary historical Polygon read stal
         await resumePrimary.promise;
         return reply(payoutReceipt.logs.map(log => ({ ...log, topics: [log.topics[0], "0x" + "a".repeat(64)] })));
       }
-      await stall("archive-log");
+      await stall(failure === "archive-log");
       return reply(payoutReceipt.logs);
     }
     if (method === "eth_getLogs") return reply(priceReceipt.logs);
+    if (method === "eth_getTransactionReceipt") receiptReads++;
     const record = records.get(key(method, target));
     assert.notEqual(record, undefined, `Unexpected ${hostname} ${method}`);
     return reply(record);
   });
 
-  for (const phase of ["none", "fast-fallback", "archive-state", "slow-state", "archive-log", "foreign-log"] as const) {
+  for (const phase of ["none", "fast-fallback", "archive-state", "slow-state", "archive-log", "foreign-log",
+    "binary-positive", "binary-zero", "binary-two-stalls", "binary-malformed", "binary-throttled"] as const) {
     await t.test(phase, async () => {
       failure = phase;
       events.length = 0;
+      receiptReads = 0;
       budget = new AbortController();
       primaryStalled = Promise.withResolvers<void>();
       resumePrimary = Promise.withResolvers<void>();
@@ -105,19 +124,44 @@ test("recovers an old exact payout when a necessary historical Polygon read stal
       const settled = Promise.allSettled([proof]).then(result => { finished = true; return result; });
       if (phase !== "none" && phase !== "fast-fallback") {
         await primaryStalled.promise;
-        t.mock.timers.tick(4_000);
+        t.mock.timers.tick(phase.startsWith("binary-") ? 1_000 : 4_000);
         await setImmediate();
+        if (phase === "binary-two-stalls") {
+          t.mock.timers.tick(1_000);
+          await setImmediate();
+        }
+        if (phase === "binary-malformed" || phase === "binary-throttled") assert.equal(finished, false);
         if (phase === "slow-state" || phase === "foreign-log") {
           assert.equal(finished, false);
           resumePrimary.resolve();
         } else {
           budget.abort(new DOMException("Shared search deadline", "TimeoutError"));
-          if (phase === "archive-state") assert(finished, "the search needs time for binary probes after the first archival state");
+          if (phase === "archive-state" || phase === "binary-positive" || phase === "binary-zero") {
+            assert(finished, "the search needs time for the rest of the binary probes");
+          }
         }
       }
       const [result] = await settled;
+      if (phase === "none") {
+        t.mock.timers.tick(1_000);
+        await setImmediate();
+      }
       assert.deepEqual(events.filter(event => event.phase === "recent-empty").map(event => event.host), [primary, reserve]);
       assert(events.length - 1 <= 24);
+      if (phase.startsWith("binary-")) {
+        assert.deepEqual(events.filter(event => event.phase === "archive-state" && event.host === reserve), [
+          { host: reserve, phase: "archive-state", at: phase === "binary-zero" ? zeroProbe : positiveProbe },
+        ]);
+      }
+      if (phase === "binary-two-stalls" || phase === "binary-malformed" || phase === "binary-throttled") {
+        assert.equal(result.status, "rejected");
+        assert.equal(result.reason.status, 503);
+        assert.equal(result.reason.retryAfter, phase === "binary-throttled" ? 61 : undefined);
+        assert.equal(receiptReads, 0);
+        const specified = phase === "binary-two-stalls" ? nextProbe : positiveProbe;
+        assert.equal(events.at(-1)?.at, specified);
+        return;
+      }
       if (phase === "foreign-log") {
         assert.equal(result.status, "rejected");
         assert.equal(result.reason.status, 422);
@@ -130,7 +174,7 @@ test("recovers an old exact payout when a necessary historical Polygon read stal
       assert.equal(result.value?.outcome, polymarket.outcome);
       assert.deepEqual(result.value?.records, polymarket.proofs);
       const expectedReserve = phase === "fast-fallback" ? ["archive-state", "archive-log"] :
-        phase === "none" ? [] : [phase === "slow-state" ? "archive-state" : phase];
+        phase === "none" ? [] : [phase === "slow-state" || phase.startsWith("binary-") ? "archive-state" : phase];
       assert.deepEqual(events.filter(event => event.phase.startsWith("archive-") && event.host === reserve)
         .map(event => event.phase), expectedReserve);
     });
