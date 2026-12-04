@@ -77,18 +77,19 @@ const closeInstruction = "global:resolve_market_with_chainlink";
 
 type SolanaHistory = Awaited<ReturnType<typeof jupiterHistory>>;
 
-async function jupiterHistory(market: ForecastPair["jupiter"]["market"], before?: string) {
-  return fromRpc(solanaRpcs, rpc => rpc.getSignaturesForAddress(market, {
-    commitment: "finalized", limit: 100, before: before ? signature(before) : undefined,
-  }).send(rpcRequest()), "Solana");
+async function jupiterHistory(rpc: typeof solanaRpcs[number], market: ForecastPair["jupiter"]["market"],
+  closeSlot: bigint, before?: string) {
+  return rpc.getSignaturesForAddress(market, {
+    commitment: "finalized", minContextSlot: closeSlot, limit: 100, before: before ? signature(before) : undefined,
+  }).send(rpcRequest());
 }
 
-async function findJupiterTransactions(pair: ForecastPair, closeSlot: bigint) {
+async function findJupiterTransactions(rpc: typeof solanaRpcs[number], pair: ForecastPair, closeSlot: bigint) {
   const market = pair.jupiter.market;
   const history: SolanaHistory[number][] = [];
   let before: string | undefined;
   for (let page = 0; page < 3; page += 1) {
-    const rows = await jupiterHistory(market, before);
+    const rows = await jupiterHistory(rpc, market, closeSlot, before);
     history.push(...rows);
     const oldest = rows.at(-1);
     if (!oldest || rows.length < 100 || (oldest.blockTime != null && oldest.blockTime < BigInt(pair.opensAt))) break;
@@ -120,11 +121,11 @@ export async function replayJupiter(pair: ForecastPair, settlement?: string, jou
   const knownSettlement = settlement ?? journal?.settlementTransaction;
   const supplied = knownSettlement === undefined ? undefined : await solanaTransaction(knownSettlement);
   if (supplied) oraclePrice(supplied, jupiter.market, closesAt, closeInstruction);
-  const market = await readJupiterMarket(jupiter.market, supplied?.slot);
+  const market = await readJupiterMarket(jupiter.market, { minContextSlot: supplied?.slot, preferSettled: true });
   if (market.settledSlot === 0n) return null;
   const [openTx, detectedClose] = journal && supplied
     ? [await solanaTransaction(journal.openingTransaction), supplied]
-    : await findJupiterTransactions(pair, market.settledSlot);
+    : await fromRpc(solanaRpcs, rpc => findJupiterTransactions(rpc, pair, market.settledSlot), "Solana");
   const closeTx = supplied ?? detectedClose;
   const open = oraclePrice(openTx, jupiter.market, opensAt, openInstruction);
   const close = oraclePrice(closeTx, jupiter.market, closesAt, closeInstruction);
@@ -148,7 +149,7 @@ type PolygonLog = {
 };
 type PolygonReceipt = { transactionHash: string; status: string; blockNumber: string; logs: PolygonLog[] };
 
-function polygonRpc<T>(method: string, params: unknown[]) {
+function polygonRpc<T>(method: string, params: unknown[], isPending?: (result: T) => boolean) {
   return fromRpc(polygonRpcs, async url => {
     const response = await fetch(url, {
       method: "POST", cache: "no-store", signal: AbortSignal.timeout(8_000),
@@ -159,7 +160,7 @@ function polygonRpc<T>(method: string, params: unknown[]) {
     const { result } = await response.json() as { result?: T };
     if (result == null) throw new Error("Polygon RPC did not return finalized evidence.");
     return result;
-  }, "Polygon");
+  }, "Polygon", isPending);
 }
 
 async function polygonReceipt(id: string) {
@@ -187,15 +188,18 @@ function hexBlock(value: bigint) {
   return `0x${(value > 0n ? value : 0n).toString(16)}`;
 }
 
-async function finalizedPolygonHead() {
-  const head = await polygonRpc<{ number: string }>("eth_getBlockByNumber", ["finalized", false]);
-  return BigInt(head.number);
+async function finalizedPolygonHead(minimumBlock = 0n) {
+  const head = await polygonRpc<{ number: string }>("eth_getBlockByNumber", ["finalized", false],
+    block => BigInt(block.number) < minimumBlock);
+  const height = BigInt(head.number);
+  if (height < minimumBlock) throw new ReviewError(503, "The Polymarket payout has not reached finalized commitment.");
+  return height;
 }
 
 async function findPolygonEvent(contract: string, event: string, condition: string, from: bigint, to: bigint) {
   const logs = await polygonRpc<PolygonLog[]>("eth_getLogs", [{
     address: contract, topics: [event, condition], fromBlock: hexBlock(from), toBlock: hexBlock(to),
-  }]);
+  }], records => !records.length);
   if (!logs.length) throw new ReviewError(503, "The matching finalized Polygon transaction is still being indexed.");
   requireProof(logs.length === 1 && !logs[0].removed && logs[0].address.toLowerCase() === contract &&
     logs[0].topics[0] === event && logs[0].topics[1] === condition,
@@ -219,10 +223,11 @@ async function indexedPayoutBlock(condition: string) {
 async function polygonPayout(condition: string, head: bigint) {
   const final = await polygonRpc<string>("eth_call", [
     { to: polygonBinary, data: `0x8b005065${condition.slice(2)}` }, "finalized",
-  ]);
+  ], state => words(state, 1)[0] !== 1n);
   if (words(final, 1)[0] !== 1n) return null;
   const indexed = await indexedPayoutBlock(condition);
-  if (indexed !== undefined && indexed <= head) {
+  if (indexed !== undefined) {
+    if (indexed > head) await finalizedPolygonHead(indexed);
     return polygonReceipt(await findPolygonEvent(polygonBinary, payoutTopic, condition, indexed, indexed));
   }
   return polygonReceipt(await findPolygonEvent(polygonBinary, payoutTopic, condition, head - 256n, head));
@@ -247,12 +252,12 @@ export async function replayPolymarket(pair: ForecastPair, transaction?: string,
     supplied = await polygonReceipt(transaction.toLowerCase());
     polygonEvent(supplied, polygonBinary, payoutTopic, condition);
   }
-  const head = await finalizedPolygonHead();
+  const head = await finalizedPolygonHead(supplied && BigInt(supplied.blockNumber));
   const payout = supplied ?? await polygonPayout(condition, head);
   if (!payout) return null;
   const payoutLog = polygonEvent(payout, polygonBinary, payoutTopic, condition);
   const payoutBlock = BigInt(payout.blockNumber);
-  requireProof(payoutBlock <= head, "The Polymarket payout has not reached finalized commitment.");
+  if (payoutBlock > head) await finalizedPolygonHead(payoutBlock);
   if (reportTransaction !== undefined) {
     requireProof(/^0x[0-9a-f]{64}$/i.test(reportTransaction), "Enter a valid Polygon report transaction hash.");
   }

@@ -43,14 +43,19 @@ function missingMarket(opensAt: number, message: string) {
   return new ReviewError(stillPublishing ? 503 : 404, message);
 }
 
-export async function fromRpc<Rpc, Result>(rpcs: Rpc[], read: (rpc: Rpc) => Promise<Result>, network: string): Promise<Result> {
+export async function fromRpc<Rpc, Result>(rpcs: Rpc[], read: (rpc: Rpc) => Promise<Result>, network: string,
+  isPending?: (result: Result) => boolean): Promise<Result> {
+  let pending: { result: Result } | undefined;
   for (const rpc of rpcs) {
     try {
-      return await read(rpc);
+      const result = await read(rpc);
+      if (!isPending?.(result)) return result;
+      pending ??= { result };
     } catch (error) {
       if (error instanceof ReviewError && error.status < 500) throw error;
     }
   }
+  if (pending) return pending.result;
   throw new ReviewError(503, `${network} evidence is temporarily unavailable from the public RPC endpoints.`);
 }
 
@@ -100,31 +105,36 @@ function readBigIntLE(bytes: Buffer) {
   return BigInt.asIntN(bytes.length * 8, BigInt(`0x${Buffer.from(bytes).reverse().toString("hex")}`));
 }
 
-export async function readJupiterMarket(market: Address, minContextSlot?: bigint) {
-  const response = await fromRpc(solanaRpcs, async rpc => {
-    const value = await rpc.getAccountInfo(market, { commitment: "finalized", encoding: "base64", minContextSlot }).send(rpcRequest());
-    if (!value.value) throw new ReviewError(503, "The market is not available at finalized commitment.");
-    return value;
-  }, "Solana");
-  const account = response.value;
-  requireProof(account?.owner === forecastIssuer && !account.executable, "The address is not a Jupiter Forecast market.");
-  const data = Buffer.from(account.data[0], "base64");
-  // shortcut: the observed 676-byte Forecast account layout, until the issuer publishes a versioned IDL.
-  requireProof(data.length === 676 && data.subarray(0, 8).toString("hex") === discriminator &&
-    data[8] === 1 && data.subarray(22, 54).toString("hex") === spotFeed,
-  "This Jupiter Forecast market does not use the supported BTC/USD spot feed.");
-  const opensAt = Number(data.readBigUInt64LE(9));
-  const closesAt = Number(data.readBigUInt64LE(62));
-  requireProof(Number.isSafeInteger(opensAt) && Number.isSafeInteger(closesAt) && opensAt >= 1_700_000_000 &&
-    opensAt <= 4_102_444_800 && opensAt % 900 === 0 && closesAt === opensAt + 900,
-  "This Jupiter Forecast market does not use an exact BTC 15-minute window.");
-  return {
-    opensAt, closesAt,
-    open: readBigIntLE(data.subarray(70, 86)),
-    close: readBigIntLE(data.subarray(86, 102)),
-    settledSlot: data.readBigUInt64LE(594),
-    upBps: data.readUInt16LE(592),
-  };
+export async function readJupiterMarket(market: Address, { minContextSlot, preferSettled = false }: {
+  minContextSlot?: bigint;
+  preferSettled?: boolean;
+} = {}) {
+  return fromRpc(solanaRpcs, async rpc => {
+    const { value: account, context } = await rpc.getAccountInfo(market, {
+      commitment: "finalized", encoding: "base64", minContextSlot,
+    }).send(rpcRequest());
+    if (!account || (minContextSlot !== undefined && context.slot < minContextSlot)) {
+      throw new ReviewError(503, "The market is not available at finalized commitment.");
+    }
+    requireProof(account.owner === forecastIssuer && !account.executable, "The address is not a Jupiter Forecast market.");
+    const data = Buffer.from(account.data[0], "base64");
+    // shortcut: the observed 676-byte Forecast account layout, until the issuer publishes a versioned IDL.
+    requireProof(data.length === 676 && data.subarray(0, 8).toString("hex") === discriminator &&
+      data[8] === 1 && data.subarray(22, 54).toString("hex") === spotFeed,
+    "This Jupiter Forecast market does not use the supported BTC/USD spot feed.");
+    const opensAt = Number(data.readBigUInt64LE(9));
+    const closesAt = Number(data.readBigUInt64LE(62));
+    requireProof(Number.isSafeInteger(opensAt) && Number.isSafeInteger(closesAt) && opensAt >= 1_700_000_000 &&
+      opensAt <= 4_102_444_800 && opensAt % 900 === 0 && closesAt === opensAt + 900,
+    "This Jupiter Forecast market does not use an exact BTC 15-minute window.");
+    return {
+      opensAt, closesAt,
+      open: readBigIntLE(data.subarray(70, 86)),
+      close: readBigIntLE(data.subarray(86, 102)),
+      settledSlot: data.readBigUInt64LE(594),
+      upBps: data.readUInt16LE(592),
+    };
+  }, "Solana", account => preferSettled && account.settledSlot === 0n);
 }
 
 async function catalogCandidates(opensAt: number, upcoming: boolean): Promise<Address[]> {

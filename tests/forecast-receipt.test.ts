@@ -36,8 +36,7 @@ function jupiterTransaction(signature: string, market: string, opening = false) 
   };
 }
 
-test("verifies known Jupiter transactions while market history is unavailable", async t => {
-  const { openingTransaction, settlementTransaction, market } = row.jupiter;
+function jupiterAccount(settledSlot = 12n) {
   const account = Buffer.alloc(676);
   account.write("dbbed53700e3c69a", 0, "hex");
   account[8] = 1;
@@ -47,8 +46,12 @@ test("verifies known Jupiter transactions while market history is unavailable", 
   account.writeBigUInt64LE(open, 70);
   account.writeBigUInt64LE(close, 86);
   account.writeUInt16LE(10_000, 592);
-  account.writeBigUInt64LE(12n, 594);
+  account.writeBigUInt64LE(settledSlot, 594);
+  return { owner: forecastIssuer, executable: false, data: [account.toString("base64"), "base64"] };
+}
 
+test("verifies known Jupiter transactions while market history is unavailable", async t => {
+  const { openingTransaction, settlementTransaction, market } = row.jupiter;
   const transactions = new Map([
     [openingTransaction, jupiterTransaction(openingTransaction, market, true)],
     [settlementTransaction, jupiterTransaction(settlementTransaction, market)],
@@ -71,9 +74,7 @@ test("verifies known Jupiter transactions while market history is unavailable", 
       result = transactions.get(params[0]);
     } else {
       assert.equal(method, "getAccountInfo");
-      result = { context: { slot: 12 }, value: {
-        owner: forecastIssuer, executable: false, data: [account.toString("base64"), "base64"],
-      } };
+      result = { context: { slot: 12 }, value: jupiterAccount() };
     }
     return Response.json({ jsonrpc: "2.0", id, result });
   });
@@ -86,6 +87,47 @@ test("verifies known Jupiter transactions while market history is unavailable", 
   assert.equal(historyReads, 1);
 });
 
+test("tries the other Solana node when a finalized account or market history is stale", async t => {
+  const { openingTransaction, settlementTransaction, market } = row.jupiter;
+  const transactions = new Map([
+    [openingTransaction, jupiterTransaction(openingTransaction, market, true)],
+    [settlementTransaction, jupiterTransaction(settlementTransaction, market)],
+  ]);
+  let state = "settled";
+  const accountReads: string[] = [];
+  const historyReads: string[] = [];
+  t.mock.method(globalThis, "fetch", async (input: unknown, init?: RequestInit) => {
+    const host = new URL(String(input)).hostname;
+    const preferred = host === "solana-rpc.publicnode.com";
+    const { id, method, params } = JSON.parse(String(init?.body));
+    if (state === "offline") return new Response(null, { status: 503 });
+    let result: unknown;
+    if (method === "getAccountInfo") {
+      accountReads.push(host);
+      result = { context: { slot: 12 }, value: jupiterAccount(preferred || state === "pending" ? 0n : 12n) };
+    } else if (method === "getSignaturesForAddress") {
+      historyReads.push(host);
+      assert.equal(params[1].commitment ?? "finalized", "finalized");
+      if (!preferred) assert.equal(Number(params[1].minContextSlot), 12);
+      result = preferred ? [] : [...transactions.entries()].reverse().map(([signature, { slot, blockTime }]) => (
+        { signature, slot, blockTime, err: null }
+      ));
+    } else {
+      assert.equal(method, "getTransaction");
+      result = transactions.get(params[0]);
+    }
+    return Response.json({ jsonrpc: "2.0", id, result });
+  });
+
+  assert.equal((await replayJupiter(pair))?.outcome, "UP");
+  assert.deepEqual(accountReads, ["solana-rpc.publicnode.com", "api.mainnet-beta.solana.com"]);
+  assert.deepEqual(historyReads, accountReads);
+  state = "pending";
+  assert.equal(await replayJupiter(pair), null);
+  state = "offline";
+  await assert.rejects(replayJupiter(pair), { status: 503 });
+});
+
 test("verifies the known Polygon report without querying indexed logs", async t => {
   const { reportTransaction, settlementTransaction } = row.polymarket;
   const condition = pair.polymarket.condition;
@@ -94,12 +136,23 @@ test("verifies the known Polygon report without querying indexed logs", async t 
   const encodeWords = (...values: bigint[]) => `0x${values.map(value => value.toString(16).padStart(64, "0")).join("")}`;
   let reportBlock = "0xfd";
   let logReads = 0;
-  t.mock.method(globalThis, "fetch", async (_: unknown, init?: RequestInit) => {
+  let state = "direct";
+  const alternateReads: string[] = [];
+  t.mock.method(globalThis, "fetch", async (input: unknown, init?: RequestInit) => {
+    const host = new URL(String(input)).hostname;
+    if (host === "data-api.polymarket.com") {
+      return Response.json({ data: [{ condition_id: condition, resolved_block: 254, status: "resolved" }] });
+    }
+    const preferred = host === "polygon.drpc.org";
     const { id, method, params } = JSON.parse(String(init?.body));
+    if (!preferred) alternateReads.push(method);
+    if (state === "offline") return new Response(null, { status: 503 });
     let result: unknown;
     if (method === "eth_getLogs") {
       logReads++;
-      return new Response(null, { status: 503 });
+      if (state === "direct") return new Response(null, { status: 503 });
+      const { address, topics } = params[0];
+      result = preferred ? [] : [{ address, topics, transactionHash: address === reporter ? reportTransaction : settlementTransaction }];
     } else if (method === "eth_getTransactionReceipt") {
       const report = params[0] === reportTransaction;
       result = { transactionHash: params[0], status: "0x1", blockNumber: report ? reportBlock : "0xfe", logs: [{
@@ -110,14 +163,18 @@ test("verifies the known Polygon report without querying indexed logs", async t 
       }] };
     } else if (method === "eth_getBlockByNumber") {
       assert.equal(params[0], "finalized");
-      result = { number: "0xff" };
+      result = { number: (state === "stale" && preferred) || state === "pending" ? "0xfc" : "0xff" };
     } else {
       assert.equal(method, "eth_call");
       assert.equal(params[1], "finalized");
-      result = params[0].data.startsWith("0x310e8bae")
-        ? encodeWords(0x4254435f5553445f545741505f36300000000000000000000000000000000000n,
-          900n, BigInt(pair.opensAt), BigInt(pair.closesAt))
-        : question;
+      if (params[0].data.startsWith("0x8b005065")) {
+        result = encodeWords(state === "pending" || (state === "stale" && preferred) ? 0n : 1n);
+      } else {
+        result = params[0].data.startsWith("0x310e8bae")
+          ? encodeWords(0x4254435f5553445f545741505f36300000000000000000000000000000000000n,
+            900n, BigInt(pair.opensAt), BigInt(pair.closesAt))
+          : question;
+      }
     }
     return Response.json({ jsonrpc: "2.0", id, result });
   });
@@ -128,4 +185,16 @@ test("verifies the known Polygon report without querying indexed logs", async t 
   reportBlock = "0x7d";
   await assert.rejects(replayPolymarket(pair, settlementTransaction, reportTransaction), /payout does not match/);
   assert.equal(logReads, 0);
+
+  state = "stale";
+  reportBlock = "0xfd";
+  assert.deepEqual(await replayPolymarket(pair), result);
+  assert(alternateReads.includes("eth_call"));
+  assert(alternateReads.includes("eth_getBlockByNumber"));
+  assert.equal(alternateReads.filter(method => method === "eth_getLogs").length, 2);
+  state = "pending";
+  assert.equal(await replayPolymarket(pair), null);
+  await assert.rejects(replayPolymarket(pair, settlementTransaction, reportTransaction), { status: 503 });
+  state = "offline";
+  await assert.rejects(replayPolymarket(pair), { status: 503 });
 });
