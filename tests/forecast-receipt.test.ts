@@ -286,7 +286,7 @@ test("verifies the known Polygon report without querying indexed logs", async t 
   assert.deepEqual(await replayPolymarket(pair), result);
   assert(alternateReads.includes("eth_call"));
   assert(alternateReads.includes("eth_getBlockByNumber"));
-  assert.equal(alternateReads.filter(method => method === "eth_getLogs").length, 2);
+  assert.equal(alternateReads.filter(method => method === "eth_getLogs").length, 3);
   state = "stale-range";
   assert.deepEqual(await replayPolymarket(pair), result);
   assert.deepEqual(payoutSearchBounds, ["0xfc", "0xfc", "0xff", "0xff"]);

@@ -316,18 +316,31 @@ async function findHistoricalPolygonPayout(condition: string, head: bigint, read
   return findPolygonEvent(polygonBinary, payoutTopic, condition, low + 1n, high, read);
 }
 
-async function findUnindexedPolygonPayout(condition: string, head: bigint) {
-  // One budget covers range scans, archive reads and every provider attempt.
+async function findPolygonPayout(condition: string, head: bigint, indexed?: bigint) {
+  // The index hint, range scans and archive reads share a budget across providers.
   const signal = AbortSignal.timeout(5_000);
   let requests = 0;
-  function read<T>(method: string, params: unknown[], isPending?: (result: T) => boolean) {
-    return fromRpc(polygonRpcs, async url => {
-      if (signal.aborted || requests >= 24) throw new ReviewError(503, "The Polymarket payout search is temporarily unavailable.");
-      requests++;
-      return polygonRequest<T>(url, method, params, signal);
-    }, "Polygon", isPending);
+  function reader(activeSignal: AbortSignal): typeof polygonRpc {
+    return <T>(method: string, params: unknown[], isPending?: (result: T) => boolean) =>
+      fromRpc(polygonRpcs, async url => {
+        if (activeSignal.aborted || requests >= 24) {
+          throw new ReviewError(503, "The Polymarket payout search is temporarily unavailable.");
+        }
+        requests++;
+        return polygonRequest<T>(url, method, params, activeSignal);
+      }, "Polygon", isPending);
   }
 
+  if (indexed !== undefined && indexed <= head) {
+    const readHint = reader(AbortSignal.any([signal, AbortSignal.timeout(1_000)]));
+    try {
+      return await findPolygonEvent(polygonBinary, payoutTopic, condition, indexed, indexed, readHint);
+    } catch (error) {
+      if (!(error instanceof ReviewError) || error.status !== 503) throw error;
+    }
+  }
+
+  const read = reader(signal);
   let tip = head;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
@@ -351,11 +364,7 @@ async function polygonPayout(condition: string, head: bigint) {
     state => words(state, 1)[0] !== 1n);
   if (words(final, 1)[0] !== 1n) return null;
   const indexed = await indexedPayoutBlock(condition);
-  if (indexed !== undefined) {
-    if (indexed > head) await finalizedPolygonHead(indexed);
-    return polygonReceipt(await findPolygonEvent(polygonBinary, payoutTopic, condition, indexed, indexed));
-  }
-  return polygonReceipt(await findUnindexedPolygonPayout(condition, head));
+  return polygonReceipt(await findPolygonPayout(condition, head, indexed));
 }
 
 export async function verifyPolymarketWindow(pair: PolymarketPair) {

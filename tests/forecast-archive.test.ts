@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import windows from "../app/evidence/btc-windows.json";
 import { forecastExample as pair } from "../lib/forecast-market";
 import { replayPolymarket } from "../lib/forecast-receipt";
@@ -17,9 +18,11 @@ const hex = (height: bigint) => `0x${height.toString(16)}`;
 const blockHash = (height: bigint) => `0x${height.toString(16).padStart(64, "0")}`;
 const words = (...values: bigint[]) => `0x${values.map(value => value.toString(16).padStart(64, "0")).join("")}`;
 
-test("recovers an archived payout under a shared RPC budget and preserves pending and pinned paths", async t => {
+test("recovers an archived payout when the index is missing or stale, under a shared RPC budget", async t => {
   let state = "settled";
   let attemptedIndex = false;
+  let indexHint: bigint | undefined;
+  let hintTimedOut = false;
   let lookupRequests = 0;
   let receiptReads = 0;
   const signals = new Set<AbortSignal | null | undefined>();
@@ -29,7 +32,9 @@ test("recovers an archived payout under a shared RPC budget and preserves pendin
   t.mock.method(globalThis, "fetch", async (input: unknown, init?: RequestInit) => {
     if (new URL(String(input)).hostname === "data-api.polymarket.com") {
       attemptedIndex = true;
-      return new Response(null, { status: 503 });
+      return indexHint === undefined ? new Response(null, { status: 503 }) : Response.json({ data: [
+        { condition_id: condition, resolved_block: Number(indexHint), status: "resolved" },
+      ] });
     }
     if (attemptedIndex) {
       lookupRequests++;
@@ -51,6 +56,15 @@ test("recovers an archived payout under a shared RPC budget and preserves pendin
       if (address === polygonBinary) {
         assert.equal(topics[0], payoutTopic);
         ranges.push({ from, to });
+        if (state === "foreign-hint" && from === indexHint && to === indexHint) {
+          result = [{ address, topics: [payoutTopic, windows[0].polymarket.condition], transactionHash: settlementTransaction }];
+        }
+        if (state === "slow-hint" && from === indexHint && to === indexHint) {
+          await delay(3_000, undefined, { signal: init?.signal ?? undefined }).catch((error: unknown) => {
+            hintTimedOut = init?.signal?.aborted === true;
+            throw error;
+          });
+        }
         if (from <= payoutBlock && payoutBlock <= to && state !== "missing-log") {
           result = [{ address, topics: [payoutTopic,
             state === "foreign" ? windows[0].polymarket.condition : condition], transactionHash: settlementTransaction }];
@@ -102,15 +116,49 @@ test("recovers an archived payout under a shared RPC budget and preserves pendin
   assert(archiveRange.to - archiveRange.from + 1n <= 64n);
   assert(archiveRange.from <= payoutBlock && payoutBlock <= archiveRange.to);
 
-  state = "budget";
-  attemptedIndex = false;
-  lookupRequests = 0;
-  signals.clear();
-  await assert.rejects(replayPolymarket(pair), { status: 503 });
-  assert.equal(lookupRequests, 24);
-  assert.equal(signals.size, 1);
-  assert([...signals][0] instanceof AbortSignal);
+  for (const hint of [payoutBlock, payoutBlock - 1n, head + 1n]) {
+    indexHint = hint;
+    ranges.length = 0;
+    stateProbes.length = 0;
+    assert.deepEqual(await replayPolymarket(pair), proof);
+    if (hint > head) {
+      assert.equal(ranges[0].to, head);
+      assert(stateProbes.length > 0);
+    } else {
+      assert.deepEqual(ranges[0], { from: hint, to: hint });
+      assert.equal(stateProbes.length > 0, hint !== payoutBlock);
+    }
+  }
 
+  indexHint = payoutBlock - 1n;
+  state = "slow-hint";
+  ranges.length = 0;
+  assert.deepEqual(await replayPolymarket(pair), proof);
+  assert(hintTimedOut);
+  assert.equal(ranges.filter(({ from, to }) => from === indexHint && to === indexHint).length, 1);
+
+  state = "foreign-hint";
+  ranges.length = 0;
+  stateProbes.length = 0;
+  receiptReads = 0;
+  await assert.rejects(replayPolymarket(pair), { status: 422 });
+  assert.deepEqual(ranges, [{ from: indexHint, to: indexHint }]);
+  assert.equal(stateProbes.length, 0);
+  assert.equal(receiptReads, 0);
+
+  state = "budget";
+  for (const hint of [undefined, payoutBlock - 1n]) {
+    indexHint = hint;
+    attemptedIndex = false;
+    lookupRequests = 0;
+    signals.clear();
+    await assert.rejects(replayPolymarket(pair), { status: 503 });
+    assert.equal(lookupRequests, 24);
+    assert.equal(signals.size, hint === undefined ? 1 : 2);
+    assert([...signals].every(signal => signal instanceof AbortSignal));
+  }
+
+  indexHint = undefined;
   for (const failure of ["foreign", "missing-log", "offline"]) {
     state = failure;
     receiptReads = 0;
