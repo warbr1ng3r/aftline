@@ -87,6 +87,56 @@ test("holds one refresh during a slow settlement read and recovers with position
   }
 });
 
+test("shows the independently verified position and keeps its selection through the other venue's recovery", async ({ page, settlementServer }) => {
+  const { base, outage } = settlementServer;
+  await page.setViewportSize({ width: 320, height: 800 });
+  await writeFile(`${outage}.polygon`, "");
+  await rm(outage);
+  const entry = windows.find(window => window.opensAt === 1796314500)!;
+  const market = `https://jup.ag/prediction/BISON-${entry.jupiter.market}`;
+  await page.goto(`${base}/compare?${new URLSearchParams({ market, recheck: "1", side: "DOWN" })}`);
+
+  await expect(page.getByRole("region", { name: "Jupiter Forecast" }).getByText("Matches finalized payout")).toBeVisible();
+  await expect(page.getByRole("region", { name: "Polymarket" }).getByRole("alert")).toContainText("Proof temporarily unavailable");
+  const payouts = page.getByLabel("Hypothetical position payouts");
+  await expect(payouts.locator("dd")).toHaveText(["Would pay $0", "Payout proof unavailable"]);
+  await expect(page.getByText(/of 2 positions pay out/)).toHaveCount(0);
+  await expect(page.getByTestId("combined-payout")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Copy market link" })).toBeVisible();
+
+  const up = page.getByRole("button", { name: "Jupiter UP", exact: true });
+  await up.focus();
+  await page.keyboard.press("Enter");
+  await expect(up).toBeFocused();
+  await expect(payouts.locator("dd")).toHaveText(["Would pay out", "Payout proof unavailable"]);
+  await expect(payouts).toBeInViewport();
+  expect(await payouts.locator("dt").evaluateAll(labels => labels.every(label => label.scrollWidth <= label.clientWidth))).toBe(true);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+
+  await rm(`${outage}.polygon`);
+  await page.getByRole("link", { name: "Refresh finalized proofs" }).click();
+  await expect(payouts.locator("dd")).toHaveText(["Would pay out", "Would pay out"]);
+  await expect(page.getByText("2 of 2 positions pay out")).toBeVisible();
+  await expect(page.getByTestId("combined-payout")).toBeVisible();
+  await expect(up).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("button", { name: "Copy receipt link" })).toBeVisible();
+
+  await page.getByLabel("Polymarket payout hash").fill(windows[0].polymarket.settlementTransaction);
+  await page.getByLabel("Polymarket payout hash").press("Enter");
+  await expect(page.getByRole("region", { name: "Polymarket" }).getByRole("alert"))
+    .toContainText("This transaction belongs to a different Polymarket condition.");
+  await expect(payouts.locator("dd")).toHaveText(["Would pay out", "Payout proof rejected"]);
+  await expect(page.getByText(/of 2 positions pay out/)).toHaveCount(0);
+  await expect(page.getByTestId("combined-payout")).toHaveCount(0);
+
+  const next = windows.find(window => window.opensAt === entry.opensAt + 900)!;
+  const nextMarket = `https://jup.ag/prediction/BISON-${next.jupiter.market}`;
+  await page.goto(`${base}/compare?${new URLSearchParams({ market: nextMarket, recheck: "1", side: "UP" })}`);
+  await expect(page.getByRole("region", { name: "Matched UTC window" })).toContainText("Live window");
+  await expect(payouts).toHaveCount(0);
+  await expect(page.getByText(/of 2 positions pay out/)).toHaveCount(0);
+});
+
 test("rechecks an unverified window when its tab returns after the polling deadline", async ({ page, settlementServer }) => {
   const { base, outage } = settlementServer;
   await page.clock.install({ time: new Date("2026-12-03T16:30:01Z") });
@@ -241,6 +291,7 @@ test("rechecks a journal window through finalized records while market and histo
   await page.getByRole("button", { name: "Check Jupiter transaction" }).click();
   await expect(jupiter.getByRole("alert")).toContainText("This transaction belongs to a different Jupiter Forecast market.");
   await expect(polymarket.getByText("Matches finalized payout")).toBeVisible();
+  await expect(page.getByLabel("Hypothetical position payouts").locator("dd")).toHaveText(["Payout proof rejected", "Would pay out"]);
 
   await page.getByLabel("Polymarket payout hash").fill(windows[0].polymarket.settlementTransaction);
   await page.getByRole("button", { name: "Check Polymarket transaction" }).click();

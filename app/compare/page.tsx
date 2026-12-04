@@ -9,7 +9,7 @@ import { forecastReference, reverseForecastReference } from "@/lib/forecast-refe
 import { ReviewError } from "@/lib/review-error";
 import journal from "../evidence/btc-windows.json";
 import { CopyLink } from "../receipts/_components/copy-link";
-import { PositionCheck, PositionProofForm, PositionProofLink } from "./position-check";
+import { PositionCheck, type PositionProof, PositionProofForm, PositionProofLink } from "./position-check";
 import { RetryImport } from "./retry-import";
 import { WindowClock } from "./window-clock";
 
@@ -20,6 +20,10 @@ export const metadata: Metadata = {
 
 type Evidence = NonNullable<Awaited<ReturnType<typeof replayJupiter>>>;
 type Status = { evidence?: Evidence; message?: string; rejected?: boolean };
+
+function positionProof(status: Status): PositionProof {
+  return status.evidence?.outcome ?? (status.rejected ? "rejected" : status.message ? "unavailable" : "pending");
+}
 
 // Keep a verified match across refreshes. Prices and payouts still come from live chain reads.
 const cachedForecastPair = unstable_cache(importForecastPair, ["forecast-pair-v1"], { revalidate: 3_600 });
@@ -217,7 +221,8 @@ export default async function ComparePage({ searchParams }: {
         : { source: "Jupiter window confirmed on Solana. Polymarket rule shown from the market listing." })
       : { source: "Settlement evidence for each venue is shown below." },
   ]) : [{}, {}, { source: "" }];
-  const outcomes = sol.evidence && poly.evidence ? { jupiter: sol.evidence.outcome, polymarket: poly.evidence.outcome } : undefined;
+  const outcomes = closed && sol.evidence && poly.evidence
+    ? { jupiter: sol.evidence.outcome, polymarket: poly.evidence.outcome } : undefined;
   const different = outcomes && outcomes.jupiter !== outcomes.polymarket;
   const mode = !scope ? "Pair unavailable" : rule.conflict ? "Pair contested" : outcomes ? "Payouts verified" :
     sol.rejected || poly.rejected ? "Proof rejected" : closed ? "Awaiting proof" :
@@ -227,7 +232,7 @@ export default async function ComparePage({ searchParams }: {
   const retryReceipt = testing || !(sol.rejected || poly.rejected) ? sharedReceipt?.token : undefined;
   const retryLink = shareUrl(link, { reverse, recheck, receipt: retryReceipt });
   const waiting = !outcomes && !testing && !rule.conflict && !sol.rejected && !poly.rejected;
-  const verifiedReceipt = link !== undefined && !testing && sol.evidence && poly.evidence
+  const verifiedReceipt = closed && link !== undefined && !testing && sol.evidence && poly.evidence
     ? pinVerifiedReceipt(sol.evidence, poly.evidence) : undefined;
   const canonicalMarket = link !== undefined && scope ? `https://jup.ag/prediction/BISON-${scope.jupiter.market}` : undefined;
   const copySubject = outcomes && !testing ? "receipt" : "market";
@@ -285,7 +290,8 @@ export default async function ComparePage({ searchParams }: {
             <strong className="combined-amount">{outcomes.jupiter} / {outcomes.polymarket}</strong>
             <p>The outcomes agree in this window. The price inputs differ.</p>
           </div> : null}
-          <PositionCheck key={scope.jupiter.market} market={scope.jupiter.market} outcomes={outcomes}
+          <PositionCheck key={scope.jupiter.market} market={scope.jupiter.market}
+            proofs={closed ? { jupiter: positionProof(sol), polymarket: positionProof(poly) } : undefined}
             sharedSide={side} comparisonPath={comparisonPath} />
         </section>
       </div>}

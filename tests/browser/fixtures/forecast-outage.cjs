@@ -1,12 +1,12 @@
 const { existsSync } = require("node:fs");
 
 const outageFile = process.env.AFTLINE_TEST_OUTAGE_FILE;
+const polygonHosts = ["polygon.drpc.org", "polygon-bor-rpc.publicnode.com"];
 const rpcHosts = new Set([
   "api.mainnet-beta.solana.com",
   "api.mainnet.solana.com",
   "solana-rpc.publicnode.com",
-  "polygon.drpc.org",
-  "polygon-bor-rpc.publicnode.com",
+  ...polygonHosts,
 ]);
 const catalogHosts = new Set(["gamma-api.polymarket.com", "data-api.polymarket.com", "lite-api.jup.ag"]);
 const discoveryMethods = new Set(["getProgramAccounts", "getSignaturesForAddress", "eth_getLogs"]);
@@ -21,6 +21,9 @@ globalThis.fetch = async (input, options) => {
   const { hostname } = new URL(input.url ?? input);
   if (existsSync(outageFile) && rpcHosts.has(hostname)) {
     throw new TypeError("Simulated settlement RPC outage");
+  }
+  if (polygonHosts.includes(hostname) && existsSync(`${outageFile}.polygon`)) {
+    throw new TypeError("Simulated Polygon settlement RPC outage");
   }
   if (existsSync(`${outageFile}.indexes`)) {
     if (catalogHosts.has(hostname)) throw new TypeError("Simulated market catalog outage");

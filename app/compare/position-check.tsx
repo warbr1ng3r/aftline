@@ -5,10 +5,26 @@ import { type ComponentProps, useEffect, useRef, useState } from "react";
 import { CopyLink } from "../receipts/_components/copy-link";
 
 type Side = "UP" | "DOWN";
+export type PositionProof = Side | "pending" | "unavailable" | "rejected";
+
+const proofLabels = {
+  pending: "Awaiting payout proof",
+  unavailable: "Payout proof unavailable",
+  rejected: "Payout proof rejected",
+};
+
+function isSide(value?: string): value is Side {
+  return value === "UP" || value === "DOWN";
+}
+
+function payoutLabel(proof: PositionProof, side: Side) {
+  if (!isSide(proof)) return proofLabels[proof];
+  return proof === side ? "Would pay out" : "Would pay $0";
+}
 
 function positionSide(params: URLSearchParams) {
   const [side, duplicate] = params.getAll("side");
-  return duplicate === undefined && (side === "UP" || side === "DOWN") ? side : undefined;
+  return duplicate === undefined && isSide(side) ? side : undefined;
 }
 
 function syncProofPosition(form: HTMLFormElement | null) {
@@ -36,16 +52,19 @@ export function PositionProofLink({ href, ...props }: ComponentProps<"a"> & { hr
   return <a {...props} href={side ? `${href}${href.includes("?") ? "&" : "?"}side=${side}` : href} />;
 }
 
-export function PositionCheck({ market, outcomes, sharedSide, comparisonPath }: {
+export function PositionCheck({ market, proofs, sharedSide, comparisonPath }: {
   market: string;
-  outcomes?: { jupiter: Side; polymarket: Side };
+  proofs?: { jupiter: PositionProof; polymarket: PositionProof };
   sharedSide?: Side;
   comparisonPath?: string;
 }) {
   const storageKey = `aftline:forecast-side:${market}`;
-  const defaultSide = outcomes && outcomes.jupiter !== outcomes.polymarket ? outcomes.polymarket : "DOWN";
+  const jupiterProof = proofs?.jupiter;
+  const polymarketProof = proofs?.polymarket;
+  const bothVerified = isSide(jupiterProof) && isSide(polymarketProof);
+  const defaultSide = bothVerified && jupiterProof !== polymarketProof ? polymarketProof : "DOWN";
   const [jupiter, setJupiter] = useState<Side>(sharedSide ?? defaultSide);
-  const [expanded, setExpanded] = useState(Boolean(sharedSide) || !outcomes);
+  const [expanded, setExpanded] = useState(Boolean(sharedSide) || !bothVerified);
   const [ready, setReady] = useState(false);
   const details = useRef<HTMLDetailsElement>(null);
 
@@ -83,9 +102,7 @@ export function PositionCheck({ market, outcomes, sharedSide, comparisonPath }: 
   }
 
   const polymarket = jupiter === "UP" ? "DOWN" : "UP";
-  const jupiterPays = outcomes?.jupiter === jupiter;
-  const polymarketPays = outcomes?.polymarket === polymarket;
-  const wins = Number(jupiterPays) + Number(polymarketPays);
+  const wins = Number(jupiterProof === jupiter) + Number(polymarketProof === polymarket);
   const sharePath = comparisonPath && `${comparisonPath}${comparisonPath.includes("?") ? "&" : "?"}side=${jupiter}`;
 
   return <details ref={details} className="position-check" open={expanded} suppressHydrationWarning
@@ -101,13 +118,11 @@ export function PositionCheck({ market, outcomes, sharedSide, comparisonPath }: 
     <div aria-live="polite">
       <p>Your other position is <strong>Polymarket {polymarket}</strong>.</p>
       <p>Both pay zero if Jupiter settles <strong>{polymarket}</strong> and Polymarket settles <strong>{jupiter}</strong>.</p>
-      {outcomes && <>
-        <dl className="facts" aria-label="Hypothetical position payouts">
-          <div><dt>Jupiter Forecast {jupiter}</dt><dd>{jupiterPays ? "Would pay out" : "Would pay $0"}</dd></div>
-          <div><dt>Polymarket {polymarket}</dt><dd>{polymarketPays ? "Would pay out" : "Would pay $0"}</dd></div>
-        </dl>
-        <p className="position-result"><strong>{wins} of 2 positions pay out</strong> in the verified result.</p>
-      </>}
+      {proofs && <dl className="facts" aria-label="Hypothetical position payouts">
+        <div><dt>Jupiter Forecast {jupiter}</dt><dd>{payoutLabel(proofs.jupiter, jupiter)}</dd></div>
+        <div><dt>Polymarket {polymarket}</dt><dd>{payoutLabel(proofs.polymarket, polymarket)}</dd></div>
+      </dl>}
+      {bothVerified && <p className="position-result"><strong>{wins} of 2 positions pay out</strong> in the verified result.</p>}
     </div>
     {sharePath && ready && <div className="receipt-share">
       <CopyLink path={sharePath} subject="comparison" />
