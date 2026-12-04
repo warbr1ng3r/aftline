@@ -12,6 +12,7 @@ import { ReviewError } from "@/lib/review-error";
 import journal from "../evidence/btc-windows.json";
 import { CopyLink } from "../receipts/_components/copy-link";
 import { PositionCheck, type PositionProof, PositionProofForm, PositionProofLink } from "./position-check";
+import { MarketImportForm } from "./market-import-form";
 import { RetryImport } from "./retry-import";
 import { WindowClock } from "./window-clock";
 
@@ -363,21 +364,15 @@ export default async function ComparePage({ searchParams }: {
       <a href="/compare?live=1" className="secondary action-link">Open live window ↗</a>
     </header>
     <section className="panel terminal-import" aria-label="Import a market pair">
-      <form className="input-row" action="/compare">
-        <div className="terminal-field">
-          <label htmlFor="forecast-link">Market link</label>
-          <input type="url" id="forecast-link" name="market" maxLength={360} defaultValue={link}
-            placeholder="Paste a Jupiter Forecast or Polymarket link" required />
-        </div>
-        <button className="primary" type="submit">Find matching market</button>
-      </form>
-      {error && <div className="notice error" role="alert">
-        {retryMessage(error, importRetryAfter)}{" "}{canRetry && <>
-          <RetryImport href={retryImportAction} retryAfter={importRetryAfter} />{" · "}
-        </>}{receiptRecoveryMarket && <>
-          <PositionProofLink href={shareUrl(receiptRecoveryMarket)}>Open this market ↗</PositionProofLink>{" · "}
-        </>}<Link href="/compare">Open verified example ↗</Link>
-      </div>}
+      <MarketImportForm link={link} hasComparison={Boolean(scope)}>
+        {error && <div className="notice error" role="alert">
+          {retryMessage(error, importRetryAfter)}{" "}{canRetry && <>
+            <RetryImport href={retryImportAction} retryAfter={importRetryAfter} />{" · "}
+          </>}{receiptRecoveryMarket && <>
+            <PositionProofLink href={shareUrl(receiptRecoveryMarket)}>Open this market ↗</PositionProofLink>{" · "}
+          </>}<Link href="/compare">Open verified example ↗</Link>
+        </div>}
+      </MarketImportForm>
     </section>
     {scope && <>
       <section className="panel market-strip" aria-label="Matched UTC window">

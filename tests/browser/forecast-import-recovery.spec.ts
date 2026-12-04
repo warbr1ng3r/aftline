@@ -126,6 +126,57 @@ test("shares a cold live import across requests and retries after a rate limit",
     ["Gamma", "getAccountInfo", "getProgramAccounts"].map(method => `${mode} ${method}`)).sort());
 });
 
+test("announces a delayed comparison import and ignores a repeated submit", async ({ page, request, importServer }) => {
+  const { base, published } = importServer;
+  await writeFile(published, "live-share-overlap-rate-limited");
+  const current = await request.get(`${base}/compare?live=1`, { maxRedirects: 0 });
+  const live = new URL(current.headers().location, base);
+  const market = `${live.searchParams.get("market")}?ref=compare`;
+  const target = `${base}/compare?${new URLSearchParams({ market })}`;
+  const finish = Promise.withResolvers<void>();
+  const requests: Request[] = [];
+  await page.route(url => url.pathname === "/compare" && url.searchParams.get("market") === market, async route => {
+    requests.push(route.request());
+    await finish.promise;
+    await route.continue();
+  });
+
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.goto(`${base}/compare`);
+  const pair = page.getByRole("region", { name: "Matched UTC window" });
+  await expect(pair.getByRole("button", { name: "Copy receipt link" })).toBeVisible();
+  const importer = page.getByRole("region", { name: "Import a market pair" });
+  const submit = importer.getByRole("button", { name: "Find matching market" });
+  await importer.getByLabel("Market link").fill(market);
+  try {
+    await submit.press("Enter");
+    await expect.poll(() => requests.length).toBe(1);
+    await expect(importer.getByRole("status")).toContainText("The comparison below is from the previous lookup.");
+    await expect(submit).toBeDisabled();
+    await expect(pair.getByRole("status")).toHaveText("Payouts verified");
+    await submit.press("Enter");
+  } finally {
+    finish.resolve();
+  }
+
+  await expect(page).toHaveURL(target);
+  await expect(importer.getByRole("alert")).toContainText("Try again in 37 seconds.");
+  await expect(submit).toBeEnabled();
+  await expect(pair).toHaveCount(0);
+  expect(requests).toHaveLength(1);
+
+  await writeFile(published, "live-share-overlap-recovered");
+  await page.evaluate(() => { window.location.hash = "opposing-positions"; });
+  await submit.press("Enter");
+  await expect(pair.getByRole("status")).toHaveText("Live window");
+  await expect(page).toHaveURL(target);
+  await expect(page.getByText("Both windows confirmed on-chain.", { exact: false })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Open receipt JSON" })).toHaveCount(0);
+  await expect(submit).toBeEnabled();
+  expect(requests).toHaveLength(2);
+  expect(requests[1].headers().rsc).toBe("1");
+});
+
 test("shares a pending live rule read and verifies it again after success or rate limiting", async ({ request, importServer }) => {
   const { base, published } = importServer;
   const healthy = "live-share-rule-overlap-healthy";
