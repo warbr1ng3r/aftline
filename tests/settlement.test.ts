@@ -84,7 +84,7 @@ async function setup(t: TestContext) {
     receiptRetryAfter: undefined as string | undefined,
     signatureStatusRetryAfter: undefined as string | undefined,
     signatureStatusReads: 0,
-    signatureStatusOverrides: [] as (null | { err: string | null } | "unavailable")[],
+    signatureStatusOverrides: [] as (null | { err?: string | null } | "unavailable")[],
     receiptReads: [] as string[],
     beforeReceiptRead: undefined as ((signature: string) => Promise<void>) | undefined,
     signedTx: "",
@@ -468,6 +468,13 @@ test("binds otherwise unavailable blockhash evidence to the exact signature and 
   assert.equal(finalStatusUnavailable.headers.get("Retry-After"), "67");
   assert.equal((await finalStatusUnavailable.json()).code, undefined);
 
+  for (const statuses of [[{}], [null, {}]]) {
+    state.signatureStatusOverrides = statuses;
+    const incomplete = await submit();
+    assert.equal(incomplete.status, 503);
+    assert.equal((await incomplete.json()).code, undefined);
+  }
+
   state.signatureStatusOverrides = [null, { err: null }];
   const accepted = await submit();
   assert.equal(accepted.status, 200);
@@ -508,6 +515,8 @@ test("recovers a lost send response and verifies the finalized receipt on repeat
   state.contextLag = false;
   state.resolved = true;
   state.winningSide = 2;
+  state.signatureStatusOverrides = [{}];
+  await assert.rejects(submitSettlement(valid), { status: 503 });
   state.accountContextSlot = context.slot - 1;
   await assert.rejects(getReceipt(state.transactionId), { status: 503, message: /market snapshot.*settlement slot/i });
   state.accountContextSlot = context.slot;

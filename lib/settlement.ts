@@ -203,8 +203,10 @@ function checkTransactionProof(
 async function transactionStatus(id: Signature) {
   const rpc = await getDevnetRpc();
   const { value: [status] } = await rpc.getSignatureStatuses([id], { searchTransactionHistory: true }).send(rpcRequest());
-  return status;
+  return status === null || status?.err === null || status?.err ? status : undefined;
 }
+
+const unconfirmedSubmission = "Devnet has not confirmed submission. Check the transaction signature before trying again.";
 
 export async function submitSettlement(base64: string) {
   const transaction = readWireTransaction(base64);
@@ -222,7 +224,8 @@ export async function submitSettlement(base64: string) {
 
   if (market.phase === "resolved") {
     const status = await transactionStatus(id);
-    if (status && !status.err) return id;
+    if (status?.err === null) return id;
+    if (status === undefined) throw new ReviewError(503, unconfirmedSubmission);
     throw new ReviewError(409, "This market was already settled by a different transaction.");
   }
   if (market.phase === "open") throw new ReviewError(409, "The market is still open.");
@@ -261,7 +264,7 @@ export async function submitSettlement(base64: string) {
     if (existing?.err) throw new ReviewError(409, "Devnet rejected the transaction. Review the market state before retrying.");
     if (!existing) {
       // The RPC can time out after broadcasting. The signed transaction ID is stable.
-      throw new ReviewError(503, "Devnet has not confirmed submission. Check the transaction signature before trying again.");
+      throw new ReviewError(503, unconfirmedSubmission);
     }
   }
   return id;
