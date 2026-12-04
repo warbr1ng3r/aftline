@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 
-export function CopyLink({ path, subject = "receipt" }: { path?: string; subject?: "receipt" | "comparison" } = {}) {
+export function CopyLink({ path, subject = "receipt" }: { path?: string; subject?: "receipt" | "comparison" | "market" } = {}) {
   const [copied, setCopied] = useState(false);
   const [manualLink, setManualLink] = useState("");
   return <>

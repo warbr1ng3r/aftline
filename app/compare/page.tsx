@@ -229,7 +229,8 @@ export default async function ComparePage({ searchParams }: {
   const verifiedReceipt = link !== undefined && !testing && sol.evidence && poly.evidence
     ? pinVerifiedReceipt(sol.evidence, poly.evidence) : undefined;
   const canonicalMarket = link !== undefined && scope ? `https://jup.ag/prediction/BISON-${scope.jupiter.market}` : undefined;
-  const receiptPath = shareUrl(verifiedReceipt ? canonicalMarket : link, { reverse, recheck, receipt: verifiedReceipt });
+  const copySubject = outcomes && !testing ? "receipt" : "market";
+  const copyPath = shareUrl(canonicalMarket, { reverse, recheck, receipt: verifiedReceipt });
   const comparisonPath = testing || !scope ? undefined : shareUrl(
     canonicalMarket,
     { reverse, recheck: link !== undefined && recheck, receipt: verifiedReceipt },
@@ -264,7 +265,7 @@ export default async function ComparePage({ searchParams }: {
         <div className="strip-tools">
           <WindowClock opensAt={scope.opensAt} closesAt={scope.closesAt} serverTime={now}
             waiting={waiting} manualRetryHref={closed && waiting ? retryLink : undefined} />
-          {!testing && <CopyLink key={receiptPath} path={receiptPath} />}
+          <CopyLink key={`${copySubject}:${copyPath}`} path={copyPath} subject={copySubject} />
         </div>
       </section>
       {showingReference && <p className="reference-note">

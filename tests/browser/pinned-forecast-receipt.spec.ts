@@ -55,9 +55,27 @@ test("shares verified transactions outside the journal when indexes and historic
     await recipient.goto(clean.href);
     await expect(recipient.getByText("Awaiting proof", { exact: true })).toBeVisible();
     await expect(recipient.getByText(/of 2 positions pay out/)).toHaveCount(0);
+    await expect(recipient.getByRole("button", { name: "Copy receipt link" })).toHaveCount(0);
+    const strip = recipient.getByRole("region", { name: "Matched UTC window" });
+    await receiver.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await strip.getByRole("button", { name: "Copy market link" }).click();
+    await expect(strip.getByRole("button", { name: "Link copied" })).toBeVisible();
+    const pendingMarket = new URL(await recipient.evaluate(() => navigator.clipboard.readText()));
+    expect([...pendingMarket.searchParams]).toEqual([["market", market]]);
+
+    const positions = recipient.locator(".position-check");
+    await positions.getByRole("button", { name: "Copy comparison link" }).click();
+    await expect(positions.getByRole("button", { name: "Link copied" })).toBeVisible();
+    const pendingComparison = new URL(await recipient.evaluate(() => navigator.clipboard.readText()));
+    expect([...pendingComparison.searchParams]).toEqual([["market", market], ["side", "UP"]]);
+    await page.goto(pendingComparison.href);
+    await expect(page.getByText("Awaiting proof", { exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Jupiter UP", exact: true })).toHaveAttribute("aria-pressed", "true");
 
     await recipient.goto(receipt.href);
     await expect(recipient.getByText("Matches finalized payout")).toHaveCount(2);
+    await expect(strip.getByRole("button", { name: "Copy receipt link" })).toBeVisible();
+    await expect(strip.getByRole("button", { name: "Copy market link" })).toHaveCount(0);
 
     await recipient.goto(shared.href);
     await expect(recipient.getByText("Matches finalized payout")).toHaveCount(2);
@@ -71,10 +89,19 @@ test("shares verified transactions outside the journal when indexes and historic
     const jupiter = recipient.getByRole("region", { name: "Jupiter Forecast" });
     await expect(jupiter.getByRole("alert")).toContainText("This transaction belongs to a different Jupiter Forecast market.");
     await expect(recipient.getByText(/of 2 positions pay out/)).toHaveCount(0);
-    await receiver.grantPermissions(["clipboard-read", "clipboard-write"]);
-    await recipient.getByRole("button", { name: "Copy receipt link" }).click();
-    await expect(recipient.getByRole("button", { name: "Link copied" })).toBeVisible();
-    expect(new URL(await recipient.evaluate(() => navigator.clipboard.readText())).searchParams.has("receipt")).toBe(false);
+    await expect(strip.getByRole("button", { name: "Copy receipt link" })).toHaveCount(0);
+    await strip.getByRole("button", { name: "Copy market link" }).click();
+    await expect(strip.getByRole("button", { name: "Link copied" })).toBeVisible();
+    const rejectedMarket = new URL(await recipient.evaluate(() => navigator.clipboard.readText()));
+    expect(rejectedMarket.href).toBe(pendingMarket.href);
+    expect(await recipient.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+
+    const manual = new URL(clean.href);
+    manual.searchParams.set("jupiter", foreignSettlement);
+    await recipient.goto(manual.href);
+    await expect(jupiter.getByRole("alert")).toContainText("This transaction belongs to a different Jupiter Forecast market.");
+    await expect(strip.getByRole("button", { name: "Copy market link" })).toBeVisible();
+    await expect(strip.getByRole("button", { name: "Copy receipt link" })).toHaveCount(0);
 
     for (const repeated of [false, true]) {
       const bad = new URL(shared.href);
