@@ -117,12 +117,22 @@ test("retries incomplete finalized Jupiter transactions while keeping readable c
   const trusted = await replay();
   assert.equal(trusted?.outcome, "UP");
   for (const [signature, record] of [[openingTransaction, opening], [settlementTransaction, closing]] as const) {
+    const instruction = record.transaction.message.instructions[0];
+    const incompleteInstructions = [
+      { ...instruction, accounts: undefined },
+      { ...instruction, accounts: [market, null, forecastConfig, verifier] },
+      { ...instruction, data: undefined },
+      { ...instruction, data: "not base58!" },
+      { programId: forecastIssuer },
+      { programId: forecastIssuer, program: "jupiter-forecast", parsed: null },
+    ].map(ix => ({ transaction: { ...record.transaction, message: { instructions: [ix] } } }));
     for (const fields of [
       { meta: null }, { meta: { ...record.meta, err: undefined } }, { blockTime: null },
       { transaction: { ...record.transaction, message: null } }, { transaction: { ...record.transaction, signatures: [] } },
       { transaction: { ...record.transaction, message: { instructions: [null] } } },
       { meta: { ...record.meta, innerInstructions: null } }, { meta: { ...record.meta, logMessages: null } },
       { meta: { ...record.meta, innerInstructions: [null] } }, { meta: { ...record.meta, logMessages: [null] } },
+      ...incompleteInstructions,
     ]) {
       fault = { signature, fields };
       reads.length = 0;
@@ -133,6 +143,14 @@ test("retries incomplete finalized Jupiter transactions while keeping readable c
   const returnPrefix = `Program return: ${verifier} `;
   const wrongReport = Buffer.from(closing.meta.logMessages[0].slice(returnPrefix.length), "base64");
   wrongReport[0] ^= 1;
+  const closingInstruction = closing.transaction.message.instructions[0];
+  const readableButWrong = [
+    { ...closingInstruction, programId: verifier },
+    { ...closingInstruction, accounts: [] },
+    { ...closingInstruction, data: "" },
+    { ...closingInstruction, data: "11111111" },
+    { programId: forecastIssuer, program: "jupiter-forecast", parsed: { type: "other", info: {} } },
+  ].map(ix => ({ transaction: { ...closing.transaction, message: { instructions: [ix] } } }));
   for (const fields of [
     { meta: { err: { InstructionError: [0, "InvalidArgument"] } }, blockTime: null },
     { transaction: { signatures: [openingTransaction] }, meta: null },
@@ -140,16 +158,23 @@ test("retries incomplete finalized Jupiter transactions while keeping readable c
     { transaction: jupiterTransaction(settlementTransaction, foreign.jupiter.market).transaction },
     { meta: { ...closing.meta, innerInstructions: [] } },
     { meta: { ...closing.meta, logMessages: [returnPrefix + wrongReport.toString("base64"), closing.meta.logMessages[1]] } },
+    { transaction: { ...closing.transaction, message: { instructions: [] } } },
+    ...readableButWrong,
   ]) {
     fault = { signature: settlementTransaction, fields };
     reads.length = 0;
     await assert.rejects(replay(), { status: 422 });
     assert.deepEqual(reads, [primary]);
   }
-  fault = { signature: settlementTransaction, fields: { meta: null }, both: true };
-  reads.length = 0;
-  await assert.rejects(replay(), { status: 503 });
-  assert.deepEqual(reads, [primary, alternate]);
+  for (const fields of [
+    { meta: null },
+    { transaction: { ...closing.transaction, message: { instructions: [{ ...closingInstruction, accounts: undefined }] } } },
+  ]) {
+    fault = { signature: settlementTransaction, fields, both: true };
+    reads.length = 0;
+    await assert.rejects(replay(), { status: 503 });
+    assert.deepEqual(reads, [primary, alternate]);
+  }
 });
 
 test("tries the other Solana node when a finalized account or market history is stale", async t => {

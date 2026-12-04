@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { getBase58Encoder, isSignature, signature } from "@solana/kit";
+import { getBase58Encoder, isAddress, isSignature, signature } from "@solana/kit";
 import { rpcRequest } from "./devnet";
 import {
   forecastConfig as config, forecastIssuer as issuer, fromRpc, readJupiterMarket,
@@ -27,7 +27,15 @@ function marketOutcome(open: bigint, close: bigint) {
 }
 
 function readableSolanaInstructions(instructions: unknown) {
-  return Array.isArray(instructions) && instructions.every(ix => typeof ix?.programId === "string");
+  return Array.isArray(instructions) && instructions.every(ix => {
+    if (typeof ix?.programId !== "string") return false;
+    if (ix.programId !== issuer) return true;
+    if ("data" in ix || "accounts" in ix) {
+      return typeof ix.data === "string" && !/[^1-9A-HJ-NP-Za-km-z]/.test(ix.data) &&
+        Array.isArray(ix.accounts) && ix.accounts.every((account: unknown) => typeof account === "string" && isAddress(account));
+    }
+    return typeof ix.program === "string" && ix.parsed != null;
+  });
 }
 
 async function solanaTransaction(id: string, expectedSlot?: bigint) {
