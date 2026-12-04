@@ -1,4 +1,5 @@
 const { appendFileSync, readFileSync } = require("node:fs");
+const captured = require("../../fixtures/forecast-receipt-concurrency.json");
 
 const modeFile = process.env.AFTLINE_TEST_PINNED_CATALOG_MODE_FILE;
 const checkout = globalThis.fetch;
@@ -22,6 +23,36 @@ const polygonBinary = "0x1000008dd9001b968442c1000017eae6e0da00ba";
 const payoutTopic = "0xe560c1a2847d4cf2e66de11fe592605556989449f38cc3ab96e2e287daa68caa";
 
 const readMode = () => readFileSync(modeFile, "utf8");
+const capturedRecords = new Map(captured.captured.map(({ method, param, result }) => [JSON.stringify([method, param]), result]));
+const capturedPayout = captured.receipt.polymarket.proofs[1].url.split("/").at(-1);
+const capturedPayoutBlock = capturedRecords.get(JSON.stringify(["eth_getTransactionReceipt", capturedPayout])).blockNumber;
+
+function capturedProofReply(mode, url, options) {
+  const { window, polymarket } = captured.receipt;
+  if (url.hostname === "gamma-api.polymarket.com" && url.pathname === `/markets/slug/${polymarket.slug}`) {
+    if (mode === "captured-proof-import") return new Response(null, { status: 503, headers: { "Retry-After": "12" } });
+    if (mode === "captured-proof-partial") return new Response(null, { status: 503 });
+    return Response.json({ slug: polymarket.slug, conditionId: polymarket.condition,
+      eventStartTime: new Date(window.opensAt * 1_000).toISOString(), endDate: new Date(window.closesAt * 1_000).toISOString(),
+      resolutionSource: "https://data.chain.link/streams/btc-usd-twap-60s-streams", outcomes: ["Up", "Down"],
+    });
+  }
+  const { id, method, params } = JSON.parse(String(options?.body));
+  const reply = result => Response.json({ jsonrpc: "2.0", id, result });
+  const limited = seconds => new Response(null, { status: 429, headers: { "Retry-After": String(seconds) } });
+  if (method === "eth_getTransactionReceipt" && params[0] === capturedPayout) {
+    if (mode === "captured-proof-partial") return limited(1);
+    if (mode === "captured-proof-rate-limit") return limited(61);
+  }
+  if (mode === "captured-proof-finality" && method === "eth_getBlockByNumber" && params[0] === "finalized") {
+    return url.hostname === "polygon.drpc.org"
+      ? reply({ number: `0x${(BigInt(capturedPayoutBlock) - 1n).toString(16)}` }) : limited(61);
+  }
+  const result = capturedRecords.get(JSON.stringify([method, params[0]]));
+  if (result === undefined) throw new Error(`Missing captured proof for ${method}`);
+  return reply(result);
+}
+
 let crossedClose = false;
 Date.now = () => {
   const mode = readMode();
@@ -33,8 +64,10 @@ Date.now = () => {
 };
 
 globalThis.fetch = async (input, options) => {
-  const { hostname, pathname } = new URL(input.url ?? input);
+  const url = new URL(input.url ?? input);
+  const { hostname, pathname } = url;
   const mode = readMode();
+  if (mode.startsWith("captured-proof-")) return capturedProofReply(mode, url, options);
   if ((mode === "rpc-primary" && primaryRpcs.has(hostname)) ||
       (mode === "rpc-offline" && (primaryRpcs.has(hostname) || alternateRpcs.has(hostname)))) {
     return new Response(null, { status: 503 });

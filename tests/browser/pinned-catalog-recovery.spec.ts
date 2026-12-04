@@ -7,6 +7,7 @@ import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { expect, test as browserTest } from "@playwright/test";
 import { retryAfterSeconds } from "../../lib/retry-after";
+import capture from "../fixtures/forecast-receipt-concurrency.json" with { type: "json" };
 
 const market = "https://jup.ag/prediction/BISON-7VcbRw6Mcovd5vMsK1NChu2jeDXqX125uMQGe5u1TwY8";
 const opening = "4r4VDdZkKBJ3w5Cde4qvCuWQQiB4eCqL9ntyMsD963iVtitERh8aLWkzJp2QWTPF8ieq7Z5FPMZPEW96TnnK7iSi";
@@ -295,6 +296,58 @@ test("serves only verified pinned settlements as JSON through RPC and catalog ou
     malformed.search = query.toString();
     expect((await request.get(malformed.href)).status()).toBe(400);
   }
+});
+
+test.describe("proof retries without JavaScript", () => {
+  test.use({ javaScriptEnabled: false });
+
+  test("shows the Polygon retry delay once and recovers the same payout", async ({ page, pinnedServer, request }) => {
+    const { base, mode } = pinnedServer;
+    const jsonUrl = new URL(capture.path, base);
+    const link = new URL(`/compare${jsonUrl.search}`, base);
+    const window = page.getByRole("region", { name: "Matched UTC window" });
+    const jupiter = page.getByRole("region", { name: "Jupiter Forecast" });
+    const polygon = page.getByRole("region", { name: "Polymarket" });
+    const alert = polygon.getByRole("alert");
+
+    await writeFile(mode, "captured-proof-import");
+    const importLink = new URL(link);
+    importLink.searchParams.delete("receipt");
+    expect((await page.goto(importLink.href))?.status()).toBe(200);
+    const importAlert = page.getByRole("region", { name: "Import a market pair" }).getByRole("alert");
+    await expect(importAlert).toContainText("The Polymarket catalog is temporarily unavailable. Try again in 12 seconds.", { timeout: 1_000 });
+    await expect(importAlert.getByRole("link", { name: "Retry market import" })).toHaveAttribute("href", `${importLink.pathname}${importLink.search}`);
+
+    for (const [phase, message, delay] of [
+      ["partial", "The finalized Polymarket payout is temporarily unavailable.", "1 second"],
+      ["finality", "The Polymarket payout has not reached finalized commitment.", "61 seconds"],
+      ["rate-limit", "Polygon evidence is temporarily unavailable from the public RPC endpoints.", "61 seconds"],
+    ]) {
+      await writeFile(mode, `captured-proof-${phase}`);
+      expect((await page.goto(link.href))?.status()).toBe(200);
+      await expect(window).toContainText("Awaiting proof");
+      await expect(jupiter.getByText("Matches finalized payout")).toBeVisible();
+      await expect(window.getByRole("link", { name: /Open receipt JSON/ })).toHaveCount(0);
+      await expect(alert).toContainText(message);
+      await expect(alert).toContainText(`Try again in ${delay}.`, { timeout: 1_000 });
+      expect((await alert.innerText()).match(/Try again in /g)).toHaveLength(1);
+    }
+
+    await writeFile(mode, "captured-proof-healthy");
+    const retry = window.getByRole("link", { name: /Refresh finalized proofs/ });
+    await expect(retry).toHaveAttribute("href", `${link.pathname}${link.search}`);
+    const [recovered] = await Promise.all([page.waitForNavigation(), retry.click()]);
+    expect(recovered?.status()).toBe(200);
+    await expect(window).toContainText("Payouts verified");
+    await expect(alert).toHaveCount(0);
+    await expect(polygon.getByText("Matches finalized payout")).toBeVisible();
+    for (const { label, url } of [...capture.receipt.jupiter.proofs, ...capture.receipt.polymarket.proofs]) {
+      await expect(page.getByRole("link", { name: new RegExp(label) })).toHaveAttribute("href", url);
+    }
+    const json = await request.get(jsonUrl.href);
+    expect(json.status()).toBe(200);
+    expect(await json.json()).toEqual(capture.receipt);
+  });
 });
 
 test.describe("market closing during import", () => {

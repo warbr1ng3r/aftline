@@ -103,6 +103,12 @@ function signedUsd(amount: bigint) {
   return `${amount > 0n ? "+" : ""}${usd(amount)}`;
 }
 
+function retryMessage(message: string, retryAfter?: number) {
+  if (!retryAfter) return message;
+  const reason = message.replace(/ Try again in \d+ seconds?\.$/, "");
+  return `${reason} Try again in ${retryAfter} ${retryAfter === 1 ? "second" : "seconds"}.`;
+}
+
 function VenueCard({ id, name, chain, marketUrl, result, closed }: {
   id: string;
   name: string;
@@ -135,7 +141,7 @@ function VenueCard({ id, name, chain, marketUrl, result, closed }: {
       </ul>
     </> : result.message ? <div className={`notice ${result.rejected ? "error" : "subtle"}`} role="alert">
       <strong>{result.rejected ? "Transaction rejected" : "Proof temporarily unavailable"}</strong>
-      <div>{result.message}</div>
+      <div>{retryMessage(result.message, result.retryAfter)}</div>
     </div> : <p className="forecast-note">{closed ? "Waiting for a finalized payout." : "Payout verification begins after the window closes."}</p>}
     <a className="venue-link" href={marketUrl} target="_blank" rel="noreferrer">Open market ↗</a>
   </section>;
@@ -331,7 +337,7 @@ export default async function ComparePage({ searchParams }: {
         <button className="primary" type="submit">Find matching market</button>
       </form>
       {error && <div className="notice error" role="alert">
-        {error}{" "}{canRetry && <>
+        {retryMessage(error, importRetryAfter)}{" "}{canRetry && <>
           <RetryImport href={shareUrl(link, { reverse, recheck, jupiter, polymarket, receipt: sharedReceipt?.token })}
             retryAfter={importRetryAfter} />{" · "}
         </>}<Link href="/compare">Open verified example ↗</Link>
