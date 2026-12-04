@@ -561,6 +561,7 @@ test("finds a compacted candidate only for an exact closed Polymarket window", a
   let compactedIndexes: [string[] | number, string[] | number] = [[market], [market]];
   let fullFailure: number | undefined = 73;
   let value = closedMarket.value;
+  let catalogRateLimited = false;
   const lookups: number[] = [];
   let accountReads = 0;
   t.mock.method(Date, "now", () => now);
@@ -568,6 +569,7 @@ test("finds a compacted candidate only for an exact closed Polymarket window", a
     const { hostname, pathname } = new URL(String(input));
     if (hostname === "gamma-api.polymarket.com") {
       assert.equal(pathname, `/markets/slug/${slug}`);
+      if (catalogRateLimited) return new Response(null, { status: 429, headers: { "Retry-After": "29" } });
       return Response.json({ slug, conditionId, eventStartTime: "2026-12-03T08:30:00Z", endDate: "2026-12-03T08:45:00Z",
         resolutionSource: "https://data.chain.link/streams/btc-usd-twap-60s-streams", outcomes: ["Up", "Down"] });
     }
@@ -602,6 +604,19 @@ test("finds a compacted candidate only for an exact closed Polymarket window", a
     jupiter: { market, compacted: true, indexRetryAt: now + 73_000 }, polymarket: { condition: conditionId, slug } });
   assert.deepEqual(lookups, [676, 676, 35, 35]);
   assert.equal(accountReads, 1);
+
+  lookups.length = 0;
+  accountReads = 0;
+  const canonical = `https://jup.ag/prediction/BISON-${market}`;
+  assert.deepEqual((await importForecastPair(canonical)).jupiter, { market, compacted: true });
+  assert.equal(accountReads, 1);
+  assert.deepEqual(lookups, []);
+  catalogRateLimited = true;
+  await assert.rejects(importForecastPair(canonical), error =>
+    error instanceof PolymarketCatalogUnavailable && error.compacted === true && error.opensAt === opensAt && error.retryAfter === 29);
+  assert.equal(accountReads, 2);
+  assert.deepEqual(lookups, []);
+  catalogRateLimited = false;
 
   compactedIndexes = [[market], [otherMarket]];
   accountReads = 0;

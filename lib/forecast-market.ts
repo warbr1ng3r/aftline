@@ -30,14 +30,16 @@ export type ForecastPair = {
 
 export class PolymarketCatalogUnavailable extends ReviewError {
   readonly condition?: string;
+  readonly compacted?: true;
 
   constructor(public readonly opensAt: number, {
-    condition, listingMissing = false, retryAfter,
-  }: { condition?: string; listingMissing?: boolean; retryAfter?: number } = {}) {
+    condition, listingMissing = false, retryAfter, compacted,
+  }: { condition?: string; listingMissing?: boolean; retryAfter?: number; compacted?: true } = {}) {
     super(listingMissing ? missingMarketStatus(opensAt) : 503, listingMissing
       ? "Polymarket has no BTC 15-minute market for this exact window yet."
       : "The Polymarket catalog is temporarily unavailable.", retryAfter);
     this.condition = condition;
+    this.compacted = compacted;
   }
 }
 
@@ -306,15 +308,15 @@ async function findJupiterMarket(opensAt: number): Promise<ForecastPair["jupiter
   throw new ReviewError(missingMarketStatus(opensAt), "Jupiter Forecast has no finalized BTC 15-minute market for this window yet.");
 }
 
-async function readPolymarket(opensAt: number) {
+async function readPolymarket(opensAt: number, compacted?: true) {
   const slug = `btc-updown-15m-${opensAt}`;
   const response = await fetch(`https://gamma-api.polymarket.com/markets/slug/${slug}`, {
     cache: "no-store", signal: AbortSignal.timeout(8_000),
   }).catch(() => null);
-  if (response?.status === 404) throw new PolymarketCatalogUnavailable(opensAt, { listingMissing: true });
+  if (response?.status === 404) throw new PolymarketCatalogUnavailable(opensAt, { listingMissing: true, compacted });
   if (!response?.ok) {
     const retryAfter = response?.status === 429 ? retryAfterSeconds(response.headers.get("Retry-After")) : undefined;
-    throw new PolymarketCatalogUnavailable(opensAt, { retryAfter });
+    throw new PolymarketCatalogUnavailable(opensAt, { retryAfter, compacted });
   }
   const { slug: catalogSlug, conditionId, eventStartTime, endDate, resolutionSource, outcomes } =
     (await response.json().catch(() => null) as {
@@ -341,7 +343,7 @@ async function readPolymarket(opensAt: number) {
   requireProof(checks.every(([value, matches]) => typeof value !== "string" || matches) && (!readableOutcomes || exactOutcomes),
   "The Polymarket contract could not be matched by exact window, outcome order, and published BTC TWAP rule.");
   if (condition === undefined || !exactOutcomes || checks.some(([value]) => typeof value !== "string")) {
-    throw new PolymarketCatalogUnavailable(opensAt, { condition });
+    throw new PolymarketCatalogUnavailable(opensAt, { condition, compacted });
   }
   return { condition, slug };
 }
@@ -349,8 +351,11 @@ async function readPolymarket(opensAt: number) {
 export async function importForecastPair(link: string): Promise<ForecastPair> {
   const input = parseForecastLink(link);
   if ("market" in input) {
-    const { opensAt, closesAt } = await readJupiterMarket(input.market);
-    return { opensAt, closesAt, jupiter: { market: input.market }, polymarket: await readPolymarket(opensAt) };
+    const account = await readJupiterMarket(input.market);
+    const { opensAt, closesAt } = account;
+    const jupiter: ForecastPair["jupiter"] = "compactedSlot" in account
+      ? { market: input.market, compacted: true } : { market: input.market };
+    return { opensAt, closesAt, jupiter, polymarket: await readPolymarket(opensAt, jupiter.compacted) };
   }
   const { opensAt } = input;
   const [jupiter, polymarket] = await Promise.all([findJupiterMarket(opensAt), readPolymarket(opensAt)]);

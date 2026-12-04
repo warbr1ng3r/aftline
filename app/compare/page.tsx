@@ -246,7 +246,10 @@ export default async function ComparePage({ searchParams }: {
         "This transaction belongs to a different Polymarket condition.");
       if (query.polymarket === undefined) recoveredPolymarket = evidence ? { evidence } :
         { message: "The finalized Polymarket payout is temporarily unavailable.", retryAfter };
-      return { opensAt, closesAt, jupiter: { market: input.market }, polymarket };
+      const jupiter: ForecastPair["jupiter"] = failure.compacted ? { market: input.market, compacted: true,
+        ...(failure.retryAfter === undefined ? {} : { indexRetryAt: Date.now() + failure.retryAfter * 1_000 }),
+      } : { market: input.market };
+      return { opensAt, closesAt, jupiter, polymarket };
     });
     if (candidate.jupiter.compacted) recoveredJupiter = await verifyCompactedImport(candidate, sharedReceipt);
     pair = candidate;
