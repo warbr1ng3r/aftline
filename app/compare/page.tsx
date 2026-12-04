@@ -174,10 +174,8 @@ export default async function ComparePage({ searchParams }: {
     sharedReceipt = readSharedReceipt(query.receipt);
     if (sharedReceipt && !link) throw new ReviewError(400, "Shared receipt rejected. Its market link is missing.");
     const input = link === undefined ? { market: reference.pair.jupiter.market } : parseForecastLink(link);
-    if (recheck || link === undefined) {
-      journalEntry = journal.find(entry => "market" in input
-        ? entry.jupiter.market === input.market : entry.opensAt === input.opensAt);
-    }
+    journalEntry = journal.find(entry => (recheck || link === undefined || now >= entry.opensAt + 900) &&
+      ("market" in input ? entry.jupiter.market === input.market : entry.opensAt === input.opensAt));
     pair = link === undefined ? reference.pair : journalEntry ? {
       opensAt: journalEntry.opensAt,
       closesAt: journalEntry.opensAt + 900,

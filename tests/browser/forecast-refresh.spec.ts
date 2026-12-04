@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -274,6 +274,55 @@ test("keeps copy-button focus and clears obsolete feedback when the receipt is v
   await page.clock.runFor(64);
   await expect(positions.getByRole("button", { name: "Link copied" })).toBeVisible();
   await expect(positions.getByRole("textbox", { name: "Copy this comparison URL" })).toHaveCount(0);
+});
+
+test("imports both links for a verified journal window with market and history indexes offline", async ({ page, settlementServer }) => {
+  const { base, outage } = settlementServer;
+  const lookups = `${outage}.lookups`;
+  await writeFile(lookups, "");
+  await writeFile(`${outage}.indexes`, "");
+  await rm(outage);
+  const archived = windows.find(window => window.opensAt === 1796297400)!;
+  const jupiterLink = `https://jup.ag/prediction/BISON-${archived.jupiter.market}`;
+  const polymarketLink = (opensAt: number) => `https://polymarket.com/event/btc-updown-15m-${opensAt}`;
+  const compare = (params: Record<string, string>) => `${base}/compare?${new URLSearchParams(params)}`;
+  const matchedWindow = page.getByRole("region", { name: "Matched UTC window" });
+  await page.goto(`${base}/compare`);
+  for (const market of [jupiterLink, polymarketLink(archived.opensAt)]) {
+    await page.getByLabel("Market link").fill(market);
+    await page.getByRole("button", { name: "Find matching market" }).click();
+    await expect(page).toHaveURL(compare({ market }));
+    await expect(matchedWindow).toContainText("11:30–11:45");
+    await expect(matchedWindow).toContainText("Payouts verified");
+    await expect(page.getByText("Matches finalized payout", { exact: true })).toHaveCount(2);
+    await expect(page.getByTestId("combined-payout")).toContainText("Jupiter UP and Polymarket DOWN would both pay zero");
+    await expect(page.getByRole("link", { name: /Closing price and outcome transaction/ })).toHaveAttribute("href",
+      `https://explorer.solana.com/tx/${archived.jupiter.settlementTransaction}`);
+    await expect(page.getByRole("link", { name: /Payout transaction/ })).toHaveAttribute("href",
+      `https://polygonscan.com/tx/${archived.polymarket.settlementTransaction}`);
+  }
+
+  await page.goto(compare({ market: jupiterLink, polymarket: windows[0].polymarket.settlementTransaction }));
+  await expect(page.getByRole("region", { name: "Polymarket" }).getByRole("alert"))
+    .toContainText("This transaction belongs to a different Polymarket condition.");
+  await expect(matchedWindow).toContainText("Proof rejected");
+
+  await page.goto(compare({ market: polymarketLink(archived.opensAt + 1) }));
+  await expect(page.getByText("The Polymarket link does not start on a UTC quarter hour.")).toBeVisible();
+  await expect(matchedWindow).toHaveCount(0);
+
+  await page.goto(compare({ market: `${jupiterLink}?market=${windows[0].jupiter.market}` }));
+  await expect(page.getByText("Paste a Jupiter Forecast market link or an international Polymarket BTC 15-minute link.")).toBeVisible();
+  await expect(matchedWindow).toHaveCount(0);
+  expect(await readFile(lookups, "utf8")).toBe("");
+
+  // The fixture clock is near 16:30 UTC, before the last journal window closes.
+  for (const opensAt of [windows[0].opensAt - 900, windows.at(-1)!.opensAt]) {
+    await page.goto(compare({ market: polymarketLink(opensAt) }));
+    await expect(page.getByRole("alert").filter({ hasText: "temporarily unavailable" })).toBeVisible();
+    await expect(matchedWindow).toHaveCount(0);
+    expect(await readFile(lookups, "utf8")).toContain(`gamma-api.polymarket.com/markets/slug/btc-updown-15m-${opensAt}`);
+  }
 });
 
 test("rechecks a journal window through finalized records while market and history indexes are unavailable", async ({ page, settlementServer }) => {

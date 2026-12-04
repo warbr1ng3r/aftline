@@ -1,4 +1,4 @@
-const { existsSync } = require("node:fs");
+const { appendFileSync, existsSync } = require("node:fs");
 
 const outageFile = process.env.AFTLINE_TEST_OUTAGE_FILE;
 const polygonHosts = ["polygon.drpc.org", "polygon-bor-rpc.publicnode.com"];
@@ -18,7 +18,7 @@ Date.now = () => now() + shift;
 
 const fetchFromNetwork = globalThis.fetch;
 globalThis.fetch = async (input, options) => {
-  const { hostname } = new URL(input.url ?? input);
+  const { hostname, pathname } = new URL(input.url ?? input);
   if (existsSync(outageFile) && rpcHosts.has(hostname)) {
     throw new TypeError("Simulated settlement RPC outage");
   }
@@ -26,9 +26,13 @@ globalThis.fetch = async (input, options) => {
     throw new TypeError("Simulated Polygon settlement RPC outage");
   }
   if (existsSync(`${outageFile}.indexes`)) {
-    if (catalogHosts.has(hostname)) throw new TypeError("Simulated market catalog outage");
-    if (rpcHosts.has(hostname) && typeof options?.body === "string" &&
-        discoveryMethods.has(JSON.parse(options.body).method)) {
+    if (catalogHosts.has(hostname)) {
+      appendFileSync(`${outageFile}.lookups`, `${hostname}${pathname}\n`);
+      throw new TypeError("Simulated market catalog outage");
+    }
+    const method = rpcHosts.has(hostname) && typeof options?.body === "string" ? JSON.parse(options.body).method : undefined;
+    if (discoveryMethods.has(method)) {
+      appendFileSync(`${outageFile}.lookups`, `${method}\n`);
       throw new TypeError("Simulated transaction discovery outage");
     }
   }
