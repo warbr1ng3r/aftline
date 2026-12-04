@@ -3,7 +3,9 @@ const { readFileSync } = require("node:fs");
 const modeFile = process.env.AFTLINE_TEST_PINNED_CATALOG_MODE_FILE;
 const checkout = globalThis.fetch;
 const actualClock = Date.now;
-const slug = "btc-updown-15m-1796358600";
+const opensAt = 1796358600;
+const closesAt = opensAt + 900;
+const slug = `btc-updown-15m-${opensAt}`;
 const condition = "0x01c20675ce6dc2883d27085e44ffa8966b000000000000000000000000000000";
 const payout = "0x08a31067eb64de205fefdbae9069c64c1112bf405ec69edf9daf17692d2149cc";
 const polygonHosts = new Set(["polygon.drpc.org", "polygon-bor-rpc.publicnode.com"]);
@@ -13,7 +15,13 @@ const polygonBinary = "0x1000008dd9001b968442c1000017eae6e0da00ba";
 const payoutTopic = "0xe560c1a2847d4cf2e66de11fe592605556989449f38cc3ab96e2e287daa68caa";
 
 const readMode = () => readFileSync(modeFile, "utf8");
-Date.now = () => ["before-close", "missing-before-close"].includes(readMode()) ? 1796358660 * 1_000 : actualClock();
+let catalogReturned = false;
+Date.now = () => {
+  const mode = readMode();
+  if (mode === "closing-during-import") return (closesAt + (catalogReturned ? 1 : -1)) * 1_000;
+  if (mode === "before-close" || mode === "missing-before-close") return (opensAt + 60) * 1_000;
+  return actualClock();
+};
 
 globalThis.fetch = async (input, options) => {
   const { hostname, pathname } = new URL(input.url ?? input);
@@ -24,13 +32,17 @@ globalThis.fetch = async (input, options) => {
   }
   if (hostname === "gamma-api.polymarket.com") {
     if (mode === "healthy") return checkout(input, options);
-    const catalogAvailable = mode === "payout-unavailable-healthy-catalog";
+    const catalogAvailable = mode === "payout-unavailable-healthy-catalog" || mode === "closing-during-import";
     if (mode === "missing" || mode === "missing-before-close") return new Response(null, { status: 404 });
     if (mode === "truncated") {
       return new Response('{"slug":', { headers: { "content-type": "application/json" } });
     }
     if ((catalogAvailable || ["conflict", "corrupt", "mixed-conflict", "foreign-condition", "payout-unavailable-foreign-condition"].includes(mode)) &&
         pathname === `/markets/slug/${slug}`) {
+      if (mode === "closing-during-import") {
+        await new Promise(resolve => setTimeout(resolve, 25));
+        catalogReturned = true;
+      }
       const wrongTime = mode === "conflict" || mode === "mixed-conflict";
       return Response.json({
         slug, conditionId: mode.endsWith("foreign-condition") ? `0x${"a".repeat(64)}` : condition,

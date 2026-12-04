@@ -276,6 +276,26 @@ test("serves only verified pinned settlements as JSON through RPC and catalog ou
   }
 });
 
+test.describe("market closing during import", () => {
+  test.use({ javaScriptEnabled: false });
+
+  test("verifies both finalized payouts on the first response", async ({ page, pinnedServer }) => {
+    const { base, mode } = pinnedServer;
+    await writeFile(mode, "closing-during-import");
+    const url = `${base}/compare?${new URLSearchParams({ market, receipt, side: "UP" })}`;
+    expect((await page.goto(url))?.status()).toBe(200);
+
+    const window = page.getByRole("region", { name: "Matched UTC window" });
+    await expect(window).toContainText("04:30–04:45");
+    await expect(window).toContainText("Window closed");
+    await expect(window).toContainText("Payouts verified");
+    await expect(page.getByText("Matches finalized payout", { exact: true })).toHaveCount(2);
+    await expect(page.getByRole("button", { name: "Jupiter UP" })).toHaveAttribute("aria-pressed", "true");
+    const json = await window.getByRole("link", { name: /Open receipt JSON/ }).getAttribute("href");
+    expect(new URL(json!, base).searchParams.get("receipt")).toBe(receipt);
+  });
+});
+
 test("verifies a pinned settlement from real chain records with the catalog offline", async ({ page, pinnedServer }) => {
   const { base, mode } = pinnedServer;
   const link = (query: Record<string, string>) => `${base}/compare?${new URLSearchParams(query)}`;

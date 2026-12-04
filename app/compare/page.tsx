@@ -180,8 +180,10 @@ export default async function ComparePage({ searchParams }: {
   }>;
 }) {
   const query = await searchParams;
-  const now = Math.floor(Date.now() / 1_000);
-  if (query.live === "1") redirect(shareUrl(`https://polymarket.com/event/btc-updown-15m-${now - now % 900}`));
+  const importStartedAt = Math.floor(Date.now() / 1_000);
+  if (query.live === "1") {
+    redirect(shareUrl(`https://polymarket.com/event/btc-updown-15m-${importStartedAt - importStartedAt % 900}`));
+  }
   const link = typeof query.market === "string" ? query.market.trim().slice(0, 360) : undefined;
   const reverse = query.market === undefined && query.example === "reverse";
   const reference = reverse ? reverseForecastReference : forecastReference;
@@ -200,7 +202,7 @@ export default async function ComparePage({ searchParams }: {
     sharedReceipt = readSharedReceipt(query.receipt);
     if (sharedReceipt && !link) throw new ReviewError(400, "Shared receipt rejected. Its market link is missing.");
     const input = link === undefined ? { market: reference.pair.jupiter.market } : parseForecastLink(link);
-    journalEntry = journal.find(entry => (recheck || link === undefined || now >= entry.opensAt + 900) &&
+    journalEntry = journal.find(entry => (recheck || link === undefined || importStartedAt >= entry.opensAt + 900) &&
       ("market" in input ? entry.jupiter.market === input.market : entry.opensAt === input.opensAt));
     pair = link === undefined ? reference.pair : journalEntry ? {
       opensAt: journalEntry.opensAt,
@@ -212,7 +214,7 @@ export default async function ComparePage({ searchParams }: {
           link !== `https://jup.ag/prediction/BISON-${input.market}`) throw failure;
       const { opensAt } = failure;
       const closesAt = opensAt + 900;
-      if (now < closesAt) throw failure;
+      if (importStartedAt < closesAt) throw failure;
       const { polymarket, evidence } = await replayPinnedPolymarketForCompare(
         { opensAt, closesAt }, sharedReceipt.payout, sharedReceipt.report);
       requireProof(failure.condition === undefined || failure.condition === polymarket.condition,
@@ -226,6 +228,7 @@ export default async function ComparePage({ searchParams }: {
     canRetry = !(failure instanceof ReviewError) || failure.status >= 500;
   }
   const scope = pair;
+  const now = Math.floor(Date.now() / 1_000);
   const closed = scope !== undefined && now >= scope.closesAt;
   const testing = query.jupiter !== undefined || query.polymarket !== undefined;
   const knownPayout = sharedReceipt?.payout ?? (link === undefined ? reference.polygonPayout : journalEntry?.polymarket.settlementTransaction);
