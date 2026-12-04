@@ -126,6 +126,14 @@ globalThis.fetch = async (input, options) => {
       return Response.json({ jsonrpc: "2.0", id, result: { context: { slot: 1 }, value: snapshot } });
     }
     if (method === "eth_call" && params[0].data === `0x310e8bae${condition.slice(2)}`) {
+      if (mode?.startsWith("live-share-rule-overlap-")) {
+        appendFileSync(`${publishedFile}.rule-overlap-reads`, `${mode} ${hostname}\n`);
+        await new Promise(resolve => setTimeout(resolve, 150));
+        if (mode === "live-share-rule-overlap-rate-limited") {
+          const retryAfter = hostname === "polygon.drpc.org" ? "23" : "37";
+          return new Response(null, { status: 429, headers: { "Retry-After": retryAfter } });
+        }
+      }
       if (mode === "rule-unreachable") throw new TypeError("Simulated Polygon transport outage");
       if (mode === "rule-throttled") return new Response(null, { status: 429, headers: { "Retry-After": "24" } });
       return Response.json({ jsonrpc: "2.0", id, result: polygonWindow(mode === "rule-mismatched" ? opening - 900 : opening) });

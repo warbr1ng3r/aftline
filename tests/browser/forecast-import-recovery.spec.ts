@@ -126,6 +126,39 @@ test("shares a cold live import across requests and retries after a rate limit",
     ["Gamma", "getAccountInfo", "getProgramAccounts"].map(method => `${mode} ${method}`)).sort());
 });
 
+test("shares a pending live rule read and verifies it again after success or rate limiting", async ({ request, importServer }) => {
+  const { base, published } = importServer;
+  const healthy = "live-share-rule-overlap-healthy";
+  const limited = "live-share-rule-overlap-rate-limited";
+  await writeFile(published, healthy);
+  const live = await request.get(`${base}/compare?live=1`, { maxRedirects: 0 });
+  expect(live.status()).toBe(307);
+  const url = new URL(live.headers().location, base);
+  const getPages = (count: number) => Promise.all(Array.from({ length: count }, async () => {
+    const response = await request.get(url.href);
+    expect(response.ok()).toBe(true);
+    const html = await response.text();
+    expect(html).not.toContain("Open receipt JSON");
+    return html;
+  }));
+
+  for (const html of await getPages(6)) expect(html).toContain("Both windows confirmed on-chain.");
+  expect((await getPages(1))[0]).toContain("Both windows confirmed on-chain.");
+  await writeFile(published, limited);
+  for (const html of await getPages(6)) {
+    expect(html).toContain("Try again in 37 seconds.");
+    expect(html).not.toContain("Both windows confirmed on-chain.");
+  }
+  await writeFile(published, healthy);
+  expect((await getPages(1))[0]).toContain("Both windows confirmed on-chain.");
+  const reads = (await readFile(`${published}.rule-overlap-reads`, "utf8")).trim().split("\n");
+  expect(reads).toEqual([
+    `${healthy} polygon.drpc.org`, `${healthy} polygon.drpc.org`,
+    `${limited} polygon.drpc.org`, `${limited} polygon-bor-rpc.publicnode.com`,
+    `${healthy} polygon.drpc.org`,
+  ]);
+});
+
 test("reuses an archived match without reusing its payout proofs during discovery loss", async ({ browser, importServer }) => {
   const { base, published } = importServer;
   const { jupiter, polymarket } = archive.receipt;
