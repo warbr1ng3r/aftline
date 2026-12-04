@@ -139,7 +139,10 @@ export async function readJupiterMarket(market: Address, { minContextSlot, prefe
     if (!account || (minContextSlot !== undefined && (typeof context?.slot !== "bigint" || context.slot < minContextSlot))) {
       throw new ReviewError(503, "The market is not available at finalized commitment.");
     }
-    requireProof(account.owner === forecastIssuer && !account.executable, "The address is not a Jupiter Forecast market.");
+    const { owner, executable } = account;
+    const readableOwner = typeof owner === "string" && isAddress(owner);
+    requireProof((!readableOwner || owner === forecastIssuer) && executable !== true,
+      "The address is not a Jupiter Forecast market.");
     const encoded = Array.isArray(account.data) && account.data[1] === "base64" ? account.data[0] : undefined;
     const data = typeof encoded === "string" ? Buffer.from(encoded, "base64") : undefined;
     if (!data || data.toString("base64") !== encoded) {
@@ -163,7 +166,7 @@ export async function readJupiterMarket(market: Address, { minContextSlot, prefe
         opensAt <= 4_102_444_800 && opensAt % 900 === 0) &&
       (closesAt === undefined || opensAt !== undefined && Number.isSafeInteger(closesAt) && closesAt === opensAt + 900),
     "This Jupiter Forecast market does not use an exact BTC 15-minute window.");
-    if (incomplete || opensAt === undefined || closesAt === undefined) {
+    if (!readableOwner || executable !== false || incomplete || opensAt === undefined || closesAt === undefined) {
       throw new ReviewError(503, "The finalized Jupiter account data is incomplete.");
     }
     return {

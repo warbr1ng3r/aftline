@@ -4,6 +4,7 @@ import { address } from "@solana/kit";
 import { forecastIssuer, importForecastPair, parseForecastLink, PolymarketCatalogUnavailable, readJupiterMarket, spotFeed } from "../lib/forecast-market";
 import { responseError } from "../lib/http";
 import { ReviewError } from "../lib/review-error";
+import capturedReceipt from "./fixtures/forecast-receipt-concurrency.json" with { type: "json" };
 
 const market = "4cSdaNzQtg8Dmf1BHypZr75TN33QhyEgPUzTJMqcQQ2w";
 const otherMarket = "Dh5J4WwvwoS9qDsG5Jed2stCPuffYccj3YvLqSEgVcr";
@@ -181,6 +182,73 @@ test("retries unreadable finalized Jupiter accounts and rejects supported-layout
     assert.deepEqual(await readMarket(), baseline);
     assert.deepEqual(reads, [primary, alternate]);
   }
+});
+
+test("requires explicit finalized Jupiter account owner and executability metadata", async t => {
+  const primary = "solana-rpc.publicnode.com";
+  const alternate = "api.mainnet-beta.solana.com";
+  const archived = capturedReceipt.captured.find(record =>
+    record.method === "getAccountInfo" && record.param === "3fQKpYTCoR8rQArF9fNYdoUxUw6ZZaE8PhPTD9yh3CA6");
+  assert(archived && typeof archived.param === "string" && archived.result && typeof archived.result === "object" &&
+    "value" in archived.result && "context" in archived.result);
+  const marketId = address(archived.param);
+  const { context, value } = archived.result;
+  assert(context && value && value.owner === forecastIssuer && value.executable === false);
+  let first: unknown = value;
+  let second: unknown = value;
+  let firstSlot = context.slot;
+  const reads: string[] = [];
+
+  t.mock.method(globalThis, "fetch", async (input: unknown, init?: RequestInit) => {
+    const host = new URL(String(input)).hostname;
+    reads.push(host);
+    const { id, method, params } = JSON.parse(String(init?.body));
+    assert.equal(method, "getAccountInfo");
+    assert.equal(params[0], marketId);
+    assert.equal(params[1].commitment ?? "finalized", "finalized");
+    assert.equal(Number(params[1].minContextSlot), context.slot);
+    const result = host === primary ? { context: { ...context, slot: firstSlot }, value: first } :
+      { context, value: second };
+    return Response.json({ jsonrpc: "2.0", id, result });
+  });
+
+  const load = () => readJupiterMarket(marketId, { minContextSlot: BigInt(context.slot) });
+  const verified = await load();
+  assert.equal(verified.opensAt, 1796365800);
+  assert.deepEqual(reads, [primary]);
+  for (const damaged of [
+    { owner: undefined }, { owner: "not-an-address" }, { owner: null },
+    { executable: undefined }, { executable: "false" }, { executable: null },
+  ]) {
+    first = { ...value, ...damaged };
+    reads.length = 0;
+    assert.deepEqual(await load(), verified);
+    assert.deepEqual(reads, [primary, alternate]);
+  }
+  second = first;
+  await assert.rejects(load(), { status: 503 });
+  second = value;
+
+  for (const conflict of [
+    { owner: "11111111111111111111111111111111", executable: undefined },
+    { owner: undefined, executable: true },
+    ...[0, 8, 22, 62].map(offset => {
+      const wrong = Buffer.from(value.data[0], "base64");
+      wrong[offset] ^= 1;
+      return { data: [wrong.toString("base64"), "base64"], executable: undefined };
+    }),
+  ]) {
+    first = { ...value, ...conflict };
+    reads.length = 0;
+    await assert.rejects(load(), { status: 422 });
+    assert.deepEqual(reads, [primary]);
+  }
+
+  first = value;
+  firstSlot = context.slot - 1;
+  reads.length = 0;
+  assert.deepEqual(await load(), verified);
+  assert.deepEqual(reads, [primary, alternate]);
 });
 
 test("keeps retrying for a missing market near its window and stops for archived pairs", async t => {
