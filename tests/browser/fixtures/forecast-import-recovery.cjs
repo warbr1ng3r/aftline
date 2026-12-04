@@ -59,7 +59,7 @@ function archiveResponse(url, options, mode) {
     eventStartTime: new Date(archiveWindow.opensAt * 1_000).toISOString(),
     endDate: new Date(archiveWindow.closesAt * 1_000).toISOString(), resolutionSource: source, outcomes: '["Up","Down"]',
   };
-  const discoveryAvailable = mode === "archive-healthy" || mode === "archive-id-wrong-condition";
+  const discoveryAvailable = ["archive-healthy", "archive-id-throttled", "archive-id-wrong-condition"].includes(mode);
   if (url.hostname === "gamma-api.polymarket.com" && url.pathname === `/markets/${archivedMarketId}`) {
     appendFileSync(reads, `${mode} Gamma ID\n`);
     if (mode === "archive-id-throttled") return new Response(null, { status: 429, headers: { "Retry-After": "37" } });

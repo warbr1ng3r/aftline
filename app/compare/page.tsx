@@ -184,6 +184,7 @@ function shareUrl(link?: string, options: {
   jupiter?: string;
   polymarket?: string;
   receipt?: string;
+  side?: "UP" | "DOWN";
 } = {}) {
   const params = new URLSearchParams();
   if (link) params.set("market", link);
@@ -192,6 +193,7 @@ function shareUrl(link?: string, options: {
   if (options.jupiter !== undefined) params.set("jupiter", options.jupiter);
   if (options.polymarket !== undefined) params.set("polymarket", options.polymarket);
   if (options.receipt) params.set("receipt", options.receipt);
+  if (options.side) params.set("side", options.side);
   return params.size ? `/compare?${params}` : "/compare";
 }
 
@@ -228,6 +230,7 @@ export default async function ComparePage({ searchParams }: {
   const polymarket = Array.isArray(query.polymarket) ? "" : query.polymarket?.trim().slice(0, 80);
   const recheck = query.recheck === "1";
   let importUrl: string | undefined;
+  let canonicalIdLink: string | undefined;
   let pair: ForecastPair | undefined;
   let recoveredJupiter: Evidence | undefined;
   let recoveredPolymarket: Status | undefined;
@@ -272,6 +275,7 @@ export default async function ComparePage({ searchParams }: {
       "This Polymarket ID does not match the condition listed for this BTC window.");
     if (candidate.jupiter.compacted) recoveredJupiter = await verifyCompactedImport(candidate, sharedReceipt);
     pair = candidate;
+    if (marketById) canonicalIdLink = importUrl;
   } catch (failure) {
     error = failure instanceof ReviewError ? failure.message : "The market pair could not be loaded. Try again shortly.";
     canRetry = !(failure instanceof ReviewError) || failure.status >= 500;
@@ -285,6 +289,7 @@ export default async function ComparePage({ searchParams }: {
       }
     }
   }
+  if (canonicalIdLink) redirect(shareUrl(canonicalIdLink, { recheck, jupiter, polymarket, receipt: sharedReceipt?.token, side }));
   const scope = pair;
   const testing = query.jupiter !== undefined || query.polymarket !== undefined;
   const knownPayout = sharedReceipt?.payout ?? (link === undefined ? reference.polygonPayout : journalEntry?.polymarket.settlementTransaction);

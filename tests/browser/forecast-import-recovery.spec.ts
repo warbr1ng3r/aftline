@@ -280,7 +280,9 @@ test("reuses an archived match without reusing its payout proofs during discover
 test("imports the recorded Gamma market ID and retries the same native URL", async ({ browser, importServer }) => {
   const { base, published } = importServer;
   const market = "https://gamma-api.polymarket.com/markets/7554256";
+  const canonicalMarket = `https://polymarket.com/event/${archive.receipt.polymarket.slug}`;
   const path = `/compare?${new URLSearchParams({ market })}`;
+  const canonicalPath = `/compare?${new URLSearchParams({ market: canonicalMarket })}`;
   const context = await browser.newContext({ javaScriptEnabled: false, viewport: { width: 320, height: 568 } });
   try {
     const page = await context.newPage();
@@ -298,16 +300,32 @@ test("imports the recorded Gamma market ID and retries the same native URL", asy
 
     await writeFile(published, "archive-healthy");
     await retry.press("Enter");
-    await expect(page).toHaveURL(`${base}${path}`);
+    await expect(page).toHaveURL(`${base}${canonicalPath}`);
     await expect(match).toContainText("06:30–06:45");
     await expect(match).toContainText("Payouts verified");
     await expect(match.getByRole("link", { name: "Open receipt JSON" })).toHaveAttribute("href", archive.path);
+    const gammaIdReads = async () => (await readFile(`${published}.archive-reads`, "utf8")).split("\n")
+      .filter(read => read.endsWith("Gamma ID"));
+    const beforeReload = await gammaIdReads();
+    await writeFile(published, "archive-id-throttled");
+    await page.reload();
+    await expect(match).toContainText("Payouts verified");
+    expect(await gammaIdReads()).toEqual(beforeReload);
     await page.getByText("Check opposing positions", { exact: true }).press("Enter");
     const position = page.getByRole("button", { name: "Jupiter UP", exact: true });
     await expect(position).toBeVisible();
     await position.press("Enter");
     await expect(page.getByRole("link", { name: "Open comparison link" })).toHaveAttribute(
       "href", `${archive.path.replace("/api/forecast/receipt", "/compare")}&side=UP#opposing-positions`);
+
+    const receipt = new URL(archive.path, base).searchParams.get("receipt")!;
+    const [, jupiter, , polymarket] = receipt.split(",");
+    const proofQuery = new URLSearchParams({ market, recheck: "1", jupiter, polymarket, receipt, side: "DOWN" });
+    await writeFile(published, "archive-healthy");
+    await page.goto(`${base}/compare?${proofQuery}#polymarket-proof`);
+    proofQuery.set("market", canonicalMarket);
+    await expect(page).toHaveURL(`${base}/compare?${proofQuery}#polymarket-proof`);
+    await expect(match).toContainText("Payouts verified");
 
     for (const [mode, message] of [
       ["archive-id-wrong-echo", "This Polymarket ID does not match the catalog listing."],
