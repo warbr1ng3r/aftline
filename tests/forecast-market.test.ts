@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { forecastIssuer, importForecastPair, parseForecastLink, PolymarketCatalogUnavailable, spotFeed } from "../lib/forecast-market";
+import { address } from "@solana/kit";
+import { forecastIssuer, importForecastPair, parseForecastLink, PolymarketCatalogUnavailable, readJupiterMarket, spotFeed } from "../lib/forecast-market";
 import { ReviewError } from "../lib/review-error";
 
 const market = "4cSdaNzQtg8Dmf1BHypZr75TN33QhyEgPUzTJMqcQQ2w";
@@ -37,6 +38,78 @@ test("rejects foreign hosts, other series, and off-boundary windows", () => {
   assert.throws(() => parseForecastLink(`https://jup.ag.attacker.invalid/prediction/BISON-${market}`), /supported|international/);
   assert.throws(() => parseForecastLink(`https://polymarket.com/event/${slug.replace("btc", "eth")}`), /outside/);
   assert.throws(() => parseForecastLink("https://polymarket.com/event/btc-updown-15m-1796325301"), /quarter hour/);
+});
+
+test("retries unreadable finalized Jupiter accounts and rejects supported-layout conflicts", async t => {
+  const primary = "solana-rpc.publicnode.com";
+  const alternate = "api.mainnet-beta.solana.com";
+  const healthy = jupiterAccount(opensAt);
+  const bytes = Buffer.from(healthy.data[0], "base64");
+  let first: unknown = healthy;
+  let second: unknown = healthy;
+  let firstSlot: number | undefined = 110;
+  const reads: string[] = [];
+  t.mock.method(globalThis, "fetch", async (input: unknown, init?: RequestInit) => {
+    const host = new URL(String(input)).hostname;
+    reads.push(host);
+    const { id, method, params } = JSON.parse(String(init?.body));
+    assert.equal(method, "getAccountInfo");
+    assert.equal(params[0], market);
+    assert.equal(params[1].encoding, "base64");
+    assert.equal(params[1].commitment ?? "finalized", "finalized");
+    assert.equal(Number(params[1].minContextSlot), 105);
+    const value = host === primary ? first : second;
+    const slot = host === primary ? firstSlot : 110;
+    return Response.json({ jsonrpc: "2.0", id, result: { context: { slot }, value } });
+  });
+
+  const readMarket = () => readJupiterMarket(address(market), { minContextSlot: 105n });
+  const baseline = await readMarket();
+  assert.equal(baseline.opensAt, opensAt);
+  assert.deepEqual(reads, [primary]);
+  const short = bytes.subarray(0, 100).toString("base64");
+  for (const damaged of [
+    { data: ["", "base64"] }, { data: ["!malformed", "base64"] }, { data: [healthy.data[0] + "!", "base64"] },
+    { data: [short, "base64"] }, { data: [short, "base64"], space: undefined },
+  ]) {
+    first = { ...healthy, ...damaged };
+    reads.length = 0;
+    assert.deepEqual(await readMarket(), baseline);
+    assert.deepEqual(reads, [primary, alternate]);
+  }
+  second = first;
+  reads.length = 0;
+  await assert.rejects(readMarket(), { status: 503 });
+  assert.deepEqual(reads, [primary, alternate]);
+  second = healthy;
+
+  for (const conflict of [
+    { owner: "11111111111111111111111111111111", data: ["", "base64"] },
+    { executable: true, data: ["", "base64"] },
+    { space: 100, data: [short, "base64"] },
+    { space: 0, data: ["", "base64"] },
+    ...[0, 8, 9, 22, 62].flatMap(offset => {
+      const wrong = Buffer.from(bytes);
+      wrong[offset] ^= 1;
+      return [
+        { data: [wrong.toString("base64"), "base64"] },
+        { data: [wrong.subarray(0, offset === 9 ? 17 : 100).toString("base64"), "base64"] },
+      ];
+    }),
+  ]) {
+    first = { ...healthy, ...conflict };
+    reads.length = 0;
+    await assert.rejects(readMarket(), { status: 422 });
+    assert.deepEqual(reads, [primary]);
+  }
+
+  first = healthy;
+  for (const tooEarlyOrMissing of [104, undefined]) {
+    firstSlot = tooEarlyOrMissing;
+    reads.length = 0;
+    assert.deepEqual(await readMarket(), baseline);
+    assert.deepEqual(reads, [primary, alternate]);
+  }
 });
 
 test("keeps retrying for a missing market near its window and stops for archived pairs", async t => {
