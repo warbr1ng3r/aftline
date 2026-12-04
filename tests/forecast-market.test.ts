@@ -445,6 +445,47 @@ test("keeps the strongest backoff across concurrent Polymarket URL discovery", a
   assert.deepEqual(await load(), { ...window, jupiter: { market }, polymarket: { condition: polymarket.condition, slug } });
 });
 
+test("keeps a slow Solana backoff when another candidate from the same index is unreadable", async t => {
+  const { window, jupiter, polymarket } = capturedReceipt.receipt;
+  const market = jupiter.market;
+  const account = capturedReceipt.captured.find(record => record.method === "getAccountInfo" && record.param === market);
+  assert(account);
+  let actualAvailable = false;
+  let staleAvailable = false;
+  t.mock.method(Date, "now", () => (window.opensAt + 60) * 1_000);
+  t.mock.method(globalThis, "fetch", async (input: unknown, init?: RequestInit) => {
+    const url = new URL(String(input));
+    if (url.hostname === "gamma-api.polymarket.com") return Response.json({
+      slug: polymarket.slug, conditionId: polymarket.condition,
+      eventStartTime: new Date(window.opensAt * 1_000).toISOString(),
+      endDate: new Date(window.closesAt * 1_000).toISOString(),
+      resolutionSource: "https://data.chain.link/streams/btc-usd-twap-60s-streams", outcomes: ["Up", "Down"],
+    });
+    if (url.hostname === "lite-api.jup.ag") return Response.json({ data: [] });
+    const { id, method, params } = JSON.parse(String(init?.body));
+    const reply = (result: unknown) => Response.json({ jsonrpc: "2.0", id, result });
+    if (method === "getProgramAccounts") return reply(url.hostname === "api.mainnet-beta.solana.com"
+      ? [{ pubkey: otherMarket }, { pubkey: market }] : []);
+    assert.equal(method, "getAccountInfo");
+    if (params[0] === otherMarket) return staleAvailable
+      ? reply({ context: { slot: 1 }, value: jupiterAccount(window.closesAt) })
+      : new Response(null, { status: 503 });
+    assert.equal(params[0], market);
+    if (actualAvailable) return reply(account.result);
+    await setImmediate();
+    return new Response(null, { status: 429, headers: { "Retry-After": "61" } });
+  });
+
+  const load = () => importForecastPair(`https://polymarket.com/event/${polymarket.slug}`);
+  await assert.rejects(load(), { status: 503, retryAfter: 61 });
+
+  actualAvailable = true;
+  await assert.rejects(load(), { status: 503, retryAfter: undefined });
+  staleAvailable = true;
+  assert.deepEqual(await load(), { ...window, jupiter: { market },
+    polymarket: { condition: polymarket.condition, slug: polymarket.slug } });
+});
+
 test("treats an unreadable Gamma success as unavailable and rejects readable market conflicts", async t => {
   const archivedMarket = "3fQKpYTCoR8rQArF9fNYdoUxUw6ZZaE8PhPTD9yh3CA6";
   const archived = capturedReceipt.captured.find(record =>

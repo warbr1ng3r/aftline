@@ -264,14 +264,19 @@ async function findJupiterMarket(opensAt: number): Promise<ForecastPair["jupiter
   for (const findCandidates of sources) {
     try {
       const addresses = [...new Set(await findCandidates())];
+      let incomplete = false;
       const candidates = await Promise.all(addresses.map(market => readJupiterMarket(market)
         .then(account => account.opensAt === opensAt && !("compactedSlot" in account) ? market : null)
         .catch(error => {
           if (error instanceof ReviewError && error.status === 422) return null;
-          throw error;
+          if (error instanceof ReviewError && error.status < 500) throw error;
+          incomplete = true;
+          retryAfter = strongestRpcRetryAfter(retryAfter, error);
+          return null;
         })));
       const matches = candidates.filter(market => market !== null);
       requireProof(matches.length <= 1, "Several Jupiter markets match this window. Import the intended Jupiter market link.");
+      if (incomplete) continue;
       if (matches.length === 1) return { market: matches[0] };
       completed++;
     } catch (error) {
