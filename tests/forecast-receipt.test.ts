@@ -543,6 +543,11 @@ test("tries the other Solana node when a finalized account or market history is 
   const alternate = "api.mainnet-beta.solana.com";
   let state = "settled";
   let openingAtReserve: typeof opening | null = opening;
+  const listed = [...transactions.entries()].reverse().map(([signature, { slot, blockTime }]) => (
+    { signature, slot, blockTime, err: null }
+  ));
+  let primaryHistory: typeof listed = [];
+  let reserveHistory: typeof listed | null = listed;
   const transactionReads: { host: string; signature: string }[] = [];
   const readersOf = (signature: string) => transactionReads
     .filter(read => read.signature === signature).map(read => read.host);
@@ -560,10 +565,11 @@ test("tries the other Solana node when a finalized account or market history is 
     } else if (method === "getSignaturesForAddress") {
       historyReads.push(host);
       assert.equal(params[1].commitment ?? "finalized", "finalized");
-      if (!preferred) assert.equal(Number(params[1].minContextSlot), 12);
-      result = preferred ? [] : [...transactions.entries()].reverse().map(([signature, { slot, blockTime }]) => (
-        { signature, slot, blockTime, err: null }
-      ));
+      assert.equal(Number(params[1].minContextSlot), 12);
+      if (!preferred && reserveHistory === null) {
+        return new Response(null, { status: 429, headers: { "Retry-After": "42" } });
+      }
+      result = preferred ? primaryHistory : reserveHistory;
     } else {
       assert.equal(method, "getTransaction");
       assert.equal(params[1].commitment ?? "finalized", "finalized");
@@ -577,7 +583,7 @@ test("tries the other Solana node when a finalized account or market history is 
   const proof = await replayJupiter(pair);
   assert.equal(proof?.outcome, "UP");
   assert.deepEqual(accountReads, [primary, alternate]);
-  assert.deepEqual(historyReads, accountReads);
+  assert.deepEqual(historyReads, [alternate]);
   assert.deepEqual(readersOf(openingTransaction), [alternate]);
   assert.deepEqual(readersOf(settlementTransaction), [alternate]);
 
@@ -589,8 +595,22 @@ test("tries the other Solana node when a finalized account or market history is 
     assert.deepEqual(readersOf(settlementTransaction), [alternate]);
   }
 
+  openingAtReserve = opening;
+  primaryHistory = listed;
+  const wrongSlot = listed.map(row => row.signature === settlementTransaction ? { ...row, slot: 13 } : row);
+  for (const history of [[], wrongSlot, null]) {
+    reserveHistory = history;
+    historyReads.length = 0;
+    assert.deepEqual(await replayJupiter(pair), proof);
+    assert.deepEqual(historyReads, [alternate, primary]);
+  }
+
+  primaryHistory = [];
+  await assert.rejects(replayJupiter(pair), { status: 503, retryAfter: 42 });
   state = "pending";
+  historyReads.length = 0;
   assert.equal(await replayJupiter(pair), null);
+  assert.deepEqual(historyReads, []);
   state = "offline";
   await assert.rejects(replayJupiter(pair), { status: 503 });
 });

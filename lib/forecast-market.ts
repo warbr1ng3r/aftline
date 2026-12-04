@@ -148,9 +148,12 @@ function isQuarterHour(opensAt: number) {
     opensAt <= 4_102_444_800 && opensAt % 900 === 0;
 }
 
-export async function readJupiterMarket(market: Address, { minContextSlot, preferSettled = false }: {
+export async function readJupiterMarket(market: Address, {
+  minContextSlot, preferSettled = false, onSettledFromReserve,
+}: {
   minContextSlot?: bigint;
   preferSettled?: boolean;
+  onSettledFromReserve?: () => void;
 } = {}) {
   let retryAfter: number | undefined;
   const snapshot = await fromRpc(solanaRpcs, async (rpc): Promise<JupiterMarketSnapshot> => {
@@ -209,11 +212,15 @@ export async function readJupiterMarket(market: Address, { minContextSlot, prefe
     if (!readableOwner || executable !== false || incomplete || opensAt === undefined || closesAt === undefined) {
       throw new ReviewError(503, "The finalized Jupiter account data is incomplete.");
     }
+    const settledSlot = data.readBigUInt64LE(594);
+    if (rpc === mainnetRpc && settledSlot !== 0n && typeof context?.slot === "bigint" && context.slot >= settledSlot) {
+      onSettledFromReserve?.();
+    }
     return {
       market, contextSlot: context?.slot, opensAt, closesAt,
       open: readBigIntLE(data.subarray(70, 86)),
       close: readBigIntLE(data.subarray(86, 102)),
-      settledSlot: data.readBigUInt64LE(594),
+      settledSlot,
       upBps: data.readUInt16LE(592),
     };
   }, "Solana", account => preferSettled && account.settledSlot === 0n);

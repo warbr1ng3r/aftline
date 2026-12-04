@@ -179,7 +179,7 @@ function hasJupiterInstruction(tx: SolanaTransaction, market: string, tag: Uint8
     ix.accounts[1] === market && Buffer.from(base58.encode(ix.data)).subarray(0, 8).equals(tag));
 }
 
-async function findJupiterTransactions(pair: JupiterPair, closeSlot: bigint) {
+async function findJupiterTransactions(pair: JupiterPair, closeSlot: bigint, preferReserve: boolean) {
   const market = pair.jupiter.market;
   const opensAt = BigInt(pair.opensAt);
   const closesAt = BigInt(pair.closesAt);
@@ -221,7 +221,8 @@ async function findJupiterTransactions(pair: JupiterPair, closeSlot: bigint) {
     return { retryAfter };
   }
 
-  return fromRpc(solanaRpcs, async rpc => {
+  const providers = preferReserve ? [solanaRpcs[1], solanaRpcs[0]] : solanaRpcs;
+  return fromRpc(providers, async rpc => {
     const history = await jupiterHistoryThroughOpening(rpc, market, closeSlot, opensAt);
     const recent = history.filter(row => row.err === null);
     const beforeClose = recent.filter(row => row.slot < closeSlot).reverse();
@@ -319,8 +320,12 @@ export async function replayJupiter(pair: JupiterPair, settlement?: string, jour
   if (supplied) oraclePrice(supplied, jupiter.market, closesAt, closeInstruction);
   const settledSnapshot = supplied && snapshot?.market === jupiter.market && snapshot.settledSlot !== 0n &&
     typeof snapshot.contextSlot === "bigint" && snapshot.contextSlot >= supplied.slot;
-  const marketRead = settledSnapshot ? snapshot :
-    readJupiterMarket(jupiter.market, { minContextSlot: supplied?.slot, preferSettled: true });
+  let preferReserveHistory = false;
+  const marketRead = settledSnapshot ? snapshot : readJupiterMarket(jupiter.market, {
+    minContextSlot: supplied?.slot,
+    preferSettled: true,
+    onSettledFromReserve: knownSettlement === undefined ? () => { preferReserveHistory = true; } : undefined,
+  });
   const pinnedOpening = settlement === undefined && journal && supplied
     ? solanaTransaction(journal.openingTransaction, { preferredRpc: supplied.rpc }) : undefined;
   // The account check still takes precedence if the opening read fails first.
@@ -343,7 +348,7 @@ export async function replayJupiter(pair: JupiterPair, settlement?: string, jour
   }
   const transactions = journal && supplied
     ? [await (pinnedOpening ?? solanaTransaction(journal.openingTransaction, { preferredRpc: supplied.rpc })), supplied]
-    : "compactedSlot" in market ? undefined : await findJupiterTransactions(pair, market.settledSlot);
+    : "compactedSlot" in market ? undefined : await findJupiterTransactions(pair, market.settledSlot, preferReserveHistory);
   if (!transactions) throw new ReviewError(503, "Open a receipt with the original Jupiter Forecast transactions for this closed market.");
   const [openTx, detectedClose] = transactions;
   return verifyJupiterReceipt(pair, market, openTx, supplied ?? detectedClose);
