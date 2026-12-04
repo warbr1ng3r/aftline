@@ -68,8 +68,18 @@ export type Receipt = {
 
 type PythProof = Awaited<ReturnType<typeof readPythReceipt>>;
 type PublicProof = Receipt | PythProof;
+const claimReceiptGuidance = "This transaction is a PREDICT winnings claim. Paste the market’s Resolve Market transaction link to verify the settlement.";
+
+export class PredictClaimReceiptError extends ReviewError {
+  constructor(public readonly market: Address) {
+    super(422, claimReceiptGuidance);
+  }
+}
+
 // Route bundles can have distinct ReviewError classes even though they share these reads.
-type ReceiptReadResult = { receipt: PublicProof | null } | { error: Pick<ReviewError, "status" | "message" | "retryAfter"> };
+type ReceiptReadResult = { receipt: PublicProof | null } | {
+  error: Pick<ReviewError, "status" | "message" | "retryAfter"> & { claimMarket?: Address };
+};
 const globalReceiptCache = globalThis as typeof globalThis & {
   settlementVerifiedProofs?: Map<Signature, { receipt: PublicProof; expiresAt: number }>;
   settlementInFlightReceiptResults?: Map<Signature, Promise<ReceiptReadResult>>;
@@ -254,14 +264,16 @@ export async function getReceipt(input: string): Promise<PublicProof | null> {
       const error = devnetRateLimit(failure)?.error ?? failure;
       if (!(error instanceof ReviewError)) throw error;
       const { status, message, retryAfter } = error;
-      return { error: { status, message, retryAfter } };
+      const claimMarket = error instanceof PredictClaimReceiptError ? error.market : undefined;
+      return { error: { status, message, retryAfter, claimMarket } };
     }).finally(() => { inFlightReceiptReads.delete(id); });
     inFlightReceiptReads.set(id, pending);
   }
 
   const result = await pending;
   if ("receipt" in result) return result.receipt;
-  const { status, message, retryAfter } = result.error;
+  const { status, message, retryAfter, claimMarket } = result.error;
+  if (claimMarket) throw new PredictClaimReceiptError(claimMarket);
   throw new ReviewError(status, message, retryAfter);
 }
 
@@ -272,16 +284,25 @@ const claimSetupPrograms = new Set<string>([
   "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL",
 ]);
 
-function isPredictWinningsClaim(message: CompiledTransactionMessage) {
-  if (message.version !== "legacy") return false;
+function predictWinningsClaim(message: CompiledTransactionMessage): { market?: Address } | undefined {
+  if (message.version !== "legacy") return;
   const { staticAccounts, instructions, header } = message;
   const claims = instructions.filter(({ programAddressIndex }) => !claimSetupPrograms.has(staticAccounts[programAddressIndex]));
-  if (claims.length !== 1) return false;
+  if (claims.length !== 1) return;
   const [{ programAddressIndex, accountIndices, data }] = claims;
-  return staticAccounts[programAddressIndex] === PREDICT_PROGRAM && data?.length === 16 &&
-    sameBytes(data.subarray(0, 8), claimWinningsDiscriminator) && accountIndices?.length === 10 &&
-    accountIndices[0] < header.numSignerAccounts - header.numReadonlySignerAccounts &&
-    staticAccounts[accountIndices[9]] === "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
+  if (staticAccounts[programAddressIndex] !== PREDICT_PROGRAM || data?.length !== 16 ||
+      !sameBytes(data.subarray(0, 8), claimWinningsDiscriminator) || accountIndices?.length !== 10 ||
+      accountIndices[0] >= header.numSignerAccounts - header.numReadonlySignerAccounts ||
+      staticAccounts[accountIndices[9]] !== "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA") return;
+
+  const marketIndex = accountIndices[1];
+  const market = staticAccounts[marketIndex];
+  if (!market || !isAddress(market) || marketIndex < header.numSignerAccounts ||
+      marketIndex < staticAccounts.length - header.numReadonlyNonSignerAccounts ||
+      accountIndices.lastIndexOf(marketIndex) !== 1 ||
+      accountIndices.some(index => index >= staticAccounts.length) ||
+      instructions.some(instruction => instruction.programAddressIndex === marketIndex)) return {};
+  return { market };
 }
 
 async function readFinalizedReceipt(id: Signature): Promise<PublicProof | null> {
@@ -311,8 +332,10 @@ async function readFinalizedReceipt(id: Signature): Promise<PublicProof | null> 
     cacheProof(id, receipt);
     return receipt;
   }
-  if (isPredictWinningsClaim(compiled)) {
-    throw new ReviewError(422, "This transaction is a PREDICT winnings claim. Paste the market’s Resolve Market transaction link to verify the settlement.");
+  const claim = predictWinningsClaim(compiled);
+  if (claim) {
+    if (claim.market && result.meta.err === null) throw new PredictClaimReceiptError(claim.market);
+    throw new ReviewError(422, claimReceiptGuidance);
   }
   const details = inspectSettlement(transaction.messageBytes);
   let market: MarketSnapshot;

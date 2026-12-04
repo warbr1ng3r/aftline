@@ -3,6 +3,7 @@ import { test, type TestContext } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import {
   AccountRole,
+  type Address,
   address,
   appendTransactionMessageInstructions,
   blockhash,
@@ -31,7 +32,7 @@ import { getMarketEncoder } from "../lib/predict-generated/accounts/market";
 import { getResolveMarketInstructionDataEncoder } from "../lib/predict-generated/instructions/resolveMarket";
 import { findMarketPda } from "../lib/predict-generated/pdas/market";
 import { Side } from "../lib/predict-generated/types/side";
-import { findMarketReceipt, getReceipt, reviewSettlement, submitSettlement } from "../lib/settlement";
+import { findMarketReceipt, getReceipt, PredictClaimReceiptError, reviewSettlement, submitSettlement } from "../lib/settlement";
 import { buildSettlementTransaction, settlementInstructions, wireTransaction } from "../lib/transaction";
 import { evidenceDigest, evidenceMemo, type BlockEvidence } from "../lib/evidence";
 
@@ -461,15 +462,23 @@ test("rejects a PREDICT winnings claim with guidance to open the market resoluti
   };
 
   type Instructions = Parameters<typeof appendTransactionMessageInstructions>[0];
-  async function check(instructions: Instructions, expected: RegExp, requestedSignature?: string) {
+  async function check(instructions: Instructions, expected: RegExp, options: { requestedSignature?: string; claimMarket?: Address } = {}) {
     const message = setTransactionMessageLifetimeUsingBlockhash({ blockhash: blockhash(fixedHash), lastValidBlockHeight: 40n },
       setTransactionMessageFeePayer(payer.address, createTransactionMessage({ version: "legacy" })));
     const transaction = compileTransaction(appendTransactionMessageInstructions(instructions, message));
     const envelope = await partiallySignTransactionWithSigners([payer], transaction);
     state.signedTx = wireTransaction(envelope);
-    const signature = requestedSignature ?? getSignatureFromTransaction(envelope);
-    const response = await getPublicReceipt(new Request(`http://localhost/api/receipts/${signature}`),
-      { params: Promise.resolve({ signature }) });
+    const signature = options.requestedSignature ?? getSignatureFromTransaction(envelope);
+    const before = state.receiptReads.length;
+    const [response] = await Promise.all([
+      getPublicReceipt(new Request(`http://localhost/api/receipts/${signature}`), { params: Promise.resolve({ signature }) }),
+      assert.rejects(getReceipt(signature), (error: unknown) => {
+        const claimMarket = error instanceof PredictClaimReceiptError ? error.market : undefined;
+        assert.equal(claimMarket, options.claimMarket);
+        return true;
+      }),
+    ]);
+    assert.equal(state.receiptReads.length, before + 1);
     assert.equal(response.status, 422);
     const body = await response.json();
     assert.deepEqual(Object.keys(body), ["error"]);
@@ -479,8 +488,8 @@ test("rejects a PREDICT winnings claim with guidance to open the market resoluti
   state.finalized = true;
   const guidance = /winnings claim.*Resolve Market/;
   const generic = /unexpected programs, accounts, or authority/;
-  await check([computeBudget, claim], guidance);
-  await check([computeBudget, ata, claim], guidance);
+  await check([computeBudget, claim], guidance, { claimMarket: market });
+  await check([computeBudget, ata, claim], guidance, { claimMarket: market });
   await check([computeBudget, { ...claim, programAddress: SYSTEM_PROGRAM }], generic);
   await check([computeBudget, { ...claim, data: claim.data.slice(0, 8) }], generic);
   await check([computeBudget, { ...claim, data: claim.data.with(0, 0) }], generic);
@@ -488,9 +497,12 @@ test("rejects a PREDICT winnings claim with guidance to open the market resoluti
   await check([computeBudget, { ...claim, accounts: [...claim.accounts.slice(0, 9),
     { address: SYSTEM_PROGRAM, role: AccountRole.READONLY }] }], generic);
   await check([computeBudget, { ...claim, accounts: [claim.accounts[1], claim.accounts[0], ...claim.accounts.slice(2)] }], generic);
+  await check([computeBudget, { ...claim, accounts: [claim.accounts[0], claim.accounts[0], ...claim.accounts.slice(2)] }], guidance);
+  await check([computeBudget, { ...ata, accounts: [{ address: market, role: AccountRole.WRITABLE }] }, claim], guidance);
+  await check([computeBudget, { ...claim, accounts: [claim.accounts[0], claim.accounts[2], ...claim.accounts.slice(2)] }], guidance);
   await check([claim, resolve], generic);
   await check([claim, { programAddress: SYSTEM_PROGRAM }], generic);
-  await check([computeBudget, claim], /does not match the requested signature/, otherSignature);
+  await check([computeBudget, claim], /does not match the requested signature/, { requestedSignature: otherSignature });
   state.failed = true;
   await check([computeBudget, claim], /transaction failed on Solana/);
   assert.deepEqual(state.marketReadSlots, []);

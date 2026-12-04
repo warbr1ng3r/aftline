@@ -2,7 +2,7 @@ import Link from "next/link";
 import { explorerUrl } from "@/lib/devnet";
 import { retryMessage } from "@/lib/retry-after";
 import { ReviewError } from "@/lib/review-error";
-import { getReceipt } from "@/lib/settlement";
+import { getReceipt, PredictClaimReceiptError } from "@/lib/settlement";
 import { CopyLink } from "../_components/copy-link";
 import { PythReceipt } from "../_components/pyth-receipt";
 import { ReceiptAutoRefresh } from "../_components/receipt-auto-refresh";
@@ -27,6 +27,7 @@ export default async function PublicReceipt({ params }: { params: Promise<{ sign
         <h1 id="receipt-error">Receipt unavailable</h1>
         <p className="notice error">{error instanceof ReviewError ? error.message : "Could not read the finalized transaction. Try again shortly."}</p>
         {canRetry && <>{retryLink}{explorerLink}</>}
+        {error instanceof PredictClaimReceiptError && <p><a href={`/audit?market=${error.market}`}>Audit this PREDICT market ↗</a></p>}
         <p><Link href="/#open-receipt">Open another receipt ↗</Link></p>
       </section>
     </main>;
