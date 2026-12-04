@@ -11,7 +11,7 @@ type ReceiptClockWindow = Window & { scheduledReceiptDelays?: number[] };
 test.use({ viewport: { width: 320, height: 800 } });
 test.skip(Boolean(process.env.SETTLEMENT_E2E_URL), "Requires an isolated server for receipt outages");
 
-test("keeps receipt retries available and respects the source delay before rechecking", async ({ browser, page, request }) => {
+test("keeps receipt retries available and respects the source delay before rechecking", async ({ browser, browserName, page, request }) => {
   const listener = createServer().listen(0, "127.0.0.1");
   await once(listener, "listening");
   const address = listener.address();
@@ -140,6 +140,37 @@ test("keeps receipt retries available and respects the source delay before reche
     expect(proof.sourceRetryAfter).toBeUndefined();
     await expect(page.getByRole("button", { name: /connect wallet/i })).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+
+    if (browserName === "chromium") {
+      const enlarged = await browser.newContext({ javaScriptEnabled: false, viewport: { width: 320, height: 800 } });
+      try {
+        const reopened = await enlarged.newPage();
+        const cdp = await enlarged.newCDPSession(reopened);
+        await cdp.send("Page.setFontSizes", { fontSizes: { standard: 32 } });
+        await reopened.goto(url);
+        await expect(reopened.getByRole("heading", { name: "Settlement confirmed" })).toBeVisible();
+        expect(await reopened.evaluate(() => getComputedStyle(document.documentElement).fontSize)).toBe("32px");
+        expect(await reopened.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+        expect(await reopened.locator(".receipt-summary").evaluate(summary => {
+          const market = summary.firstElementChild!.getBoundingClientRect();
+          const verdict = summary.lastElementChild!.getBoundingClientRect();
+          return market.bottom <= verdict.top;
+        })).toBe(true);
+        expect(await reopened.locator(".facts dt, .facts dd").evaluateAll(cells => cells.every(cell => {
+          const right = cell.getBoundingClientRect().right;
+          const text = document.createRange();
+          text.selectNodeContents(cell);
+          return Array.from(text.getClientRects()).every(line => line.right <= right + 1);
+        }))).toBe(true);
+        const nativeShare = reopened.getByRole("link", { name: "Open receipt link", exact: true });
+        await nativeShare.focus();
+        await expect(nativeShare).toHaveAttribute("href", path);
+        await reopened.keyboard.press("Tab");
+        await expect(reopened.getByRole("link", { name: "Inspect the published source" })).toBeFocused();
+      } finally {
+        await enlarged.close();
+      }
+    }
 
     await page.goto(`${base}/receipts/invalid`);
     await expect(page.getByText("Invalid Solana transaction signature.")).toBeVisible();

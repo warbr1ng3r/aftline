@@ -224,6 +224,7 @@ legend { font-size: .87rem; font-weight: 650; margin-bottom: .45rem; }
 .copy-fallback input { display: block; width: 100%; margin-top: .28rem; }
 .example-link { margin: .85rem 0 0; font-size: .88rem; font-weight: 650; }
 .receipt-lookup { scroll-margin-top: 1rem; }
+.receipt-shell:has(> .receipt-summary) { container: receipt / inline-size; }
 .receipt-shell .panel > a, .receipt-shell .panel > p > a { display: inline-block; margin-top: .55rem; font-size: .875rem; }
 .receipt-summary { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
 .receipt-summary > div:first-child { min-width: 0; }
@@ -268,6 +269,14 @@ legend { font-size: .87rem; font-weight: 650; margin-bottom: .45rem; }
   .input-row { flex-direction: column; }
   .receipt-summary { align-items: flex-start; }
   .verdict strong { font-size: 1.9rem; }
+}
+
+@container receipt (max-width: 13.5em) {
+  .intro h1 { hyphens: auto; overflow-wrap: anywhere; }
+  .receipt-summary { flex-direction: column; align-items: stretch; }
+  .receipt-summary .verdict { border-left: 0; border-top: 1px solid var(--border); padding: 1rem 0 0; }
+  .facts > div { grid-template-columns: minmax(0, 1fr); gap: .15rem; }
+  .facts dd { text-align: left; }
 }
 
 .terminal { max-width: 1220px; container: comparison / inline-size; }
