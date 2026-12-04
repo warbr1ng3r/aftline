@@ -54,6 +54,20 @@ test("opens only the exact machine-readable proof for saved and imported BTC rec
     await saved.goto(new URL(receipts[0].path, page.url()).href);
     await expect(saved.getByRole("link", { name: "Open receipt JSON" }))
       .toHaveAttribute("href", `${exportPath}?${receipts[0].params}`);
+
+    await saved.goto(new URL(imported.path, page.url()).href);
+    const strip = saved.getByRole("region", { name: "Matched UTC window" });
+    await expect(strip.getByRole("button", { name: "Copy receipt link" })).toHaveCount(0, { timeout: 3_000 });
+    const canonical = new URLSearchParams({ market: imported.params.get("market")!, recheck: "1",
+      receipt: imported.params.get("receipt")! });
+    const native = strip.getByRole("link", { name: "Open receipt link", exact: true });
+    await expect(native).toHaveAttribute("href", `/compare?${canonical}`);
+    await expect(strip.getByRole("link", { name: "Open receipt JSON" })).toBeVisible();
+    await native.focus();
+    await saved.keyboard.press("Enter");
+    await expect(saved).toHaveURL(url => url.searchParams.toString() === canonical.toString());
+    await expect(saved.getByText("Matches finalized payout")).toHaveCount(2);
+    expect(await saved.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   } finally {
     await receiver.close();
   }

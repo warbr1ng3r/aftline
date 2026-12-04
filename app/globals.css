@@ -305,7 +305,7 @@ legend { font-size: .87rem; font-weight: 650; margin-bottom: .45rem; }
 .live-status { color: var(--accent); }
 .pending-status { color: var(--purple); }
 .strip-tools { display: flex; flex-wrap: wrap; gap: .65rem; align-items: center; justify-self: end; }
-.strip-tools button { font-size: .77rem; padding: .42rem .64rem; }
+.strip-tools button, .strip-tools .action-link { font-size: .77rem; padding: .42rem .64rem; }
 .window-clock { color: var(--muted); font-size: .76rem; white-space: nowrap; }
 .window-clock strong { color: var(--text); }
 .terminal-rules { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 3fr); gap: .7rem; margin-top: .7rem; }

@@ -1,13 +1,25 @@
 "use client";
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 type CopySubject = "receipt" | "proof" | "comparison" | "market";
 type CopyState = { path?: string; subject: CopySubject; copied?: boolean; manualLink?: string };
 
-export function CopyLink({ path, subject = "receipt" }: { path?: string; subject?: CopySubject } = {}) {
+export function CopyLink({ path, subject = "receipt", nativeFallback }: {
+  path?: string;
+  subject?: CopySubject;
+  nativeFallback?: boolean;
+} = {}) {
   const [feedback, setFeedback] = useState<CopyState>({ path, subject });
+  const [copyReady, setCopyReady] = useState(false);
+  const nativePath = nativeFallback ? path : undefined;
+  const nativeLink = useRef<HTMLAnchorElement>(null);
   const button = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!nativePath) return;
+    const link = nativeLink.current;
+    if (link && link.ownerDocument.activeElement !== link) setCopyReady(true);
+  }, [nativePath]);
   const fallback = useCallback((input: HTMLInputElement | null) => {
     if (!input) return;
     const { ownerDocument } = input;
@@ -18,6 +30,9 @@ export function CopyLink({ path, subject = "receipt" }: { path?: string; subject
   }, []);
   // Reset feedback without remounting the focused button.
   if (feedback.path !== path || feedback.subject !== subject) setFeedback({ path, subject });
+
+  if (nativePath && !copyReady) return <a ref={nativeLink} className="secondary action-link" href={nativePath}
+    onBlur={() => setCopyReady(true)}>Open {subject} link</a>;
 
   return <>
     <button ref={button} className="secondary" type="button" onClick={async () => {

@@ -305,7 +305,7 @@ export default async function ComparePage({ searchParams }: {
           <WindowClock opensAt={scope.opensAt} closesAt={scope.closesAt} serverTime={now}
             waiting={waiting} retryAfter={Math.max(sol.retryAfter ?? 0, poly.retryAfter ?? 0)}
             manualRetryHref={closed && waiting ? retryLink : undefined} />
-          <CopyLink path={copyPath} subject={copySubject} />
+          <CopyLink path={copyPath} subject={copySubject} nativeFallback />
           {receiptJsonHref && <a className="text-button" href={receiptJsonHref}>Open receipt JSON ↗</a>}
         </div>
       </section>
