@@ -162,7 +162,7 @@ function Rules({ ruleSource }: { ruleSource: string }) {
       </div>
     </div>
     <p className="rule-note">Both contracts pay <b>UP</b> when close ≥ open. The two feeds can move in opposite directions over the same window.</p>
-    <p className="rule-source">{ruleSource}</p>
+    <p className="rule-source" aria-live="polite">{ruleSource}</p>
   </section>;
 }
 

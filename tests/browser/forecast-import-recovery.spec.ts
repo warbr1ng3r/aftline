@@ -294,9 +294,9 @@ test("rechecks the live Polymarket rule after its RPC recovers and before either
   await page.goto(url);
 
   const matched = page.getByRole("region", { name: "Matched UTC window" });
-  const rules = page.getByRole("region", { name: "Settlement rules" });
+  const ruleSource = page.getByRole("region", { name: "Settlement rules" }).locator("[aria-live=polite]");
   await expect(matched).toContainText("Live window");
-  await expect(rules).toContainText("Polymarket rule shown from the market listing. Try again in 24 seconds.");
+  await expect(ruleSource).toContainText("Polymarket rule shown from the market listing. Try again in 24 seconds.");
   await page.clock.runFor(1_000);
   await page.clock.runFor(22_000);
   expect(rechecks).toBe(0);
@@ -306,8 +306,8 @@ test("rechecks the live Polymarket rule after its RPC recovers and before either
     page.waitForResponse(response => isImportRefresh(response.request(), market), { timeout: 4_000 }),
     page.clock.runFor(2_000),
   ]);
-  await expect(rules).toContainText("Both windows confirmed on-chain.");
-  await expect(rules).not.toContainText("Try again in");
+  await expect(ruleSource).toContainText("Both windows confirmed on-chain.");
+  await expect(ruleSource).not.toContainText("Try again in");
   await expect(matched).toContainText("Live window");
   await expect(page.getByRole("link", { name: "Open receipt JSON" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Jupiter UP" })).toHaveAttribute("aria-pressed", "true");
