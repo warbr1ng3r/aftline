@@ -83,6 +83,21 @@ async function check(read: () => Promise<Evidence | null>): Promise<Status> {
   }
 }
 
+async function verifyCompactedImport(pair: ForecastPair, pins: ReturnType<typeof readSharedReceipt>) {
+  try {
+    const evidence = await replayJupiter(pair, undefined, pins?.jupiter);
+    if (!evidence) throw new ReviewError(503, "The original Jupiter Forecast transactions are temporarily unavailable.");
+    return evidence;
+  } catch (failure) {
+    if (!(failure instanceof ReviewError) || failure.status < 500) throw failure;
+    const indexRetryAt = pair.jupiter.compacted ? pair.jupiter.indexRetryAt : undefined;
+    if (indexRetryAt === undefined) throw failure;
+    const indexWait = Math.ceil((indexRetryAt - Date.now()) / 1_000);
+    if (indexWait <= (failure.retryAfter ?? 0)) throw failure;
+    throw new ReviewError(failure.status, failure.message, indexWait);
+  }
+}
+
 function signedUsd(amount: bigint) {
   if (amount < 0n) return `−${usd(-amount)}`;
   return `${amount > 0n ? "+" : ""}${usd(amount)}`;
@@ -200,6 +215,7 @@ export default async function ComparePage({ searchParams }: {
   const polymarket = typeof query.polymarket === "string" ? query.polymarket.trim().slice(0, 80) : undefined;
   const recheck = query.recheck === "1";
   let pair: ForecastPair | undefined;
+  let recoveredJupiter: Evidence | undefined;
   let recoveredPolymarket: Status | undefined;
   let sharedReceipt: ReturnType<typeof readSharedReceipt>;
   let journalEntry: typeof journal[number] | undefined;
@@ -213,7 +229,7 @@ export default async function ComparePage({ searchParams }: {
     const input = link === undefined ? { market: reference.pair.jupiter.market } : parseForecastLink(link);
     journalEntry = journal.find(entry => (recheck || link === undefined || importStartedAt >= entry.opensAt + 900) &&
       ("market" in input ? entry.jupiter.market === input.market : entry.opensAt === input.opensAt));
-    pair = link === undefined ? reference.pair : journalEntry ? {
+    const candidate: ForecastPair = link === undefined ? reference.pair : journalEntry ? {
       opensAt: journalEntry.opensAt,
       closesAt: journalEntry.opensAt + 900,
       jupiter: { market: address(journalEntry.jupiter.market) },
@@ -232,6 +248,8 @@ export default async function ComparePage({ searchParams }: {
         { message: "The finalized Polymarket payout is temporarily unavailable.", retryAfter };
       return { opensAt, closesAt, jupiter: { market: input.market }, polymarket };
     });
+    if (candidate.jupiter.compacted) recoveredJupiter = await verifyCompactedImport(candidate, sharedReceipt);
+    pair = candidate;
   } catch (failure) {
     error = failure instanceof ReviewError ? failure.message : "The market pair could not be loaded. Try again shortly.";
     canRetry = !(failure instanceof ReviewError) || failure.status >= 500;
@@ -249,7 +267,7 @@ export default async function ComparePage({ searchParams }: {
         ? { source: error.message, conflict: true }
         : { source: "Jupiter window confirmed on Solana. Polymarket rule shown from the market listing." })
     : undefined;
-  const readJupiter = scope && (() =>
+  const readJupiter = scope && (() => recoveredJupiter && query.jupiter === undefined ? { evidence: recoveredJupiter } :
     check(() => replayJupiter(scope, Array.isArray(query.jupiter) ? "" : jupiter, sharedReceipt?.jupiter ?? journalEntry?.jupiter)));
   const readPolymarket = scope && (() => recoveredPolymarket ??
     check(() => replayPolymarket(scope, polygonProof, sharedReceipt?.report ?? journalEntry?.polymarket.reportTransaction)));

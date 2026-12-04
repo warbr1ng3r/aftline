@@ -5,6 +5,7 @@ import { forecastIssuer, importForecastPair, parseForecastLink, PolymarketCatalo
 import { responseError } from "../lib/http";
 import { ReviewError } from "../lib/review-error";
 import capturedReceipt from "./fixtures/forecast-receipt-concurrency.json" with { type: "json" };
+import closedMarket from "./fixtures/jupiter-closed-market.json" with { type: "json" };
 
 const market = "4cSdaNzQtg8Dmf1BHypZr75TN33QhyEgPUzTJMqcQQ2w";
 const otherMarket = "Dh5J4WwvwoS9qDsG5Jed2stCPuffYccj3YvLqSEgVcr";
@@ -463,7 +464,7 @@ test("falls back from empty and stale Jupiter indexes, and rejects ambiguous or 
   let now = opensAt + 1_200;
   const unavailableIndex = () => new Response(null, { status: 503, headers: { "Retry-After": "60" } });
   const limited = (hint: string) => () => new Response(null, { status: 429, headers: { "Retry-After": hint } });
-  const indexReads: string[] = [];
+  const fullReads: string[] = [];
   t.mock.method(Date, "now", () => now * 1_000);
   t.mock.method(globalThis, "fetch", async (input: string, init?: RequestInit) => {
     const host = new URL(input).hostname;
@@ -471,11 +472,12 @@ test("falls back from empty and stale Jupiter indexes, and rejects ambiguous or 
     if (host === "lite-api.jup.ag") return new Response(null, { status: 503 });
     const { id, method, params } = JSON.parse(String(init?.body));
     if (method === "getProgramAccounts") {
-      indexReads.push(host);
+      const compacted = params[1].filters[0].dataSize === 35;
+      if (!compacted) fullReads.push(host);
       const primary = host === "api.mainnet-beta.solana.com";
       const failure = primary ? firstFailure : secondFailure;
       if (failure) return failure();
-      const result = (primary ? firstIndex : secondIndex).map(pubkey => ({ pubkey, account: jupiterAccount(opensAt) }));
+      const result = (compacted ? [] : primary ? firstIndex : secondIndex).map(pubkey => ({ pubkey, account: jupiterAccount(opensAt) }));
       return Response.json({ jsonrpc: "2.0", id, result });
     }
     assert.equal(method, "getAccountInfo");
@@ -486,18 +488,18 @@ test("falls back from empty and stale Jupiter indexes, and rejects ambiguous or 
 
   for (const primaryMatches of [[], [otherMarket]]) {
     firstIndex = primaryMatches;
-    indexReads.length = 0;
+    fullReads.length = 0;
     const pair = await importForecastPair(link);
     assert.equal(pair.jupiter.market, market);
     assert.equal(pair.opensAt, opensAt);
     assert.equal(pair.closesAt, opensAt + 900);
-    assert.deepEqual(indexReads, ["api.mainnet-beta.solana.com", "api.mainnet.solana.com"]);
+    assert.deepEqual(fullReads, ["api.mainnet-beta.solana.com", "api.mainnet.solana.com"]);
   }
 
   firstIndex = [market, market];
-  indexReads.length = 0;
+  fullReads.length = 0;
   assert.equal((await importForecastPair(link)).jupiter.market, market);
-  assert.deepEqual(indexReads, ["api.mainnet-beta.solana.com"]);
+  assert.deepEqual(fullReads, ["api.mainnet-beta.solana.com"]);
 
   firstIndex = [market, otherMarket];
   otherAccount = jupiterAccount(opensAt);
@@ -520,9 +522,9 @@ test("falls back from empty and stale Jupiter indexes, and rejects ambiguous or 
 
   firstFailure = limited("41");
   secondFailure = limited("23");
-  indexReads.length = 0;
+  fullReads.length = 0;
   await assert.rejects(importForecastPair(link), { status: 503, message: closedGuidance, retryAfter: 41 });
-  assert.deepEqual(indexReads, ["api.mainnet-beta.solana.com", "api.mainnet.solana.com"]);
+  assert.deepEqual(fullReads, ["api.mainnet-beta.solana.com", "api.mainnet.solana.com"]);
 
   firstFailure = limited("0");
   secondFailure = limited("-1");
@@ -547,6 +549,83 @@ test("falls back from empty and stale Jupiter indexes, and rejects ambiguous or 
   now = opensAt + 899;
   secondFailure = unavailableIndex;
   await assert.rejects(importForecastPair(link), { status: 503, message: unavailable, retryAfter: 41 });
+});
+
+test("finds a compacted candidate only for an exact closed Polymarket window", async t => {
+  const market = "3E3psjpTPDNMynJ2bsDVbPCNEmDTnBBwk95xUyJXZVtw";
+  const opensAt = 1796286600;
+  const slug = `btc-updown-15m-${opensAt}`;
+  const link = `https://polymarket.com/event/${slug}`;
+  const conditionId = "0x01807bb99f4408b76896e7cb37bf066a6e000000000000000000000000000000";
+  let now = closedMarket.settlement.blockTime * 1_000 + 86_400_000;
+  let compactedIndexes: [string[] | number, string[] | number] = [[market], [market]];
+  let fullFailure: number | undefined = 73;
+  let value = closedMarket.value;
+  const lookups: number[] = [];
+  let accountReads = 0;
+  t.mock.method(Date, "now", () => now);
+  t.mock.method(globalThis, "fetch", async (input: unknown, init?: RequestInit) => {
+    const { hostname, pathname } = new URL(String(input));
+    if (hostname === "gamma-api.polymarket.com") {
+      assert.equal(pathname, `/markets/slug/${slug}`);
+      return Response.json({ slug, conditionId, eventStartTime: "2026-12-03T08:30:00Z", endDate: "2026-12-03T08:45:00Z",
+        resolutionSource: "https://data.chain.link/streams/btc-usd-twap-60s-streams", outcomes: ["Up", "Down"] });
+    }
+    if (hostname === "lite-api.jup.ag") return Response.json({ data: [] });
+    const { id, method, params } = JSON.parse(String(init?.body));
+    const reply = (result: unknown) => Response.json({ jsonrpc: "2.0", id, result });
+    const limited = (retryAfter: number) => new Response(null, { status: 429, headers: { "Retry-After": String(retryAfter) } });
+    if (method === "getProgramAccounts") {
+      const query = params[1];
+      assert.equal(params[0], forecastIssuer);
+      assert.equal(query.commitment ?? "finalized", "finalized");
+      assert.deepEqual(query.dataSlice, { offset: 0, length: 0 });
+      const size = query.filters[0].dataSize;
+      lookups.push(size);
+      const index = hostname === "api.mainnet-beta.solana.com" ? 0 : 1;
+      if (size === 676) return index === 0 && fullFailure !== undefined ? limited(fullFailure) : reply([]);
+      assert.deepEqual(query.filters, [
+        { dataSize: 35 },
+        { memcmp: { offset: 0, bytes: "HaNzHQ9BgrE", encoding: "base58" } },
+        { memcmp: { offset: 9, bytes: "PmtYnfgKXmH", encoding: "base58" } },
+      ]);
+      const candidates = compactedIndexes[index];
+      return typeof candidates === "number" ? limited(candidates) : reply(candidates.map(pubkey => ({ pubkey })));
+    }
+    assert.equal(method, "getAccountInfo");
+    assert.equal(params[0], market);
+    accountReads++;
+    return reply({ context: closedMarket.context, value });
+  });
+
+  assert.deepEqual(await importForecastPair(link), { opensAt, closesAt: opensAt + 900,
+    jupiter: { market, compacted: true, indexRetryAt: now + 73_000 }, polymarket: { condition: conditionId, slug } });
+  assert.deepEqual(lookups, [676, 676, 35, 35]);
+  assert.equal(accountReads, 1);
+
+  compactedIndexes = [[market], [otherMarket]];
+  accountReads = 0;
+  await assert.rejects(importForecastPair(link), { status: 422, message: /Import the intended Jupiter market link/ });
+  assert.equal(accountReads, 0);
+
+  compactedIndexes = [91, []];
+  await assert.rejects(importForecastPair(link), { status: 503, retryAfter: 91 });
+  compactedIndexes = [23, []];
+  await assert.rejects(importForecastPair(link), { status: 503, retryAfter: 73 });
+
+  compactedIndexes = [23, [market]];
+  assert.equal((await importForecastPair(link)).jupiter.compacted, true);
+
+  const corrupt = Buffer.from(value.data[0], "base64");
+  corrupt.writeBigUInt64LE(BigInt(opensAt + 900), 9);
+  value = { ...value, data: [corrupt.toString("base64"), "base64"] };
+  await assert.rejects(importForecastPair(link), { status: 422 });
+
+  now = (opensAt + 89) * 1_000;
+  lookups.length = 0;
+  fullFailure = undefined;
+  await assert.rejects(importForecastPair(link), { status: 503 });
+  assert.deepEqual(lookups, [676, 676]);
 });
 
 test("uses the live or upcoming Jupiter catalog for hints when the primary index is empty", async t => {

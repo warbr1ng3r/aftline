@@ -24,7 +24,7 @@ export const solanaRpcs = [publicNode, mainnetRpc];
 export type ForecastPair = {
   opensAt: number;
   closesAt: number;
-  jupiter: { market: Address };
+  jupiter: { market: Address; compacted?: never } | { market: Address; compacted: true; indexRetryAt?: number };
   polymarket: { condition: string; slug: string };
 };
 
@@ -229,16 +229,19 @@ async function catalogCandidates(opensAt: number, upcoming: boolean): Promise<Ad
     typeof market.marketPda === "string" && isAddress(market.marketPda) ? [market.marketPda] : []);
 }
 
-async function findJupiterMarket(opensAt: number) {
+async function findJupiterMarket(opensAt: number): Promise<ForecastPair["jupiter"]> {
   const time = Buffer.alloc(8);
   time.writeBigUInt64LE(BigInt(opensAt));
-  const search = async (rpc: typeof mainnetRpc) => (await rpc.getProgramAccounts(forecastIssuer, {
+  const filter = (offset: bigint, bytes: Buffer) => ({
+    memcmp: { offset, bytes: base58.decode(bytes) as Base58EncodedBytes, encoding: "base58" as const },
+  });
+  const search = async (rpc: typeof mainnetRpc, compacted = false) => (await rpc.getProgramAccounts(forecastIssuer, {
     commitment: "finalized", encoding: "base64", withContext: false, dataSlice: { offset: 0, length: 0 },
     filters: [
-      { dataSize: 676n },
-      { memcmp: { offset: 0n, bytes: base58.decode(Buffer.from(discriminator, "hex")) as Base58EncodedBytes, encoding: "base58" } },
-      { memcmp: { offset: 9n, bytes: base58.decode(time) as Base58EncodedBytes, encoding: "base58" } },
-      { memcmp: { offset: 22n, bytes: base58.decode(Buffer.from(spotFeed, "hex")) as Base58EncodedBytes, encoding: "base58" } },
+      { dataSize: compacted ? 35n : 676n },
+      filter(0n, Buffer.from(compacted ? closedMarketDiscriminator : discriminator, "hex")),
+      filter(9n, time),
+      ...(compacted ? [] : [filter(22n, Buffer.from(spotFeed, "hex"))]),
     ],
   }).send(rpcRequest())).map(({ pubkey }) => pubkey);
 
@@ -254,21 +257,48 @@ async function findJupiterMarket(opensAt: number) {
     try {
       const addresses = [...new Set(await findCandidates())];
       const candidates = await Promise.all(addresses.map(market => readJupiterMarket(market)
-        .then(account => account.opensAt === opensAt ? market : null)
+        .then(account => account.opensAt === opensAt && !("compactedSlot" in account) ? market : null)
         .catch(error => {
           if (error instanceof ReviewError && error.status === 422) return null;
           throw error;
         })));
       const matches = candidates.filter(market => market !== null);
       requireProof(matches.length <= 1, "Several Jupiter markets match this window. Import the intended Jupiter market link.");
-      if (matches.length === 1) return matches[0];
+      if (matches.length === 1) return { market: matches[0] };
       completed++;
     } catch (error) {
       if (error instanceof ReviewError && error.status < 500) throw error;
       retryAfter = strongestRpcRetryAfter(retryAfter, error);
     }
   }
-  if (completed < sources.length) {
+  let unavailable = completed < sources.length;
+  if (now >= opensAt + 900) {
+    const results = await Promise.allSettled([search(mainnetRpc, true), search(alternateIndex, true)]);
+    const candidates = new Set<Address>();
+    for (const result of results) {
+      if (result.status === "fulfilled") {
+        result.value.forEach(market => candidates.add(market));
+      } else {
+        unavailable = true;
+        retryAfter = strongestRpcRetryAfter(retryAfter, result.reason);
+      }
+    }
+    requireProof(candidates.size <= 1, "Several Jupiter markets match this window. Import the intended Jupiter market link.");
+    const [market] = candidates;
+    if (market !== undefined) {
+      try {
+        const account = await readJupiterMarket(market);
+        requireProof("compactedSlot" in account && account.opensAt === opensAt,
+          "The closed Jupiter Forecast candidate does not match this window. Import the intended Jupiter market link.");
+        return { market, compacted: true, ...(retryAfter === undefined ? {} : { indexRetryAt: Date.now() + retryAfter * 1_000 }) };
+      } catch (error) {
+        if (error instanceof ReviewError && error.status < 500) throw error;
+        unavailable = true;
+        retryAfter = strongestRpcRetryAfter(retryAfter, error);
+      }
+    }
+  }
+  if (unavailable) {
     const guidance = completed === 0 && now >= opensAt + 900
       ? " Paste the Jupiter Forecast market link for the same window." : "";
     throw new ReviewError(503, `Jupiter Forecast market lookup is temporarily unavailable.${guidance}`, retryAfter);
@@ -323,6 +353,6 @@ export async function importForecastPair(link: string): Promise<ForecastPair> {
     return { opensAt, closesAt, jupiter: { market: input.market }, polymarket: await readPolymarket(opensAt) };
   }
   const { opensAt } = input;
-  const [market, polymarket] = await Promise.all([findJupiterMarket(opensAt), readPolymarket(opensAt)]);
-  return { opensAt, closesAt: opensAt + 900, jupiter: { market }, polymarket };
+  const [jupiter, polymarket] = await Promise.all([findJupiterMarket(opensAt), readPolymarket(opensAt)]);
+  return { opensAt, closesAt: opensAt + 900, jupiter, polymarket };
 }
