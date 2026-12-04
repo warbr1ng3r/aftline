@@ -70,11 +70,11 @@ async function findResolution(market: MarketSnapshot, recordedSide: Outcome): Pr
       commitment: "finalized", encoding: "jsonParsed", maxSupportedTransactionVersion: 1,
     }))));
     for (const [index, candidate] of results.entries()) {
-      if (candidate.status === "rejected" || !candidate.value?.meta) {
+      const result = candidate.status === "fulfilled" ? candidate.value : null;
+      if (!result?.meta) {
         incompleteHistory = true;
         continue;
       }
-      const result = candidate.value;
       if (result.meta.err !== null) continue;
       const { message } = result.transaction;
       const authority = message.accountKeys.find(key => key.pubkey === market.authority);
