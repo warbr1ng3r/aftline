@@ -105,6 +105,25 @@ test("imports the same live pair once the catalog publishes while its tab is hid
   }
 });
 
+test("keeps retrying a pending import when the device clock jumps forward", async ({ page, importServer }) => {
+  const { base, published } = importServer;
+  await page.clock.install({ time: new Date("2026-12-03T19:16:00Z") });
+  await page.goto(`${base}/compare?live=1`);
+  await expect(page.getByRole("button", { name: "Retry market import" })).toBeVisible();
+  await page.clock.runFor(1_000);
+
+  await writeFile(published, "");
+  await page.clock.setSystemTime(new Date("2026-12-03T21:16:00Z"));
+  const refreshed = page.waitForRequest(request => isImportRefresh(request, market), { timeout: 4_000 });
+  await page.clock.runFor(12_000);
+  await refreshed;
+
+  const match = page.getByRole("region", { name: "Matched UTC window" });
+  await expect(match).toContainText("19:15–19:30");
+  await expect(match).toContainText("Live window");
+  expect(new URL(page.url()).searchParams.get("market")).toBe(market);
+});
+
 test("keeps manual import available when the one late automatic attempt fails", async ({ page, importServer }) => {
   const { base, published } = importServer;
   const initialUrl = `${base}/compare?${new URLSearchParams({ market: jupiter })}`;

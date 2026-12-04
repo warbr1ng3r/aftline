@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 
 export function RetryImport() {
   const router = useRouter();
-  const [expiresAt] = useState(() => Date.now() + 300_000);
+  const [expiresAt] = useState(() => performance.now() + 300_000);
   const [pending, startTransition] = useTransition();
   const refreshing = useRef(false);
   const retriedAfterDeadline = useRef(false);
@@ -18,13 +18,13 @@ export function RetryImport() {
   useEffect(() => {
     if (pending) return;
     refreshing.current = false;
-    const timer = Date.now() >= expiresAt ? undefined : setInterval(() => {
-      if (Date.now() >= expiresAt) clearInterval(timer);
+    const timer = performance.now() >= expiresAt ? undefined : setInterval(() => {
+      if (performance.now() >= expiresAt) clearInterval(timer);
       else if (document.visibilityState === "visible") retry();
     }, 12_000);
     const retryOnReturn = () => {
       if (document.visibilityState !== "visible" || refreshing.current) return;
-      if (Date.now() >= expiresAt) {
+      if (performance.now() >= expiresAt) {
         if (retriedAfterDeadline.current) return;
         retriedAfterDeadline.current = true;
       }
