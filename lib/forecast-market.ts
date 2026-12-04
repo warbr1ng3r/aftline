@@ -60,6 +60,13 @@ function missingMarketStatus(opensAt: number) {
   return stillPublishing ? 503 : 404;
 }
 
+function strongestRpcRetryAfter(current: number | undefined, error: unknown) {
+  const hint = error instanceof ReviewError && error.status === 503 ? error.retryAfter :
+    isSolanaError(error, SOLANA_ERROR__RPC__TRANSPORT_HTTP_ERROR) && error.context.statusCode === 429
+      ? retryAfterSeconds(error.context.headers.get("Retry-After")) : undefined;
+  return hint === undefined ? current : Math.max(current ?? 0, hint);
+}
+
 export async function fromRpc<Rpc, Result>(rpcs: Rpc[], read: (rpc: Rpc) => Promise<Result>, network: string,
   isPending?: (result: Result) => boolean): Promise<Result> {
   let pending: { result: Result } | undefined;
@@ -71,10 +78,7 @@ export async function fromRpc<Rpc, Result>(rpcs: Rpc[], read: (rpc: Rpc) => Prom
       pending ??= { result };
     } catch (error) {
       if (error instanceof ReviewError && error.status < 500) throw error;
-      const hint = error instanceof ReviewError && error.status === 503 ? error.retryAfter :
-        isSolanaError(error, SOLANA_ERROR__RPC__TRANSPORT_HTTP_ERROR) && error.context.statusCode === 429
-          ? retryAfterSeconds(error.context.headers.get("Retry-After")) : undefined;
-      if (hint !== undefined) retryAfter = Math.max(retryAfter ?? 0, hint);
+      retryAfter = strongestRpcRetryAfter(retryAfter, error);
     }
   }
   if (pending) return pending.result;
@@ -215,6 +219,7 @@ async function findJupiterMarket(opensAt: number) {
   }
   sources.push(() => search(alternateIndex));
   let completed = 0;
+  let retryAfter: number | undefined;
   for (const findCandidates of sources) {
     try {
       const addresses = [...new Set(await findCandidates())];
@@ -230,12 +235,13 @@ async function findJupiterMarket(opensAt: number) {
       completed++;
     } catch (error) {
       if (error instanceof ReviewError && error.status < 500) throw error;
+      retryAfter = strongestRpcRetryAfter(retryAfter, error);
     }
   }
   if (completed < sources.length) {
     const guidance = completed === 0 && now >= opensAt + 900
       ? " Paste the Jupiter Forecast market link for the same window." : "";
-    throw new ReviewError(503, `Jupiter Forecast market lookup is temporarily unavailable.${guidance}`);
+    throw new ReviewError(503, `Jupiter Forecast market lookup is temporarily unavailable.${guidance}`, retryAfter);
   }
   throw new ReviewError(missingMarketStatus(opensAt), "Jupiter Forecast has no finalized BTC 15-minute market for this window yet.");
 }

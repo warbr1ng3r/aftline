@@ -355,9 +355,12 @@ test("falls back from empty and stale Jupiter indexes, and rejects ambiguous or 
   let firstIndex: string[] = [];
   let secondIndex = [market];
   let otherAccount = jupiterAccount(opensAt - 900);
-  let firstAvailable = true;
-  let secondAvailable = true;
+  let firstFailure: (() => Response) | undefined;
+  let secondFailure: (() => Response) | undefined;
+  let accountFailure: (() => Response) | undefined;
   let now = opensAt + 1_200;
+  const unavailableIndex = () => new Response(null, { status: 503, headers: { "Retry-After": "60" } });
+  const limited = (hint: string) => () => new Response(null, { status: 429, headers: { "Retry-After": hint } });
   const indexReads: string[] = [];
   t.mock.method(Date, "now", () => now * 1_000);
   t.mock.method(globalThis, "fetch", async (input: string, init?: RequestInit) => {
@@ -368,11 +371,13 @@ test("falls back from empty and stale Jupiter indexes, and rejects ambiguous or 
     if (method === "getProgramAccounts") {
       indexReads.push(host);
       const primary = host === "api.mainnet-beta.solana.com";
-      if (primary ? !firstAvailable : !secondAvailable) return new Response(null, { status: 503 });
+      const failure = primary ? firstFailure : secondFailure;
+      if (failure) return failure();
       const result = (primary ? firstIndex : secondIndex).map(pubkey => ({ pubkey, account: jupiterAccount(opensAt) }));
       return Response.json({ jsonrpc: "2.0", id, result });
     }
     assert.equal(method, "getAccountInfo");
+    if (accountFailure) return accountFailure();
     const value = params[0] === market ? jupiterAccount(opensAt) : otherAccount;
     return Response.json({ jsonrpc: "2.0", id, result: { context: { slot: 1 }, value } });
   });
@@ -401,22 +406,51 @@ test("falls back from empty and stale Jupiter indexes, and rejects ambiguous or 
   otherAccount = jupiterAccount(opensAt, "11111111111111111111111111111111");
   await assert.rejects(importForecastPair(link), { status: 404 });
 
-  secondAvailable = false;
+  secondFailure = unavailableIndex;
   const unavailable = "Jupiter Forecast market lookup is temporarily unavailable.";
-  await assert.rejects(importForecastPair(link), { status: 503, message: unavailable });
+  await assert.rejects(importForecastPair(link), { status: 503, message: unavailable, retryAfter: undefined });
 
-  firstAvailable = false;
+  firstFailure = unavailableIndex;
+  const closedGuidance = `${unavailable} Paste the Jupiter Forecast market link for the same window.`;
   await assert.rejects(importForecastPair(link), {
-    status: 503, message: `${unavailable} Paste the Jupiter Forecast market link for the same window.`,
+    status: 503, message: closedGuidance, retryAfter: undefined,
   });
 
+  firstFailure = limited("41");
+  secondFailure = limited("23");
+  indexReads.length = 0;
+  await assert.rejects(importForecastPair(link), { status: 503, message: closedGuidance, retryAfter: 41 });
+  assert.deepEqual(indexReads, ["api.mainnet-beta.solana.com", "api.mainnet.solana.com"]);
+
+  firstFailure = limited("0");
+  secondFailure = limited("-1");
+  await assert.rejects(importForecastPair(link), { status: 503, retryAfter: 0 });
+
+  firstFailure = undefined;
+  firstIndex = [market];
+  accountFailure = limited("72");
+  secondFailure = limited("23");
+  await assert.rejects(importForecastPair(link), { status: 503, message: closedGuidance, retryAfter: 72 });
+
+  accountFailure = undefined;
+  firstFailure = limited("41");
+  secondFailure = undefined;
+  secondIndex = [market];
+  assert.equal((await importForecastPair(link)).jupiter.market, market);
+
+  secondIndex = [market, otherMarket];
+  otherAccount = jupiterAccount(opensAt);
+  await assert.rejects(importForecastPair(link), { status: 422, message: /Several Jupiter markets/ });
+
   now = opensAt + 899;
-  await assert.rejects(importForecastPair(link), { status: 503, message: unavailable });
+  secondFailure = unavailableIndex;
+  await assert.rejects(importForecastPair(link), { status: 503, message: unavailable, retryAfter: 41 });
 });
 
 test("uses the live or upcoming Jupiter catalog for hints when the primary index is empty", async t => {
   let now = opensAt * 1_000;
   let catalogMarket = market;
+  let indexLimited = false;
   const filters: (string | null)[] = [];
   t.mock.method(Date, "now", () => now);
   t.mock.method(globalThis, "fetch", async (input: string, init?: RequestInit) => {
@@ -428,17 +462,21 @@ test("uses the live or upcoming Jupiter catalog for hints when the primary index
         openTime: opensAt, closeTime: opensAt + 900 }] }] });
     }
     const { id, method, params } = JSON.parse(String(init?.body));
-    if (method === "getProgramAccounts") return Response.json({ jsonrpc: "2.0", id, result: [] });
+    if (method === "getProgramAccounts") return indexLimited
+      ? new Response(null, { status: 429, headers: { "Retry-After": "25" } })
+      : Response.json({ jsonrpc: "2.0", id, result: [] });
     assert.equal(method, "getAccountInfo");
     const value = jupiterAccount(params[0] === market ? opensAt : opensAt + 900);
     return Response.json({ jsonrpc: "2.0", id, result: { context: { slot: 1 }, value } });
   });
 
   assert.equal((await importForecastPair(link)).jupiter.market, market);
+  indexLimited = true;
   now -= 60_000;
   assert.equal((await importForecastPair(link)).jupiter.market, market);
   assert.deepEqual(filters, ["live", "upcoming"]);
 
+  indexLimited = false;
   catalogMarket = otherMarket;
   await assert.rejects(importForecastPair(link), { status: 503, message: /no finalized BTC/ });
 });
