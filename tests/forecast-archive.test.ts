@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { setImmediate, setTimeout as delay } from "node:timers/promises";
+import { GET as readForecastReceipt } from "../app/api/forecast/receipt/route";
 import windows from "../app/evidence/btc-windows.json";
 import { forecastExample as pair } from "../lib/forecast-market";
 import { replayPinnedPolymarket, replayPinnedPolymarketForCompare, replayPolymarket } from "../lib/forecast-receipt";
@@ -461,4 +462,69 @@ test("preserves throttling across pinned Polygon receipts and canonical block re
   assert.equal(recovered.evidence?.outcome, capture.receipt.polymarket.outcome);
   assert.deepEqual(recovered.evidence?.records, capture.receipt.polymarket.proofs);
   assert.deepEqual(await partial(), recovered);
+});
+
+test("keeps a reserve Polygon retry hint when the preferred provider has pending finality", async t => {
+  const url = new URL(capture.path, "http://localhost");
+  const [,, report, payout] = url.searchParams.get("receipt")!.split(",");
+  const key = (method: string, value: unknown) => JSON.stringify([method, value]);
+  const recorded = new Map(capture.captured.map(entry => [key(entry.method, entry.param), entry.result]));
+  const payoutReceipt = recorded.get(key("eth_getTransactionReceipt", payout));
+  const reportReceipt = recorded.get(key("eth_getTransactionReceipt", report));
+  assert(payoutReceipt && typeof payoutReceipt === "object" && "blockNumber" in payoutReceipt && typeof payoutReceipt.blockNumber === "string");
+  assert(reportReceipt && typeof reportReceipt === "object" && "blockNumber" in reportReceipt && typeof reportReceipt.blockNumber === "string");
+  const priorHead = hex(BigInt(payoutReceipt.blockNumber) - 1n);
+  let fault: "head" | "block" = "head";
+  let reserve: "limited" | "healthy" | "pending" = "limited";
+  const reads: string[] = [];
+  t.mock.method(globalThis, "fetch", async (input: unknown, init?: RequestInit) => {
+    const { hostname } = new URL(String(input));
+    const { id, method, params } = JSON.parse(String(init?.body));
+    const value = params[0];
+    const found = recorded.get(key(method, value));
+    assert.notEqual(found, undefined, `Unexpected ${method}`);
+    const reply = (result: unknown) => Response.json({ jsonrpc: "2.0", id, result });
+    const target = fault === "head" ? "finalized" : reportReceipt.blockNumber;
+    if (method === "eth_getBlockByNumber" && value === target) {
+      reads.push(hostname);
+      if (hostname === "polygon-bor-rpc.publicnode.com" && reserve === "limited") {
+        return new Response(null, { status: 429, headers: { "Retry-After": "61" } });
+      }
+      if (hostname === "polygon.drpc.org" || reserve === "pending") {
+        return reply(fault === "head" ? { number: priorHead } : { ...(found as object), transactions: [] });
+      }
+    }
+    return reply(found);
+  });
+  const reply = () => readForecastReceipt(new Request(url));
+  const assertProviders = () => assert.deepEqual(reads, ["polygon.drpc.org", "polygon-bor-rpc.publicnode.com"]);
+
+  for (const phase of ["head", "block"] as const) {
+    await t.test(phase, async () => {
+      fault = phase;
+      reserve = "limited";
+      reads.length = 0;
+      const limited = await reply();
+      assert.equal(limited.status, 503);
+      assert.equal(limited.headers.get("Retry-After"), "61");
+      assert.deepEqual(Object.keys(await limited.json()), ["error"]);
+      assertProviders();
+
+      reserve = "healthy";
+      reads.length = 0;
+      const recovered = await reply();
+      assert.equal(recovered.status, 200);
+      assert.equal(recovered.headers.get("Retry-After"), null);
+      assert.deepEqual(await recovered.json(), capture.receipt);
+      assertProviders();
+
+      reserve = "pending";
+      reads.length = 0;
+      const pending = await reply();
+      assert.equal(pending.status, 503);
+      assert.equal(pending.headers.get("Retry-After"), null);
+      assert.deepEqual(Object.keys(await pending.json()), ["error"]);
+      assertProviders();
+    });
+  }
 });

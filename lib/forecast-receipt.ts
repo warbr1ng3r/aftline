@@ -467,17 +467,34 @@ async function finalizedPolygonHeadAt(url: string): Promise<PolygonFinality> {
   return { url, height: BigInt(block.number) };
 }
 
-async function finalizedPolygonHead(minimumBlock = 0n) {
-  const head = await fromRpc(polygonRpcs, finalizedPolygonHeadAt, "Polygon", block => block.height < minimumBlock);
-  if (head.height < minimumBlock) throw new ReviewError(503, "The Polymarket payout has not reached finalized commitment.");
-  return head;
+async function requirePolygonFinality<T>(providers: string[], read: (url: string) => Promise<T>,
+  isPending: (evidence: T) => boolean, pendingMessage: string) {
+  let retryAfter: number | undefined;
+  const evidence = await fromRpc(providers, async url => {
+    try {
+      return await read(url);
+    } catch (error) {
+      if (error instanceof ReviewError && error.status === 503 && error.retryAfter !== undefined) {
+        retryAfter = Math.max(retryAfter ?? 0, error.retryAfter);
+      }
+      throw error;
+    }
+  }, "Polygon", isPending);
+  // fromRpc returns pending evidence when another provider fails, so carry its retry hint here.
+  if (isPending(evidence)) throw new ReviewError(503, pendingMessage, retryAfter);
+  return evidence;
+}
+
+function finalizedPolygonHead(minimumBlock = 0n) {
+  return requirePolygonFinality(polygonRpcs, finalizedPolygonHeadAt, block => block.height < minimumBlock,
+    "The Polymarket payout has not reached finalized commitment.");
 }
 
 async function verifyPolygonReceiptBlocks(receipt: PolygonReceipt, head: PolygonFinality, other = receipt) {
   const receiptHeight = BigInt(receipt.blockNumber);
   const otherHeight = BigInt(other.blockNumber);
   const providers = [head.url, ...polygonRpcs.filter(url => url !== head.url)];
-  const verified = await fromRpc(providers, async url => {
+  await requirePolygonFinality(providers, async url => {
     const finalized = url === head.url ? head : await finalizedPolygonHeadAt(url);
     if (finalized.height < receiptHeight || finalized.height < otherHeight) return false;
     const receiptLookup = observePolygonRead(polygonBlockAt(url, receiptHeight));
@@ -487,8 +504,7 @@ async function verifyPolygonReceiptBlocks(receipt: PolygonReceipt, head: Polygon
     if (receiptBlock instanceof ReviewError) throw strongestPolygonFailure(receiptBlock, otherBlock);
     if (otherBlock instanceof ReviewError) throw otherBlock;
     return matchesPolygonBlock(receipt, receiptHeight, receiptBlock) && matchesPolygonBlock(other, otherHeight, otherBlock);
-  }, "Polygon", canonical => !canonical);
-  if (!verified) throw new ReviewError(503, "The Polygon RPCs have not confirmed the canonical transaction blocks.");
+  }, canonical => !canonical, "The Polygon RPCs have not confirmed the canonical transaction blocks.");
 }
 
 async function findPolygonEvent(contract: string, event: string, condition: string, from: bigint, to: bigint,
