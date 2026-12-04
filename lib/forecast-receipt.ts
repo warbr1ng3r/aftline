@@ -444,6 +444,7 @@ async function findPolygonPayout(condition: string, head: bigint, indexed?: bigi
   // The index hint, range scans and archive reads share a budget across providers.
   const signal = AbortSignal.timeout(5_000);
   let requests = 0;
+  let retryAfter: number | undefined;
   function reader(activeSignal: AbortSignal): typeof polygonRpc {
     return <T>(method: string, params: unknown[], isPending?: (result: T) => boolean) =>
       fromRpc(polygonRpcs, async url => {
@@ -451,7 +452,14 @@ async function findPolygonPayout(condition: string, head: bigint, indexed?: bigi
           throw new ReviewError(503, "The Polymarket payout search is temporarily unavailable.");
         }
         requests++;
-        return polygonRequest<T>(url, method, params, activeSignal);
+        try {
+          return await polygonRequest<T>(url, method, params, activeSignal);
+        } catch (error) {
+          if (error instanceof ReviewError && error.status === 503 && error.retryAfter !== undefined) {
+            retryAfter = Math.max(retryAfter ?? 0, error.retryAfter);
+          }
+          throw error;
+        }
       }, "Polygon", isPending);
   }
 
@@ -480,7 +488,15 @@ async function findPolygonPayout(condition: string, head: bigint, indexed?: bigi
       if (!(error instanceof ReviewError) || error.status !== 503) throw error;
     }
   }
-  return findHistoricalPolygonPayout(condition, tip, read);
+  try {
+    return await findHistoricalPolygonPayout(condition, tip, read);
+  } catch (error) {
+    if (error instanceof ReviewError && error.status === 503 && retryAfter !== undefined &&
+        (error.retryAfter === undefined || error.retryAfter < retryAfter)) {
+      throw new ReviewError(503, "The Polymarket payout search is temporarily unavailable.", retryAfter);
+    }
+    throw error;
+  }
 }
 
 async function polygonPayout(condition: string, head: bigint) {

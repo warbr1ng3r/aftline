@@ -4,6 +4,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import windows from "../app/evidence/btc-windows.json";
 import { forecastExample as pair } from "../lib/forecast-market";
 import { replayPolymarket } from "../lib/forecast-receipt";
+import capture from "./fixtures/forecast-receipt-concurrency.json" with { type: "json" };
 
 const { reportTransaction, settlementTransaction, condition } = windows.find(window => window.opensAt === pair.opensAt)!.polymarket;
 const polygonBinary = "0x1000008dd9001b968442c1000017eae6e0da00ba";
@@ -269,4 +270,77 @@ test("recovers an archived payout when the index is missing, unreadable or stale
   assert.equal(attemptedIndex, false);
   assert.equal(stateProbes.length, 0);
   assert.equal(ranges.length, 0);
+});
+
+test("keeps archive lookup hints only when the exact payout remains unavailable", async t => {
+  const scope = { ...capture.receipt.window, polymarket: capture.receipt.polymarket };
+  const [,, report, payout] = new URL(capture.path, "http://localhost").searchParams.get("receipt")!.split(",");
+  const records = new Map(capture.captured.map(entry => [JSON.stringify([entry.method, entry.param]), entry.result]));
+  const payoutReceipt = records.get(JSON.stringify(["eth_getTransactionReceipt", payout]));
+  const reportReceipt = records.get(JSON.stringify(["eth_getTransactionReceipt", report]));
+  assert(payoutReceipt && typeof payoutReceipt === "object" && "blockNumber" in payoutReceipt &&
+    typeof payoutReceipt.blockNumber === "string" && "logs" in payoutReceipt && Array.isArray(payoutReceipt.logs));
+  assert(reportReceipt && typeof reportReceipt === "object" && "logs" in reportReceipt && Array.isArray(reportReceipt.logs));
+  const payoutLogs = payoutReceipt.logs;
+  const reportLogs = reportReceipt.logs;
+  const height = BigInt(payoutReceipt.blockNumber);
+  let indexLimits: [string | null, string | null] = ["23", "61"];
+  let rangeLimits: [string | null, string | null] = [null, null];
+  let resultMode: "unavailable" | "recovered" | "foreign" = "unavailable";
+  let requests = 0;
+  t.mock.method(globalThis, "fetch", async (input: unknown, init?: RequestInit) => {
+    const { hostname } = new URL(String(input));
+    if (hostname === "data-api.polymarket.com") {
+      return Response.json({ data: [{ condition_id: scope.polymarket.condition, resolved_block: Number(height), status: "resolved" }] });
+    }
+    requests++;
+    const { id, method, params } = JSON.parse(String(init?.body));
+    const reply = (result: unknown) => Response.json({ jsonrpc: "2.0", id, result });
+    if (method === "eth_call" && params[0].to === polygonBinary) {
+      if (params[1] === "finalized") return reply(words(1n));
+      return new Response(null, { status: 503 });
+    }
+    if (method === "eth_getLogs") {
+      if (params[0].address === polygonReporter) return reply(reportLogs);
+      const { fromBlock, toBlock } = params[0];
+      const indexed = BigInt(fromBlock) === height && BigInt(toBlock) === height;
+      if (!indexed && resultMode !== "unavailable") {
+        assert(BigInt(fromBlock) <= height && BigInt(toBlock) >= height);
+        return reply(resultMode === "recovered" ? payoutLogs : payoutLogs.map(log => ({
+          ...log, topics: [log.topics[0], condition],
+        })));
+      }
+      const hint = (indexed ? indexLimits : rangeLimits)[hostname === "polygon.drpc.org" ? 0 : 1];
+      return hint === null ? reply([]) : new Response(null, { status: 429, headers: { "Retry-After": hint } });
+    }
+    const captured = records.get(JSON.stringify([method, params[0]]));
+    assert.notEqual(captured, undefined, `Unexpected ${method} read`);
+    return reply(captured);
+  });
+
+  for (const [indexed, ranged, retryAfter] of [
+    [["23", "61"], [null, null], 61],
+    [["23", "61"], ["73", null], 73],
+    [["0", "-1"], [null, null], 0],
+    [["-1", "invalid"], [null, null], undefined],
+  ] as const) {
+    indexLimits = [...indexed];
+    rangeLimits = [...ranged];
+    requests = 0;
+    await assert.rejects(replayPolymarket(scope), { status: 503, retryAfter });
+    assert.equal(requests, 10);
+  }
+
+  indexLimits = ["23", "61"];
+  resultMode = "recovered";
+  requests = 0;
+  const verified = await replayPolymarket(scope);
+  assert.equal(verified?.outcome, scope.polymarket.outcome);
+  assert.deepEqual(verified?.records, scope.polymarket.proofs);
+  assert.equal(requests, 12);
+
+  resultMode = "foreign";
+  requests = 0;
+  await assert.rejects(replayPolymarket(scope), { status: 422, retryAfter: undefined });
+  assert.equal(requests, 5);
 });
