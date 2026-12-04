@@ -4,7 +4,9 @@ import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { expect, test as browserTest } from "@playwright/test";
+import { retryAfterSeconds } from "../../lib/retry-after";
 
 const market = "https://jup.ag/prediction/BISON-7VcbRw6Mcovd5vMsK1NChu2jeDXqX125uMQGe5u1TwY8";
 const opening = "4r4VDdZkKBJ3w5Cde4qvCuWQQiB4eCqL9ntyMsD963iVtitERh8aLWkzJp2QWTPF8ieq7Z5FPMZPEW96TnnK7iSi";
@@ -255,7 +257,13 @@ test("serves only verified pinned settlements as JSON through RPC and catalog ou
   };
   for (const upstream of ["outage", "rpc-primary"]) {
     await writeFile(mode, upstream);
-    const response = await request.get(receiptUrl.href);
+    let response = await request.get(receiptUrl.href);
+    const retryAfter = response.status() === 503 ? retryAfterSeconds(response.headers()["retry-after"] ?? null) : undefined;
+    if (retryAfter !== undefined && retryAfter <= 15) {
+      // The public alternate can throttle a healthy check. Give it one bounded retry at its advertised time.
+      await delay(retryAfter * 1_000 + 1);
+      response = await request.get(receiptUrl.href);
+    }
     expect(response.status()).toBe(200);
     expect(response.headers()["cache-control"]).toContain("no-store");
     expect(await response.json()).toEqual(verified);
