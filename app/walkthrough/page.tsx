@@ -7,9 +7,19 @@ export const metadata: Metadata = {
   description: "Follow a live Bitcoin window from position selection to finalized payouts, then verify why two opposing positions could both pay zero.",
 };
 
-const recordedWindow = "/compare?market=https%3A%2F%2Fpolymarket.com%2Fevent%2Fbtc-updown-15m-1796329800";
-const recordedJupiterPayout = "https://explorer.solana.com/tx/SoTzMZD34XDnAQjc55BBnvXrZT5ASFWkoBzvzigtvZEDx5MB3ik2QiFRBm7w223GUwcdDKUFw27XqgfKu1LBXh1";
-const recordedPolymarketPayout = "https://polygonscan.com/tx/0x76a11231c85e132ec60183d9fa0e94d6f3e0b99d25ee878a0d7b1ed6632a136f";
+const recordedProof = {
+  market: "https://jup.ag/prediction/BISON-A1s9ib9feNF1F1uGwE8621UeUGSMC53vVw5uujRBkSV1",
+  jupiterOpening: "31EMppEfVajefR1Zor4KeMie3dQGRNPZUuP2ysHYSYrm5DM52TF7RDWfVPjbPJo7Jdgy6xnrtBkBR3xGxPyieYiA",
+  jupiterClosing: "SoTzMZD34XDnAQjc55BBnvXrZT5ASFWkoBzvzigtvZEDx5MB3ik2QiFRBm7w223GUwcdDKUFw27XqgfKu1LBXh1",
+  polymarketReport: "0x235c0947e9c911b19c88b6e2fe7273d6a83d7f8b5bc58c7f9880a998d7e85cd2",
+  polymarketPayout: "0x76a11231c85e132ec60183d9fa0e94d6f3e0b99d25ee878a0d7b1ed6632a136f",
+};
+const recordedWindow = `/compare?${new URLSearchParams({
+  market: recordedProof.market,
+  receipt: [recordedProof.jupiterOpening, recordedProof.jupiterClosing, recordedProof.polymarketReport,
+    recordedProof.polymarketPayout].join(","),
+  side: "DOWN",
+})}`;
 const settlementSignature = "33txPZLbz2oF33WB8Nn4LW7rsaRTpPM1VZvF2buYTM8QTJpE9VkGZxt2L8RWyc3Gxyiz4JYZbM9qtaCttThGyAze";
 const tradeSignature = "5j2yDSN99amTMZ83C5CtF1UsVRbsFUMhFFbXr4mavmooRwbMEQTYFTxW62omdGuBtr4TLM7Hes476UVabLDxXacR";
 const payoutSignature = "Ws2TciA6YCyJPqG539tME2pJG4oaLxmdS7uHQp3akt4V3vUPm33k9mNVYSyvfzeWvTxFBcUZXBzzEgiFmarK1Lz";
@@ -43,8 +53,8 @@ export default function WalkthroughPage() {
         <h2 id="recorded-heading">Recorded live window</h2>
         <p>December 3, 2026, 20:30–20:45 UTC. Both markets settled DOWN. The selected Jupiter DOWN and Polymarket UP positions would have paid out on Jupiter only.</p>
         <div className="audit-examples">
-          <a href={recordedJupiterPayout} target="_blank" rel="noreferrer">Jupiter closing transaction ↗</a>
-          <a href={recordedPolymarketPayout} target="_blank" rel="noreferrer">Polymarket payout transaction ↗</a>
+          <a href={`https://explorer.solana.com/tx/${recordedProof.jupiterClosing}`} target="_blank" rel="noreferrer">Jupiter closing transaction ↗</a>
+          <a href={`https://polygonscan.com/tx/${recordedProof.polymarketPayout}`} target="_blank" rel="noreferrer">Polymarket payout transaction ↗</a>
         </div>
       </section>
       <section id="solana-proof" className="panel walkthrough-proof" aria-labelledby="solana-heading">

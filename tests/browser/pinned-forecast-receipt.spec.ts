@@ -85,6 +85,13 @@ test("shares verified transactions outside the journal without relying on the re
         .toContainText("Shared receipt rejected");
       await expect(recipient.getByText("Payouts verified", { exact: true })).toHaveCount(0);
     }
+
+    await recipient.goto(`${base}/walkthrough`, { waitUntil: "domcontentloaded" });
+    await recipient.getByRole("link", { name: "Open the recorded live window" }).click();
+    await expect(recipient.getByRole("region", { name: "Matched UTC window" })).toContainText("20:30–20:45");
+    await expect(recipient.getByText("Matches finalized payout")).toHaveCount(2, { timeout: 5_000 });
+    await expect(recipient.getByRole("button", { name: "Jupiter DOWN", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await expect(recipient.getByText("1 of 2 positions pay out")).toBeVisible();
   } finally {
     await receiver.close();
     server.kill();
