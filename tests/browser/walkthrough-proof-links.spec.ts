@@ -13,6 +13,8 @@ test("keeps live and saved proof on the first screen when the video is unavailab
   const live = page.getByRole("link", { name: "Open live BTC window", exact: true });
   const saved = page.getByRole("link", { name: "Open the $0 + $0 receipt", exact: true });
   const recorded = page.getByRole("link", { name: "Open the recorded live window", exact: true });
+  const exactJson = (await page.getByRole("link", { name: "Open $0 + $0 receipt JSON", exact: true }).getAttribute("href"))!;
+  await page.route(url => url.pathname + url.search === exactJson, route => route.fulfill({ json: { fixture: true } }));
   await expect(live).toBeInViewport({ ratio: 1 });
   await expect(saved).toBeInViewport({ ratio: 1 });
   await expect(recorded).toBeInViewport({ ratio: 1 });
@@ -26,9 +28,26 @@ test("keeps live and saved proof on the first screen when the video is unavailab
   await page.keyboard.press("Shift+Tab");
   await expect(saved).toBeFocused();
   await page.keyboard.press("Enter");
-  await expect(page).toHaveURL(/\/compare$/);
+  await expect(page).toHaveURL(/\/compare\?side=DOWN#opposing-positions$/);
+  const window = page.getByRole("region", { name: "Matched UTC window" });
+  await expect(window).toContainText("2026-12-03 · 16:15–16:30");
   await expect(page.getByTestId("combined-payout")).toContainText("$0 + $0");
   await expect(page.getByText("Matches finalized payout", { exact: true })).toHaveCount(2);
+  const payouts = page.getByLabel("Hypothetical position payouts");
+  await expect(payouts).toBeInViewport({ ratio: 1 });
+  await expect(page.getByRole("button", { name: "Jupiter DOWN", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(payouts.locator("dt")).toHaveText(["Jupiter Forecast DOWN", "Polymarket UP"]);
+  await expect(payouts.locator("dd")).toHaveText(["Would pay $0", "Would pay $0"]);
+  const exportLink = window.getByRole("link", { name: "Open receipt JSON" });
+  await expect(exportLink).toHaveAttribute("href", exactJson);
+  await window.getByRole("link", { name: "Open receipt link", exact: true }).focus();
+  await page.keyboard.press("Tab");
+  await expect(exportLink).toBeFocused();
+  const exportRequest = page.waitForRequest(request => new URL(request.url()).pathname === "/api/forecast/receipt");
+  await page.keyboard.press("Enter");
+  const request = await exportRequest;
+  expect(request.method()).toBe("GET");
+  await expect(page).toHaveURL(request.url());
 });
 
 test("opens the current BTC comparison from the walkthrough by keyboard", async ({ page }) => {
@@ -83,7 +102,8 @@ test("opens the exact two walkthrough receipts by keyboard without JavaScript", 
   const captions = await page.request.get("/walkthrough.en.vtt");
   expect(captions.ok()).toBe(true);
   expect(await captions.text()).toMatch(/^WEBVTT/);
-  await expect(page.getByRole("link", { name: "Open the $0 + $0 receipt" })).toHaveAttribute("href", "/compare");
+  await expect(page.getByRole("link", { name: "Open the $0 + $0 receipt" }))
+    .toHaveAttribute("href", "/compare?side=DOWN#opposing-positions");
   await expect(page.getByRole("link", { name: "Recheck the receipt" })).toHaveAttribute("href", "/compare?recheck=1");
   await expect(page.getByRole("link", { name: "Open all 48 verified windows" })).toHaveAttribute("href", "/evidence");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);

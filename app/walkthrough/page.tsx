@@ -39,7 +39,9 @@ export default function WalkthroughPage() {
       </div>
       <div className="home-actions">
         <a className="primary action-link" href="/compare?live=1">Open live BTC window</a>
-        <Link className="secondary action-link" href="/compare">Open the $0 + $0 receipt</Link>
+        <Link className="secondary action-link" href={`/compare?side=${forecastReference.polymarket.outcome}#opposing-positions`}>
+          Open the $0 + $0 receipt
+        </Link>
         <Link className="secondary action-link" href={recordedWindow}>Open the recorded live window</Link>
       </div>
       <video
