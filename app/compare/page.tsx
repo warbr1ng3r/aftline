@@ -1,4 +1,4 @@
-import { address } from "@solana/kit";
+import { address, isSignature } from "@solana/kit";
 import type { Metadata } from "next";
 import { unstable_cache } from "next/cache";
 import Link from "next/link";
@@ -100,7 +100,14 @@ function Rules({ ruleSource }: { ruleSource: string }) {
   </section>;
 }
 
-function shareUrl(link?: string, options: { reverse?: boolean; recheck?: boolean; jupiter?: string; polymarket?: string; side?: "UP" | "DOWN" } = {}) {
+function shareUrl(link?: string, options: {
+  reverse?: boolean;
+  recheck?: boolean;
+  jupiter?: string;
+  polymarket?: string;
+  side?: "UP" | "DOWN";
+  receipt?: string;
+} = {}) {
   const params = new URLSearchParams();
   if (link) params.set("market", link);
   if (options.reverse) params.set("example", "reverse");
@@ -108,13 +115,40 @@ function shareUrl(link?: string, options: { reverse?: boolean; recheck?: boolean
   if (options.jupiter !== undefined) params.set("jupiter", options.jupiter);
   if (options.polymarket !== undefined) params.set("polymarket", options.polymarket);
   if (options.side) params.set("side", options.side);
+  if (options.receipt) params.set("receipt", options.receipt);
   return params.size ? `/compare?${params}` : "/compare";
+}
+
+function readSharedReceipt(value: string | string[] | undefined) {
+  if (value === undefined) return;
+  const hashes = typeof value === "string" && value.length <= 311 ? value.split(",") : [];
+  const [openingTransaction, settlementTransaction, report, payout] = hashes;
+  if (hashes.length !== 4 || !isSignature(openingTransaction) || !isSignature(settlementTransaction) ||
+      ![report, payout].every(hash => /^0x[0-9a-f]{64}$/i.test(hash))) {
+    throw new ReviewError(400, "Shared receipt rejected. Its transaction identifiers are invalid.");
+  }
+  return { token: hashes.join(","), jupiter: { openingTransaction, settlementTransaction }, report, payout };
+}
+
+function pinVerifiedReceipt(jupiter: Evidence, polymarket: Evidence) {
+  // Both replayers list their price observation transaction before their payout transaction.
+  return [...jupiter.records.slice(0, 2), ...polymarket.records.slice(0, 2)]
+    .map(({ url }) => new URL(url).pathname.split("/").at(-1)).join(",");
 }
 
 const time = (seconds: number) => new Date(seconds * 1_000).toISOString().slice(11, 16);
 
 export default async function ComparePage({ searchParams }: {
-  searchParams: Promise<{ market?: string | string[]; jupiter?: string | string[]; polymarket?: string | string[]; recheck?: string | string[]; example?: string | string[]; live?: string | string[]; side?: string | string[] }>;
+  searchParams: Promise<{
+    market?: string | string[];
+    jupiter?: string | string[];
+    polymarket?: string | string[];
+    recheck?: string | string[];
+    example?: string | string[];
+    live?: string | string[];
+    side?: string | string[];
+    receipt?: string | string[];
+  }>;
 }) {
   const query = await searchParams;
   const now = Math.floor(Date.now() / 1_000);
@@ -127,11 +161,14 @@ export default async function ComparePage({ searchParams }: {
   const polymarket = typeof query.polymarket === "string" ? query.polymarket.trim().slice(0, 80) : undefined;
   const recheck = query.recheck === "1";
   let pair: ForecastPair | undefined;
+  let sharedReceipt: ReturnType<typeof readSharedReceipt>;
   let journalEntry: typeof journal[number] | undefined;
   let error: string | undefined;
   let canRetry = false;
   try {
     if (Array.isArray(query.market)) throw new ReviewError(400, "Import one market link at a time.");
+    sharedReceipt = readSharedReceipt(query.receipt);
+    if (sharedReceipt && !link) throw new ReviewError(400, "Shared receipt rejected. Its market link is missing.");
     const input = link === undefined ? { market: reference.pair.jupiter.market } : parseForecastLink(link);
     if (recheck || link === undefined) {
       journalEntry = journal.find(entry => "market" in input
@@ -150,7 +187,7 @@ export default async function ComparePage({ searchParams }: {
   const scope = pair;
   const closed = scope !== undefined && now >= scope.closesAt;
   const testing = query.jupiter !== undefined || query.polymarket !== undefined;
-  const knownPayout = link === undefined ? reference.polygonPayout : journalEntry?.polymarket.settlementTransaction;
+  const knownPayout = sharedReceipt?.payout ?? (link === undefined ? reference.polygonPayout : journalEntry?.polymarket.settlementTransaction);
   const polygonProof = Array.isArray(query.polymarket) ? "" : polymarket ?? knownPayout;
   const isReference = link === undefined && !testing;
   const showingReference = closed && isReference && !recheck;
@@ -159,9 +196,9 @@ export default async function ComparePage({ searchParams }: {
     { source: "Saved receipt from finalized mainnet records." },
   ] : scope ? await Promise.all([
     closed || query.jupiter !== undefined
-      ? check(() => replayJupiter(scope, Array.isArray(query.jupiter) ? "" : jupiter, journalEntry?.jupiter)) : {},
+      ? check(() => replayJupiter(scope, Array.isArray(query.jupiter) ? "" : jupiter, sharedReceipt?.jupiter ?? journalEntry?.jupiter)) : {},
     closed || query.polymarket !== undefined
-      ? check(() => replayPolymarket(scope, polygonProof, journalEntry?.polymarket.reportTransaction)) : {},
+      ? check(() => replayPolymarket(scope, polygonProof, sharedReceipt?.report ?? journalEntry?.polymarket.reportTransaction)) : {},
     !closed ? verifyPolymarketWindow(scope)
       .then(() => ({ source: "Both windows confirmed on-chain. Polymarket publishes the TWAP rule for this condition." }))
       .catch(error => error instanceof ReviewError && error.status < 500
@@ -176,12 +213,16 @@ export default async function ComparePage({ searchParams }: {
     now < scope.opensAt ? "Scheduled" : "Live window";
   const cleanLink = shareUrl(link, { reverse, side });
   const recheckLink = shareUrl(link, { reverse, recheck: true, side });
-  const retryLink = recheck ? recheckLink : cleanLink;
+  const retryReceipt = testing || !(sol.rejected || poly.rejected) ? sharedReceipt?.token : undefined;
+  const retryLink = shareUrl(link, { reverse, recheck, side, receipt: retryReceipt });
   const waiting = !outcomes && !testing && !rule.conflict && !sol.rejected && !poly.rejected;
-  const receiptPath = shareUrl(link, { reverse, recheck });
+  const verifiedReceipt = link !== undefined && !testing && sol.evidence && poly.evidence
+    ? pinVerifiedReceipt(sol.evidence, poly.evidence) : undefined;
+  const canonicalMarket = link !== undefined && scope ? `https://jup.ag/prediction/BISON-${scope.jupiter.market}` : undefined;
+  const receiptPath = shareUrl(verifiedReceipt ? canonicalMarket : link, { reverse, recheck, receipt: verifiedReceipt });
   const comparisonPath = testing || !scope ? undefined : shareUrl(
-    link !== undefined ? `https://jup.ag/prediction/BISON-${scope.jupiter.market}` : undefined,
-    { reverse, recheck: link !== undefined && recheck },
+    canonicalMarket,
+    { reverse, recheck: link !== undefined && recheck, receipt: verifiedReceipt },
   );
 
   return <main className="shell terminal">
@@ -251,6 +292,7 @@ export default async function ComparePage({ searchParams }: {
             {reverse && <input type="hidden" name="example" value="reverse" />}
             {recheck && <input type="hidden" name="recheck" value="1" />}
             {side && <input type="hidden" name="side" value={side} />}
+            {retryReceipt && <input type="hidden" name="receipt" value={retryReceipt} />}
             <label htmlFor="forecast-jupiter">Jupiter settlement signature</label>
             <input id="forecast-jupiter" name="jupiter" defaultValue={jupiter} maxLength={100} required />
             <button type="submit" className="secondary">Check Jupiter transaction</button>
@@ -260,6 +302,7 @@ export default async function ComparePage({ searchParams }: {
             {reverse && <input type="hidden" name="example" value="reverse" />}
             {recheck && <input type="hidden" name="recheck" value="1" />}
             {side && <input type="hidden" name="side" value={side} />}
+            {retryReceipt && <input type="hidden" name="receipt" value={retryReceipt} />}
             <label htmlFor="forecast-polymarket">Polymarket payout hash</label>
             <input id="forecast-polymarket" name="polymarket" defaultValue={polymarket} maxLength={80} required />
             <button type="submit" className="secondary">Check Polymarket transaction</button>
