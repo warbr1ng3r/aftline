@@ -36,6 +36,12 @@ export function requireProof(condition: unknown, message: string): asserts condi
   if (!condition) throw new ReviewError(422, message);
 }
 
+function missingMarket(opensAt: number, message: string) {
+  const now = Math.floor(Date.now() / 1_000);
+  const stillPublishing = now >= opensAt - 300 && now < opensAt + 900 + 300;
+  return new ReviewError(stillPublishing ? 503 : 404, message);
+}
+
 export async function fromRpc<Rpc, Result>(rpcs: Rpc[], read: (rpc: Rpc) => Promise<Result>, network: string): Promise<Result> {
   for (const rpc of rpcs) {
     try {
@@ -139,7 +145,7 @@ async function findJupiterMarket(opensAt: number) {
       throw error;
     })));
   const matches = candidates.filter(market => market !== null);
-  if (matches.length === 0) throw new ReviewError(404, "Jupiter Forecast has no finalized BTC 15-minute market for this window yet.");
+  if (matches.length === 0) throw missingMarket(opensAt, "Jupiter Forecast has no finalized BTC 15-minute market for this window yet.");
   requireProof(matches.length === 1, "Several Jupiter markets match this window. Import the intended Jupiter market link.");
   return matches[0];
 }
@@ -149,7 +155,7 @@ async function readPolymarket(opensAt: number) {
   const response = await fetch(`https://gamma-api.polymarket.com/markets/slug/${slug}`, {
     cache: "no-store", signal: AbortSignal.timeout(8_000),
   }).catch(() => null);
-  if (response?.status === 404) throw new ReviewError(404, "Polymarket has no BTC 15-minute market for this exact window yet.");
+  if (response?.status === 404) throw missingMarket(opensAt, "Polymarket has no BTC 15-minute market for this exact window yet.");
   if (!response?.ok) throw new ReviewError(503, "The Polymarket catalog is temporarily unavailable.");
   const market = await response.json() as {
     slug?: string; conditionId?: string; eventStartTime?: string; endDate?: string;
