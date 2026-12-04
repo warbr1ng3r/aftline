@@ -50,6 +50,26 @@ test("remembers a position across reloads for its own market", async ({ page }) 
   await expect(page.getByRole("button", { name: "Jupiter UP", exact: true })).toHaveAttribute("aria-pressed", "true");
 });
 
+test("keeps the chosen position through a reload when browser storage is blocked", async ({ page }) => {
+  await page.addInitScript(() => {
+    const setItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key.startsWith("aftline:forecast-side:")) throw new DOMException("Storage blocked", "SecurityError");
+      setItem.call(this, key, value);
+    };
+  });
+  await page.goto("/compare");
+  await expect(page.getByRole("button", { name: "Copy receipt link", exact: true })).toBeVisible();
+  await page.getByText("Check opposing positions", { exact: true }).click();
+  await page.getByRole("button", { name: "Jupiter UP", exact: true }).click();
+  await expect(page.getByText("2 of 2 positions pay out")).toBeVisible();
+
+  await page.reload();
+  await expect(page.getByText("2 of 2 positions pay out")).toBeVisible({ timeout: 3_000 });
+  await expect(page).toHaveURL(url => url.searchParams.get("side") === "UP");
+  await expect(page.getByRole("region", { name: "Matched UTC window" })).toContainText("16:15–16:30");
+});
+
 test("shares the chosen sides in the same window with a different browser", async ({ browser, page }) => {
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   const receiver = await browser.newContext({ viewport: { width: 320, height: 568 } });

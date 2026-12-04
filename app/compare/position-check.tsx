@@ -99,14 +99,15 @@ export function PositionCheck({ market, proofs, sharedSide, comparisonPath, rech
     setJupiter(side);
     const url = new URL(window.location.href);
     const current = positionSide(url.searchParams);
-    if (current && current !== side) {
-      url.searchParams.set("side", side);
-      window.history.replaceState(null, "", url);
-    }
+    let keepSideInUrl = current !== undefined;
     try {
       sessionStorage.setItem(storageKey, side);
     } catch {
-      // Keep the choice on the current page.
+      keepSideInUrl = true;
+    }
+    if (keepSideInUrl && current !== side) {
+      url.searchParams.set("side", side);
+      window.history.replaceState(null, "", url);
     }
   }
 
