@@ -266,7 +266,7 @@ export default async function ComparePage({ searchParams }: {
   const importedMarket = link === undefined ? undefined : canonicalMarket;
   const pendingReceipt = closed && waiting && recoveredPolymarket?.message ? sharedReceipt?.token : undefined;
   const importedReceipt = importedMarket ? verifiedReceipt ?? pendingReceipt : undefined;
-  const copySubject = outcomes && !testing ? "receipt" : pendingReceipt ? "comparison" : "market";
+  const copySubject = outcomes && !testing ? "receipt" : pendingReceipt ? "proof" : "market";
   const copyPath = shareUrl(importedMarket, { reverse, recheck, receipt: importedReceipt });
   const comparisonPath = testing || !scope ? undefined : shareUrl(
     importedMarket,

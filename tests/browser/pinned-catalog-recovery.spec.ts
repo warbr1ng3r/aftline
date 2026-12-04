@@ -58,6 +58,7 @@ test.skip(Boolean(process.env.SETTLEMENT_E2E_URL), "Requires an isolated catalog
 
 test("keeps the verified Jupiter result while the pinned Polygon payout RPC is unavailable", async ({ page, pinnedServer }) => {
   const { base, mode } = pinnedServer;
+  await page.setViewportSize({ width: 320, height: 800 });
   const link = (token = receipt) => `${base}/compare?${new URLSearchParams({ market, receipt: token })}`;
   const window = page.getByRole("region", { name: "Matched UTC window" });
   const jupiter = page.getByRole("region", { name: "Jupiter Forecast" });
@@ -78,13 +79,29 @@ test("keeps the verified Jupiter result while the pinned Polygon payout RPC is u
   await expect(page.getByRole("link", { name: /Open receipt JSON/ })).toHaveCount(0);
   const retryHref = await window.getByRole("link", { name: /Refresh finalized proofs/ }).getAttribute("href");
   expect(new URL(retryHref!, base).searchParams.get("receipt")).toBe(receipt);
+  const comparisonCopy = page.getByRole("button", { name: "Copy comparison link", exact: true });
+  const proofCopy = window.getByRole("button", { name: "Copy proof link", exact: true });
+  await expect(comparisonCopy).toHaveCount(1, { timeout: 3_000 });
+  await expect(proofCopy).toBeVisible();
+  await expect(comparisonCopy).toBeVisible();
+
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
-  await window.getByRole("button", { name: "Copy comparison link" }).click();
+  const up = page.getByRole("button", { name: "Jupiter UP", exact: true });
+  await up.click();
+  await proofCopy.focus();
+  await page.keyboard.press("Enter");
   await expect(window.getByRole("button", { name: "Link copied" })).toBeVisible();
-  const copied = new URL(await page.evaluate(() => navigator.clipboard.readText()));
-  expect(copied.searchParams.get("market")).toBe(market);
-  expect(copied.searchParams.get("receipt")).toBe(receipt);
+  const proof = new URL(await page.evaluate(() => navigator.clipboard.readText()));
+  expect(proof.pathname).toBe("/compare");
+  expect([...proof.searchParams]).toEqual([["market", market], ["receipt", receipt]]);
+  await comparisonCopy.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".position-check").getByRole("button", { name: "Link copied" })).toBeVisible();
+  const comparison = new URL(await page.evaluate(() => navigator.clipboard.readText()));
+  expect(comparison.pathname).toBe(proof.pathname);
+  expect([...comparison.searchParams]).toEqual([...proof.searchParams, ["side", "UP"]]);
   await expect(window.getByRole("button", { name: "Copy receipt link" })).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= globalThis.innerWidth)).toBe(true);
   const json = await page.request.get(`${base}/api/forecast/receipt?${new URLSearchParams({ market, receipt })}`);
   expect(json.status()).toBe(503);
   expect(await json.json()).toEqual({ error: expect.any(String) });
@@ -93,6 +110,9 @@ test("keeps the verified Jupiter result while the pinned Polygon payout RPC is u
   await page.goto(new URL(retryHref!, base).href);
   await expect(window).toContainText("Payouts verified");
   await expect(page.getByText("Matches finalized payout", { exact: true })).toHaveCount(2);
+  await expect(window.getByRole("button", { name: "Copy receipt link", exact: true })).toBeVisible();
+  await expect(proofCopy).toHaveCount(0);
+  await expect(up).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByRole("link", { name: /Open receipt JSON/ })).toBeVisible();
 
   await writeFile(mode, "payout-unavailable");

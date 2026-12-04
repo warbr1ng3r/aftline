@@ -2,7 +2,7 @@
 
 import { useCallback, useRef, useState } from "react";
 
-type CopySubject = "receipt" | "comparison" | "market";
+type CopySubject = "receipt" | "proof" | "comparison" | "market";
 type CopyState = { path?: string; subject: CopySubject; copied?: boolean; manualLink?: string };
 
 export function CopyLink({ path, subject = "receipt" }: { path?: string; subject?: CopySubject } = {}) {
