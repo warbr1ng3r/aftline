@@ -90,21 +90,26 @@ async function jupiterHistory(rpc: typeof solanaRpcs[number], market: ForecastPa
 
 async function findJupiterTransactions(pair: ForecastPair, closeSlot: bigint) {
   const market = pair.jupiter.market;
-  const reads = new Map<string, Promise<SolanaTransaction | undefined>>();
+  const finalized = new Map<string, SolanaTransaction>();
 
-  async function find(rows: SolanaHistory[number][], instruction: string) {
+  async function find(rows: SolanaHistory[number][], instruction: string,
+    reads: Map<string, Promise<SolanaTransaction | undefined>>) {
     const tag = anchorTag(instruction);
     for (const row of rows.slice(0, 8)) {
       const key = `${row.signature}:${row.slot}`;
+      const cached = finalized.get(key);
       let read = reads.get(key);
-      if (!read) {
-        read = solanaTransaction(row.signature, row.slot).catch((error: unknown) => {
+      if (!cached && !read) {
+        read = solanaTransaction(row.signature, row.slot).then(tx => {
+          finalized.set(key, tx);
+          return tx;
+        }, (error: unknown) => {
           if (!(error instanceof ReviewError) || error.status !== 503) throw error;
           return undefined;
         });
         reads.set(key, read);
       }
-      const tx = await read;
+      const tx = cached ?? await read;
       if (tx?.transaction.message.instructions.some(ix => ix.programId === issuer && "data" in ix &&
           ix.accounts[1] === market &&
           Buffer.from(base58.encode(ix.data)).subarray(0, 8).equals(tag))) return tx;
@@ -125,9 +130,11 @@ async function findJupiterTransactions(pair: ForecastPair, closeSlot: bigint) {
     const recent = history.filter(row => row.err === null);
     const opening = recent.filter(row => row.blockTime != null && row.blockTime >= BigInt(pair.opensAt) &&
       row.blockTime <= BigInt(pair.closesAt)).reverse();
+    // Both scans share unavailable reads only for this provider's history.
+    const reads = new Map<string, Promise<SolanaTransaction | undefined>>();
     return Promise.all([
-      find(opening, openInstruction),
-      find(recent.filter(row => row.slot === closeSlot), closeInstruction),
+      find(opening, openInstruction, reads),
+      find(recent.filter(row => row.slot === closeSlot), closeInstruction, reads),
     ]);
   }, "Solana");
 }

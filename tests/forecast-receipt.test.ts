@@ -178,8 +178,50 @@ test("scans past unavailable history candidates and requires the opening transac
   preferredOpeningSlot = 11;
   openingHistorySlot = 10;
   await assert.rejects(replayJupiter(pair), { status: 503 });
-  assert.equal(reads.get(unavailableAtClose), 2);
+  assert.equal(reads.get(openingTransaction), 4);
+  assert.equal(reads.get(unavailableAtClose), 4);
   assert.equal(reads.get(settlementTransaction), 1);
+});
+
+test("retries unavailable transactions from the alternate finalized Jupiter history", async t => {
+  const { openingTransaction, settlementTransaction, market } = row.jupiter;
+  const unreadable = foreign.jupiter.settlementTransaction;
+  const historyReads: string[] = [];
+  const transactionReads = new Map<string, number>();
+  const opening = jupiterTransaction(openingTransaction, market, true);
+  const closing = jupiterTransaction(settlementTransaction, market);
+  t.mock.method(globalThis, "fetch", async (input: unknown, init?: RequestInit) => {
+    const host = new URL(String(input)).hostname;
+    const { id, method, params } = JSON.parse(String(init?.body));
+    assert.equal(params[1].commitment ?? "finalized", "finalized");
+    let result: unknown;
+    if (method === "getAccountInfo") {
+      result = { context: { slot: 12 }, value: jupiterAccount() };
+    } else if (method === "getSignaturesForAddress") {
+      historyReads.push(host);
+      result = [
+        { signature: unreadable, slot: closing.slot, blockTime: closing.blockTime, err: null },
+        { signature: settlementTransaction, slot: closing.slot, blockTime: closing.blockTime, err: null },
+        { signature: openingTransaction, slot: opening.slot, blockTime: opening.blockTime, err: null },
+      ];
+    } else {
+      assert.equal(method, "getTransaction");
+      const signature = params[0];
+      transactionReads.set(signature, (transactionReads.get(signature) ?? 0) + 1);
+      if (signature === openingTransaction && historyReads.length === 1) return new Response(null, { status: 503 });
+      result = signature === openingTransaction ? opening : signature === settlementTransaction ? closing : null;
+    }
+    return Response.json({ jsonrpc: "2.0", id, result });
+  });
+
+  const proof = await replayJupiter(pair);
+  assert.equal(proof?.outcome, "UP");
+  assert.equal(proof?.records[0].url, `https://explorer.solana.com/tx/${openingTransaction}`);
+  assert.equal(proof?.records[1].url, `https://explorer.solana.com/tx/${settlementTransaction}`);
+  assert.deepEqual(historyReads, ["solana-rpc.publicnode.com", "api.mainnet-beta.solana.com"]);
+  assert.equal(transactionReads.get(openingTransaction), 3);
+  assert.equal(transactionReads.get(settlementTransaction), 1);
+  assert.equal(transactionReads.get(unreadable), 4);
 });
 
 test("verifies the known Polygon report without querying indexed logs", async t => {
