@@ -15,6 +15,12 @@ function recordedResult(method: string, params: unknown) {
   return response.result;
 }
 
+function recordedHistoricalTransaction(signature: string) {
+  const result = recordedResult("getTransaction", [signature, { encoding: "jsonParsed", maxSupportedTransactionVersion: 0 }]);
+  assert(result && typeof result === "object" && "transaction" in result && result.transaction && !Array.isArray(result.transaction));
+  return { ...result, transaction: result.transaction };
+}
+
 test("verifies a finalized Pyth payout for overlapping readers with one resolving transaction read", async t => {
   // Recorded devnet responses for the actual NO receipt, without a second copy of the resolving transaction.
   const settlementReads: string[] = [];
@@ -53,6 +59,7 @@ test("the public Pyth receipt can recover from incomplete finalized evidence", a
     "wrong-owner" | "wrong-layout" | undefined;
   const historyReads: string[] = [];
   const transactionReads: string[] = [];
+  const historicalOverrides = new Map<string, object>();
   let snapshotReads = 0;
   t.mock.method(globalThis, "fetch", async (_input: unknown, init?: RequestInit) => {
     const { id, method, params } = JSON.parse(String(init?.body));
@@ -67,6 +74,7 @@ test("the public Pyth receipt can recover from incomplete finalized evidence", a
       }
     } else if (method === "getTransaction") {
       transactionReads.push(params[0]);
+      result = historicalOverrides.get(params[0]) ?? recorded;
     } else if (method === "getMultipleAccounts" && params[0][0] === config) {
       snapshotReads += 1;
       assert(typeof recorded === "object" && recorded && !Array.isArray(recorded) && "value" in recorded);
@@ -124,12 +132,47 @@ test("the public Pyth receipt can recover from incomplete finalized evidence", a
   }
 
   fault = undefined;
+  const ruleSignature = "2HJ9MLfpGo78WGvMHKyikqbTBpDrKpEs6VDeiaVh77hDn5hynzBa8VFBfMxfvVzdNXg5kGvNnDaUjDTmtFKqjywQ";
+  const priceSignature = "2nQsQ7Wd517bewro6tnGgZY71wU5z8bqNwrzu7TDUzfYhTVHAeMHrbPwhppQa5Jwksqbiw3yCoPVqruoijJBZsN5";
+  const ruleRecord = recordedHistoricalTransaction(ruleSignature);
+  const priceRecord = recordedHistoricalTransaction(priceSignature);
+  for (const [label, signature, result, status, message] of [
+    ["missing rule metadata", ruleSignature, { ...ruleRecord, meta: null }, 503, /historical devnet transaction is unavailable/],
+    ["missing rule status", ruleSignature, { ...ruleRecord, meta: {} }, 503, /historical devnet transaction is unavailable/],
+    ["missing publish time", priceSignature, { ...priceRecord, blockTime: null }, 503, /historical devnet transaction is unavailable/],
+    ["missing historical signature", ruleSignature, { ...ruleRecord, transaction: { ...ruleRecord.transaction, signatures: [] } },
+      503, /historical devnet transaction is unavailable/],
+    ["missing historical message", priceSignature, { ...priceRecord, transaction: { signatures: [priceSignature] } },
+      503, /historical devnet transaction is unavailable/],
+    ["failed rule transaction", ruleSignature, { ...ruleRecord, meta: { err: "AccountNotFound" } }, 422, /eligible finalized record/],
+    ["wrong publish signature", priceSignature, { ...priceRecord, transaction: { ...priceRecord.transaction, signatures: [ruleSignature] } },
+      422, /eligible finalized record/],
+    ["rule timestamp after cutoff", ruleSignature, { ...ruleRecord, blockTime: 1794061226 }, 422, /recorded market timeline/],
+  ] as const) {
+    await t.test(label, async () => {
+      historicalOverrides.set(signature, result);
+      historyReads.length = 0;
+      transactionReads.length = 0;
+      try {
+        const response = await read();
+        assert.equal(response.status, status);
+        assert.match((await response.json()).error, message);
+        assert.deepEqual(historyReads, [config, price]);
+        assert.deepEqual(transactionReads, [pythExampleSignature, ruleSignature, priceSignature]);
+      } finally {
+        historicalOverrides.clear();
+      }
+    });
+  }
+
   const recovered = await read();
   assert.equal(recovered.status, 200);
   const proof = await recovered.json();
   assert.equal(proof.kind, "pyth");
   assert.equal(proof.outcome, "NO");
-  assert.equal(proof.transactions.at(-1)?.signature, pythExampleSignature);
+  assert.equal(proof.postedAt, 1794061221);
+  assert.deepEqual(proof.transactions.map(({ signature }: { signature: string }) => signature),
+    [ruleSignature, priceSignature, pythExampleSignature]);
   assert.equal(proof.transactions.at(-1)?.slot, "519688026");
 });
 

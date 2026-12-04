@@ -27,9 +27,13 @@ async function historicalTransaction(id: Signature) {
   const result = await rpc.getTransaction(id, {
     commitment: "finalized", encoding: "jsonParsed", maxSupportedTransactionVersion: 0,
   }).send(rpcRequest());
-  if (!result) throw new ReviewError(503, "This historical devnet transaction is unavailable from the current RPC.");
-  requireProof(result.meta && !result.meta.err && result.transaction.signatures[0] === id &&
-    result.blockTime != null, "A transaction in this example is not an eligible finalized record.");
+  const returnedSignature = result?.transaction?.signatures?.[0];
+  requireProof(result?.meta?.err == null && (returnedSignature == null || returnedSignature === id),
+    "A transaction in this example is not an eligible finalized record.");
+  if (result?.meta?.err !== null || result.blockTime == null || returnedSignature == null ||
+      !Array.isArray(result.transaction?.message?.instructions)) {
+    throw new ReviewError(503, "This historical devnet transaction is unavailable from the current RPC.");
+  }
   return { ...result, meta: result.meta, blockTime: Number(result.blockTime) };
 }
 
