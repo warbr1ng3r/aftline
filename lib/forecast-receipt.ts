@@ -467,8 +467,8 @@ async function finalizedPolygonHeadAt(url: string): Promise<PolygonFinality> {
   return { url, height: BigInt(block.number) };
 }
 
-async function requirePolygonFinality<T>(providers: string[], read: (url: string) => Promise<T>,
-  isPending: (evidence: T) => boolean, pendingMessage: string) {
+async function readPolygonWithRetryHint<T>(providers: string[], read: (url: string) => Promise<T>,
+  isPending: (evidence: T) => boolean) {
   let retryAfter: number | undefined;
   const evidence = await fromRpc(providers, async url => {
     try {
@@ -480,7 +480,13 @@ async function requirePolygonFinality<T>(providers: string[], read: (url: string
       throw error;
     }
   }, "Polygon", isPending);
-  // fromRpc returns pending evidence when another provider fails, so carry its retry hint here.
+  // fromRpc returns pending evidence when another provider fails, so keep its retry hint alongside it.
+  return { evidence, retryAfter };
+}
+
+async function requirePolygonFinality<T>(providers: string[], read: (url: string) => Promise<T>,
+  isPending: (evidence: T) => boolean, pendingMessage: string) {
+  const { evidence, retryAfter } = await readPolygonWithRetryHint(providers, read, isPending);
   if (isPending(evidence)) throw new ReviewError(503, pendingMessage, retryAfter);
   return evidence;
 }
@@ -642,20 +648,23 @@ async function findPolygonPayout(condition: string, head: bigint, index: Polygon
 }
 
 async function polygonPayout(condition: string, head: bigint) {
-  const final = await polygonRpc<string>("eth_call", polygonResultQuery(condition, "finalized"), state => {
+  const { evidence: final, retryAfter } = await readPolygonWithRetryHint(polygonRpcs, async url => {
+    const state = await polygonRequest<unknown>(url, "eth_call", polygonResultQuery(condition, "finalized"));
     if (!isPolygonResultState(state)) throw new ReviewError(503, "The finalized Polymarket state is unavailable.");
-    return BigInt(state) === 0n;
-  });
-  if (BigInt(final) === 0n) return null;
+    return state;
+  }, state => BigInt(state) === 0n);
+  if (BigInt(final) === 0n) {
+    if (retryAfter !== undefined) throw new ReviewError(503, "The Polymarket payout has not reached finalized commitment.", retryAfter);
+    return null;
+  }
   const index = await readPolygonPayoutIndex(condition);
   return polygonReceipt(await findPolygonPayout(condition, head, index));
 }
 
-async function polygonReporterCall(data: string, length: number) {
-  const result = await polygonRpc<unknown>("eth_call", [{ to: polygonReporter, data }, "finalized"],
-    value => !hasAbiWords(value, length));
-  if (!hasAbiWords(result, length)) throw new ReviewError(503, "The Polygon reporter evidence is temporarily unavailable.");
-  return result;
+function polygonReporterCall(data: string, length: number) {
+  return requirePolygonFinality(polygonRpcs,
+    url => polygonRequest<string>(url, "eth_call", [{ to: polygonReporter, data }, "finalized"]),
+    value => !hasAbiWords(value, length), "The Polygon reporter evidence is temporarily unavailable.");
 }
 
 export async function verifyPolymarketWindow(pair: PolymarketPair) {

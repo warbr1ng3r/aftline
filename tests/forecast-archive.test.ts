@@ -381,6 +381,90 @@ test("keeps archive lookup hints only when the exact payout remains unavailable"
   }
 });
 
+test("keeps reserve provider delays for pending Polygon payout and reporter calls", async t => {
+  const scope = { ...capture.receipt.window, polymarket: capture.receipt.polymarket };
+  const [,, report, payout] = new URL(capture.path, "http://localhost").searchParams.get("receipt")!.split(",");
+  const key = (method: string, value: unknown) => JSON.stringify([method, value]);
+  const records = new Map(capture.captured.map(entry => [key(entry.method, entry.param), entry.result]));
+  function receipt(id: string) {
+    const record = records.get(key("eth_getTransactionReceipt", id));
+    assert(record && typeof record === "object" && "logs" in record && Array.isArray(record.logs) &&
+      "blockNumber" in record && typeof record.blockNumber === "string");
+    return record;
+  }
+  const payoutReceipt = receipt(payout);
+  const reportReceipt = receipt(report);
+  const hosts = ["polygon.drpc.org", "polygon-bor-rpc.publicnode.com"];
+  const observed: string[] = [];
+  let indexReads = 0;
+  let selector = "0x8b005065";
+  let preferred: unknown = words(0n);
+  let reserve: "limited" | "pending" | "healthy" = "limited";
+  t.mock.method(globalThis, "fetch", async (input: unknown, init?: RequestInit) => {
+    const { hostname } = new URL(String(input));
+    if (hostname === "data-api.polymarket.com") {
+      indexReads++;
+      return Response.json({ data: [{ condition_id: scope.polymarket.condition,
+        resolved_block: Number(BigInt(payoutReceipt.blockNumber)), status: "resolved" }] });
+    }
+    const { id, method, params } = JSON.parse(String(init?.body));
+    const reply = (result: unknown) => Response.json({ jsonrpc: "2.0", id, result });
+    if (method === "eth_call" && params[0].data.startsWith(selector)) {
+      assert.equal(params[1], "finalized");
+      observed.push(hostname);
+      if (hostname === hosts[0] || reserve === "pending") return reply(preferred);
+      if (reserve === "limited") return new Response(null, { status: 429, headers: { "Retry-After": "61" } });
+    }
+    if (method === "eth_call" && params[0].to === polygonBinary) return reply(words(1n));
+    if (method === "eth_getLogs") return reply(params[0].address === polygonReporter ? reportReceipt.logs : payoutReceipt.logs);
+    const found = records.get(key(method, params[0]));
+    assert.notEqual(found, undefined, `Unexpected ${method}`);
+    return reply(found);
+  });
+
+  for (const [phase, prefix, pendingValue] of [
+    ["BinaryModule state", "0x8b005065", words(0n)], ["reporter window", "0x310e8bae", "0x"],
+    ["reporter question", "0xefbcb9d5", "0x"],
+  ] as const) {
+    await t.test(phase, async () => {
+      selector = prefix;
+      preferred = pendingValue;
+      reserve = "limited";
+      indexReads = 0;
+      observed.length = 0;
+      await assert.rejects(replayPolymarket(scope), { status: 503, retryAfter: 61 });
+      assert.deepEqual(observed, hosts);
+      if (prefix === "0x8b005065") assert.equal(indexReads, 0);
+
+      reserve = "pending";
+      observed.length = 0;
+      if (prefix === "0x8b005065") {
+        assert.equal(await replayPolymarket(scope), null);
+        assert.equal(indexReads, 0);
+      } else {
+        await assert.rejects(replayPolymarket(scope), { status: 503, retryAfter: undefined });
+      }
+      assert.deepEqual(observed, hosts);
+
+      reserve = "healthy";
+      observed.length = 0;
+      const verified = await replayPolymarket(scope);
+      const prices = [scope.polymarket.open, scope.polymarket.close].map(value => {
+        const [whole, fraction = ""] = value.split(".");
+        return BigInt(whole + fraction.padEnd(18, "0"));
+      });
+      assert.deepEqual(verified, { outcome: scope.polymarket.outcome, open: prices[0], close: prices[1], records: scope.polymarket.proofs });
+      assert.deepEqual(observed, hosts);
+    });
+  }
+
+  selector = "0x310e8bae";
+  preferred = words(0n, 900n, BigInt(scope.opensAt), BigInt(scope.closesAt));
+  observed.length = 0;
+  await assert.rejects(replayPolymarket(scope), { status: 422, retryAfter: undefined });
+  assert.deepEqual(observed, [hosts[0]]);
+});
+
 test("preserves throttling across pinned Polygon receipts and canonical block reads", async t => {
   const scope = capture.receipt.window;
   const [,, report, payout] = new URL(capture.path, "http://localhost").searchParams.get("receipt")!.split(",");
