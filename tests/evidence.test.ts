@@ -181,7 +181,7 @@ test("waits for the complete Coinbase minute and uses only its exact candle", as
   assert.deepEqual(await fetchCandle("SOL-USD", endTime), { candleStart: endTime, close: "101" });
 });
 
-test("uses only valid Coinbase Retry-After hints on rate-limited candle reads", async t => {
+test("uses only valid Coinbase Retry-After hints on throttled or unavailable candle reads", async t => {
   const now = (endTime + 60) * 1_000;
   t.mock.method(Date, "now", () => now);
   const fetch = t.mock.method(globalThis, "fetch");
@@ -195,7 +195,11 @@ test("uses only valid Coinbase Retry-After hints on rate-limited candle reads", 
     { status: 429, hint: "-1", expected: null },
     { status: 429, hint: "2026-12-02T04:06:12.000Z", expected: null },
     { status: 429, hint: "9007199254740992", expected: null },
-    { status: 503, hint: "45", expected: null },
+    { status: 503, hint: "45", expected: "45" },
+    { status: 503, hint: retryDate, expected: "12" },
+    { status: 503, hint: undefined, expected: null },
+    { status: 503, hint: "-1", expected: null },
+    { status: 502, hint: "45", expected: null },
   ];
   for (const { status, hint, expected } of responses) {
     fetch.mock.mockImplementation(async () => new Response(null, {

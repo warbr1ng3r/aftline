@@ -345,20 +345,22 @@ test("pre-sign review exposes Coinbase Retry-After and withholds the transaction
   t.mock.timers.enable({ apis: ["Date"], now: (endTime + 65) * 1_000 });
   const { market, payer, state } = await setup(t);
   state.marketName = "SD3 CB SOL-USD > 99";
-  state.candleResponse = () => new Response(null, { status: 429, headers: { "Retry-After": "45" } });
   const review = () => reviewMarket(new Request("http://localhost/api/review", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ market, candidate: "YES", wallet: payer.address }),
   }));
 
-  const blocked = await review();
-  assert.equal(blocked.status, 503);
-  assert.equal(blocked.headers.get("Retry-After"), "45");
-  const unavailable = await blocked.json();
-  assert.match(unavailable.error, /Coinbase.*Try again in 45 seconds/);
-  assert.equal(unavailable.transaction, undefined);
-  assert.equal(state.candleReads, 1);
+  for (const status of [429, 503]) {
+    state.candleResponse = () => new Response(null, { status, headers: { "Retry-After": "45" } });
+    const blocked = await review();
+    assert.equal(blocked.status, 503);
+    assert.equal(blocked.headers.get("Retry-After"), "45", `Coinbase ${status}`);
+    const unavailable = await blocked.json();
+    assert.match(unavailable.error, /Coinbase.*Try again in 45 seconds/);
+    assert.equal(unavailable.transaction, undefined);
+  }
+  assert.equal(state.candleReads, 2);
   assert.equal(state.simulationCount, 0);
 
   state.candleResponse = () => Response.json([[endTime, 98, 102, 99, 101, 1000]]);
@@ -368,7 +370,7 @@ test("pre-sign review exposes Coinbase Retry-After and withholds the transaction
   assert.equal(ready.decision, "ready");
   assert.equal(ready.observation.outcome, "YES");
   assert.equal(typeof ready.transaction, "string");
-  assert.equal(state.candleReads, 2);
+  assert.equal(state.candleReads, 3);
   assert.equal(state.simulationCount, 1);
   assert.equal(state.sendCount, 0);
 });

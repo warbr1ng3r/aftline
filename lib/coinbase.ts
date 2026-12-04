@@ -1,5 +1,5 @@
 import { ReviewError } from "./review-error";
-import { retryAfterSeconds } from "./retry-after";
+import { serviceRetryAfter } from "./retry-after";
 
 export type CoinbasePair = "BTC-USD" | "ETH-USD" | "SOL-USD";
 
@@ -38,7 +38,7 @@ export async function fetchCandle(pair: CoinbasePair, start: number): Promise<Pr
     cache: "no-store", signal: AbortSignal.timeout(8_000),
   }).catch(() => null);
   if (!response?.ok) {
-    const retryAfter = response?.status === 429 ? retryAfterSeconds(response.headers.get("Retry-After")) : undefined;
+    const retryAfter = serviceRetryAfter(response?.status, response?.headers);
     const hint = retryAfter !== undefined && retryAfter > 0
       ? ` Try again in ${retryAfter} ${retryAfter === 1 ? "second" : "seconds"}.` : "";
     throw new ReviewError(503, unavailable + hint, retryAfter);
