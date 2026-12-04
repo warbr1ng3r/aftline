@@ -119,6 +119,7 @@ const closeInstruction = "global:resolve_market_with_chainlink";
 
 type JupiterPair = Pick<ForecastPair, "opensAt" | "closesAt" | "jupiter">;
 type SolanaHistory = Awaited<ReturnType<typeof jupiterHistory>>;
+type JupiterHistoryRead = Promise<SolanaTransaction | ReviewError | undefined>;
 
 async function jupiterHistory(rpc: typeof solanaRpcs[number], market: ForecastPair["jupiter"]["market"],
   closeSlot: bigint, before?: string) {
@@ -132,17 +133,19 @@ async function findJupiterTransactions(pair: JupiterPair, closeSlot: bigint) {
   const opensAt = BigInt(pair.opensAt);
   const closesAt = BigInt(pair.closesAt);
   const finalized = new Map<string, SolanaTransaction>();
+  const throttled = new Map<string, ReviewError>();
 
   function isOpeningTime(time: bigint | null | undefined) {
     return time != null && time >= opensAt && time <= closesAt;
   }
 
   async function find(rows: SolanaHistory[number][], instruction: string,
-    reads: Map<string, Promise<SolanaTransaction | undefined>>) {
+    reads: Map<string, JupiterHistoryRead>) {
     const tag = anchorTag(instruction);
+    let retryAfter: number | undefined;
     for (const row of rows.slice(0, 8)) {
       const key = `${row.signature}:${row.slot}`;
-      const cached = finalized.get(key);
+      const cached = finalized.get(key) ?? throttled.get(key);
       let read = reads.get(key);
       if (!cached && !read) {
         read = solanaTransaction(row.signature, row.slot).then(tx => {
@@ -150,17 +153,23 @@ async function findJupiterTransactions(pair: JupiterPair, closeSlot: bigint) {
           return tx;
         }, (error: unknown) => {
           if (!(error instanceof ReviewError) || error.status !== 503) throw error;
-          return undefined;
+          if (error.retryAfter === undefined) return undefined;
+          throttled.set(key, error);
+          return error;
         });
         reads.set(key, read);
       }
       const tx = cached ?? await read;
+      if (tx instanceof ReviewError) {
+        retryAfter = Math.max(retryAfter ?? 0, tx.retryAfter ?? 0);
+        continue;
+      }
       if (!tx || (instruction === openInstruction && !isOpeningTime(tx.blockTime))) continue;
       if (tx.transaction.message.instructions.some(ix => ix.programId === issuer && "data" in ix &&
           ix.accounts[1] === market &&
-          Buffer.from(base58.encode(ix.data)).subarray(0, 8).equals(tag))) return tx;
+          Buffer.from(base58.encode(ix.data)).subarray(0, 8).equals(tag))) return { tx };
     }
-    throw new ReviewError(503, "The expected Jupiter price transaction has not been found in finalized market history.");
+    return { retryAfter };
   }
 
   return fromRpc(solanaRpcs, async rpc => {
@@ -180,11 +189,17 @@ async function findJupiterTransactions(pair: JupiterPair, closeSlot: bigint) {
       ...beforeClose.filter(row => row.blockTime == null),
     ];
     // Both scans share unavailable reads only for this provider's history.
-    const reads = new Map<string, Promise<SolanaTransaction | undefined>>();
-    return Promise.all([
+    const reads = new Map<string, JupiterHistoryRead>();
+    const [openingResult, closingResult] = await Promise.all([
       find(opening, openInstruction, reads),
       find(recent.filter(row => row.slot === closeSlot), closeInstruction, reads),
     ]);
+    if (!openingResult.tx || !closingResult.tx) {
+      const hints = [openingResult.retryAfter, closingResult.retryAfter].filter(hint => hint !== undefined);
+      const retryAfter = hints.length ? Math.max(...hints) : undefined;
+      throw new ReviewError(503, "The expected Jupiter price transaction has not been found in finalized market history.", retryAfter);
+    }
+    return [openingResult.tx, closingResult.tx] as const;
   }, "Solana");
 }
 

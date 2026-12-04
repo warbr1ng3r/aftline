@@ -472,6 +472,97 @@ test("retries unavailable transactions from the alternate finalized Jupiter hist
   assert.equal(transactionReads.get(unreadable), 4);
 });
 
+test("keeps backoff from exhausted Jupiter history scans while using available proof", async t => {
+  const { openingTransaction, settlementTransaction, market } = row.jupiter;
+  const otherOpening = foreign.jupiter.openingTransaction;
+  const opening = jupiterTransaction(openingTransaction, market, true);
+  const closing = jupiterTransaction(settlementTransaction, market);
+  const histories: boolean[] = [];
+  const reads: { signature: string; preferred: boolean }[] = [];
+  const limited = (retryAfter: number) => new Response(null, { status: 429, headers: { "Retry-After": String(retryAfter) } });
+  const closingStarted = Promise.withResolvers<void>();
+  const releaseClosing = Promise.withResolvers<void>();
+  let state = "both-limited";
+
+  t.mock.method(globalThis, "fetch", async (input: unknown, init?: RequestInit) => {
+    const preferred = new URL(String(input)).hostname === "solana-rpc.publicnode.com";
+    const { id, method, params } = JSON.parse(String(init?.body));
+    let result: unknown;
+    if (method === "getAccountInfo") result = { context: { slot: 12 }, value: jupiterAccount() };
+    else if (method === "getSignaturesForAddress") {
+      histories.push(preferred);
+      if (state === "history-limited" && !preferred) return limited(41);
+      result = [
+        { signature: settlementTransaction, slot: closing.slot, blockTime: closing.blockTime, err: null },
+        ...(state === "alternate-candidate" && preferred ? [] : [
+          { signature: openingTransaction, slot: opening.slot, blockTime: opening.blockTime, err: null },
+        ]),
+        ...(state === "alternate-candidate" || state === "irrelevant-limit" ? [
+          { signature: otherOpening, slot: 8, blockTime: opening.blockTime, err: null },
+        ] : []),
+      ];
+    } else {
+      assert.equal(method, "getTransaction");
+      const signature = params[0];
+      reads.push({ signature, preferred });
+      if (state === "terminal" && signature === settlementTransaction) {
+        closingStarted.resolve();
+        await releaseClosing.promise;
+      }
+      if (signature === otherOpening) return limited(29);
+      if (state === "both-limited" || state === "history-limited") {
+        if (signature === settlementTransaction && !preferred) await setImmediate();
+        return limited(signature === openingTransaction ? 11 : preferred ? 19 : 23);
+      }
+      if (state === "one-provider-limited" && signature === openingTransaction && preferred) return limited(30);
+      if (state === "zero-delay" && signature === openingTransaction) return limited(0);
+      if (state === "irrelevant-limit" && signature === settlementTransaction) return new Response(null, { status: 503 });
+      result = signature === openingTransaction
+        ? state === "terminal" ? { ...opening, transaction: { ...opening.transaction, signatures: [otherOpening] } } : opening
+        : closing;
+    }
+    return Response.json({ jsonrpc: "2.0", id, result });
+  });
+
+  await assert.rejects(replayJupiter(pair), { status: 503, retryAfter: 23 });
+  assert.deepEqual(histories, [true, false]);
+  assert.equal(reads.filter(read => read.signature === openingTransaction).length, 2);
+  assert.equal(reads.filter(read => read.signature === settlementTransaction).length, 2);
+
+  state = "history-limited";
+  await assert.rejects(replayJupiter(pair), { status: 503, retryAfter: 41 });
+
+  state = "zero-delay";
+  await assert.rejects(replayJupiter(pair), { status: 503, retryAfter: 0 });
+
+  state = "alternate-candidate";
+  reads.length = 0;
+  histories.length = 0;
+  assert.equal((await replayJupiter(pair))?.outcome, "UP");
+  assert.deepEqual(histories, [true, false]);
+  assert.equal(reads.filter(read => read.signature === otherOpening).length, 2);
+
+  state = "one-provider-limited";
+  histories.length = 0;
+  assert.equal((await replayJupiter(pair))?.outcome, "UP");
+  assert.deepEqual(histories, [true]);
+
+  state = "irrelevant-limit";
+  await assert.rejects(replayJupiter(pair), { status: 503, retryAfter: undefined });
+
+  state = "terminal";
+  histories.length = 0;
+  const terminal = assert.rejects(replayJupiter(pair), { status: 422 });
+  await closingStarted.promise;
+  try {
+    assert.equal(await Promise.race([terminal.then(() => true), setImmediate().then(() => false)]), true);
+    assert.deepEqual(histories, [true]);
+  } finally {
+    releaseClosing.resolve();
+    await setImmediate();
+  }
+});
+
 test("verifies the known Polygon report without querying indexed logs", async t => {
   const { reportTransaction, settlementTransaction } = row.polymarket;
   const condition = pair.polymarket.condition;

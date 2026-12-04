@@ -71,10 +71,10 @@ export async function fromRpc<Rpc, Result>(rpcs: Rpc[], read: (rpc: Rpc) => Prom
       pending ??= { result };
     } catch (error) {
       if (error instanceof ReviewError && error.status < 500) throw error;
-      if (isSolanaError(error, SOLANA_ERROR__RPC__TRANSPORT_HTTP_ERROR) && error.context.statusCode === 429) {
-        const hint = retryAfterSeconds(error.context.headers.get("Retry-After"));
-        if (hint !== undefined) retryAfter = Math.max(retryAfter ?? 0, hint);
-      }
+      const hint = error instanceof ReviewError && error.status === 503 ? error.retryAfter :
+        isSolanaError(error, SOLANA_ERROR__RPC__TRANSPORT_HTTP_ERROR) && error.context.statusCode === 429
+          ? retryAfterSeconds(error.context.headers.get("Retry-After")) : undefined;
+      if (hint !== undefined) retryAfter = Math.max(retryAfter ?? 0, hint);
     }
   }
   if (pending) return pending.result;
