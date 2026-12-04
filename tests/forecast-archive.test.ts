@@ -18,10 +18,11 @@ const hex = (height: bigint) => `0x${height.toString(16)}`;
 const blockHash = (height: bigint) => `0x${height.toString(16).padStart(64, "0")}`;
 const words = (...values: bigint[]) => `0x${values.map(value => value.toString(16).padStart(64, "0")).join("")}`;
 
-test("recovers an archived payout when the index is missing or stale, under a shared RPC budget", async t => {
+test("recovers an archived payout when the index is missing, unreadable or stale, under a shared RPC budget", async t => {
   let state = "settled";
   let attemptedIndex = false;
   let indexHint: bigint | undefined;
+  let indexResponse: Response | undefined;
   let hintTimedOut = false;
   let lookupRequests = 0;
   let receiptReads = 0;
@@ -32,6 +33,7 @@ test("recovers an archived payout when the index is missing or stale, under a sh
   t.mock.method(globalThis, "fetch", async (input: unknown, init?: RequestInit) => {
     if (new URL(String(input)).hostname === "data-api.polymarket.com") {
       attemptedIndex = true;
+      if (indexResponse) return indexResponse;
       return indexHint === undefined ? new Response(null, { status: 503 }) : Response.json({ data: [
         { condition_id: condition, resolved_block: Number(indexHint), status: "resolved" },
       ] });
@@ -115,6 +117,20 @@ test("recovers an archived payout when the index is missing or stale, under a sh
   const archiveRange = ranges.at(-1)!;
   assert(archiveRange.to - archiveRange.from + 1n <= 64n);
   assert(archiveRange.from <= payoutBlock && payoutBlock <= archiveRange.to);
+
+  for (const body of [null, { data: {} }, { data: [null] }]) {
+    indexResponse = Response.json(body);
+    ranges.length = 0;
+    assert.deepEqual(await replayPolymarket(pair), proof);
+    assert.deepEqual(ranges[0], { from: head - 256n, to: head });
+  }
+  indexResponse = Response.json({ data: [null,
+    { condition_id: condition, resolved_block: Number(payoutBlock), status: "resolved" },
+  ] });
+  ranges.length = 0;
+  assert.deepEqual(await replayPolymarket(pair), proof);
+  assert.deepEqual(ranges, [{ from: payoutBlock, to: payoutBlock }]);
+  indexResponse = undefined;
 
   for (const hint of [payoutBlock, payoutBlock - 1n, head + 1n]) {
     indexHint = hint;

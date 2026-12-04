@@ -278,10 +278,9 @@ async function indexedPayoutBlock(condition: string) {
     cache: "no-store", signal: AbortSignal.timeout(4_000),
   }).catch(() => null);
   if (!result?.ok) return undefined;
-  const { data } = await result.json().catch(() => ({})) as {
-    data?: { condition_id: string; resolved_block: number; status: string }[];
-  };
-  const entry = data?.find(item => item.condition_id === condition && item.status === "resolved");
+  const { data } = (await result.json().catch(() => null)) ?? {};
+  if (!Array.isArray(data)) return undefined;
+  const entry = data.find(item => item?.condition_id === condition && item.status === "resolved");
   return entry && Number.isSafeInteger(entry.resolved_block) && entry.resolved_block > 0
     ? BigInt(entry.resolved_block) : undefined;
 }
