@@ -72,7 +72,7 @@ export default function WalkthroughPage() {
         <ol>
           <li>Read the finalized opening and closing transactions and match the Jupiter instructions to the market account.</li>
           <li>Check the successful Chainlink verifier call, the BTC/USD feed, and the time boundary in both reports.</li>
-          <li>Recalculate the outcome and match the prices, closing slot, and payout to the finalized market account.</li>
+          <li>Recalculate the outcome and check the recorded payout in the finalized market account or the issuer’s settlement event after the account is compacted.</li>
         </ol>
         <div className="audit-examples">
           {forecastReference.jupiter.records.map(record => <a key={record.url} href={record.url} target="_blank" rel="noreferrer">{record.label} ↗</a>)}
