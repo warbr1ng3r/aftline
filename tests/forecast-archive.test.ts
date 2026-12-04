@@ -465,6 +465,92 @@ test("keeps reserve provider delays for pending Polygon payout and reporter call
   assert.deepEqual(observed, [hosts[0]]);
 });
 
+test("prefers the finalized-head provider for unpinned payout discovery and still checks the other RPC", async t => {
+  const { window, polymarket } = capture.receipt;
+  const scope = { ...window, polymarket };
+  const primary = "polygon.drpc.org";
+  const reserve = "polygon-bor-rpc.publicnode.com";
+  const key = (method: string, param: unknown) => JSON.stringify([method, param]);
+  const captured = new Map(capture.captured.map(entry => [key(entry.method, entry.param), entry.result]));
+  const payout = new URL(polymarket.proofs[1].url).pathname.split("/").at(-1)!;
+  const receipt = captured.get(key("eth_getTransactionReceipt", payout));
+  assert(receipt && typeof receipt === "object" && "blockNumber" in receipt && typeof receipt.blockNumber === "string" &&
+    "logs" in receipt && Array.isArray(receipt.logs));
+  const { blockNumber, logs } = receipt;
+  let mode: "transport" | "recover" | "pending" | "foreign" = "transport";
+  const discovery: string[] = [];
+  let indexReads = 0;
+  let failedPrimaryCalls = 0;
+
+  t.mock.method(globalThis, "fetch", async (input: unknown, init?: RequestInit) => {
+    const { hostname } = new URL(String(input));
+    if (hostname === "data-api.polymarket.com") {
+      indexReads++;
+      return Response.json({ data: [{ condition_id: polymarket.condition, resolved_block: Number(BigInt(blockNumber)), status: "resolved" }] });
+    }
+    assert(hostname === primary || hostname === reserve);
+    const { id, method, params } = JSON.parse(String(init?.body));
+    const reply = (result: unknown) => Response.json({ jsonrpc: "2.0", id, result });
+    const [target, tag] = params;
+    const state = method === "eth_call" && target.to === polygonBinary;
+    const payoutLogs = method === "eth_getLogs" && target.address === polygonBinary;
+    if (state || payoutLogs) discovery.push(hostname + " " + method);
+    if (hostname === primary && (mode === "transport" || method === "eth_getBlockByNumber" && target === "finalized")) {
+      failedPrimaryCalls++;
+      throw new TypeError("fetch failed");
+    }
+    if (state) {
+      assert.equal(tag, "finalized");
+      if (mode === "pending") return hostname === reserve ? reply(words(0n)) :
+        new Response(null, { status: 429, headers: { "Retry-After": "61" } });
+      return reply(mode === "recover" && hostname === reserve ? null : words(1n));
+    }
+    if (payoutLogs) {
+      assert.equal(target.fromBlock, blockNumber);
+      assert.equal(target.toBlock, blockNumber);
+      if (mode === "recover" && hostname === reserve) return reply([]);
+      if (mode === "foreign" && hostname === reserve) {
+        return reply(logs.map(log => ({ ...log, topics: [log.topics[0], condition] })));
+      }
+      return reply(logs);
+    }
+    if (method === "eth_getLogs") {
+      const report = new URL(polymarket.proofs[0].url).pathname.split("/").at(-1)!;
+      const record = captured.get(key("eth_getTransactionReceipt", report));
+      assert(record && typeof record === "object" && "logs" in record);
+      return reply(record.logs);
+    }
+    const result = captured.get(key(method, target));
+    assert.notEqual(result, undefined, `Unexpected ${hostname} ${method}`);
+    return reply(result);
+  });
+
+  const proof = await replayPolymarket(scope);
+  assert.equal(proof?.outcome, polymarket.outcome);
+  assert.deepEqual(proof?.records, polymarket.proofs);
+  assert.deepEqual({ discovery, failedPrimaryCalls, indexReads }, {
+    discovery: [reserve + " eth_call", reserve + " eth_getLogs"], failedPrimaryCalls: 6, indexReads: 1,
+  });
+
+  mode = "recover";
+  discovery.length = 0;
+  assert.deepEqual(await replayPolymarket(scope), proof);
+  assert.deepEqual(discovery, [reserve + " eth_call", primary + " eth_call",
+    reserve + " eth_getLogs", primary + " eth_getLogs"]);
+
+  mode = "pending";
+  discovery.length = 0;
+  indexReads = 0;
+  await assert.rejects(replayPolymarket(scope), { status: 503, retryAfter: 61 });
+  assert.deepEqual(discovery, [reserve + " eth_call", primary + " eth_call"]);
+  assert.equal(indexReads, 0);
+
+  mode = "foreign";
+  discovery.length = 0;
+  await assert.rejects(replayPolymarket(scope), { status: 422 });
+  assert.deepEqual(discovery, [reserve + " eth_call", reserve + " eth_getLogs"]);
+});
+
 test("preserves throttling across pinned Polygon receipts and canonical block reads", async t => {
   const scope = capture.receipt.window;
   const [,, report, payout] = new URL(capture.path, "http://localhost").searchParams.get("receipt")!.split(",");

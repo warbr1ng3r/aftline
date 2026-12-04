@@ -632,7 +632,7 @@ async function findHistoricalPolygonPayout(condition: string, head: bigint, read
   return findPolygonEvent(polygonBinary, payoutTopic, condition, low + 1n, high, read);
 }
 
-async function findPolygonPayout(condition: string, head: bigint, index: PolygonPayoutIndex) {
+async function findPolygonPayout(condition: string, head: bigint, index: PolygonPayoutIndex, providers: string[]) {
   // The index hint, range scans and archive reads share a budget across providers.
   const signal = AbortSignal.timeout(5_000);
   const { block: indexed } = index;
@@ -640,7 +640,7 @@ async function findPolygonPayout(condition: string, head: bigint, index: Polygon
   let retryAfter = index.retryAfter;
   function reader(activeSignal: AbortSignal): typeof polygonRpc {
     return <T>(method: string, params: unknown[], isPending?: (result: T) => boolean) =>
-      fromRpc(polygonRpcs, async url => {
+      fromRpc(providers, async url => {
         if (activeSignal.aborted || requests >= 24) {
           throw new ReviewError(503, "The Polymarket payout search is temporarily unavailable.");
         }
@@ -692,8 +692,9 @@ async function findPolygonPayout(condition: string, head: bigint, index: Polygon
   }
 }
 
-async function polygonPayout(condition: string, head: bigint) {
-  const { evidence: final, retryAfter } = await readPolygonWithRetryHint(polygonRpcs, async url => {
+async function polygonPayout(condition: string, head: PolygonFinality) {
+  const providers = [head.url, ...polygonRpcs.filter(url => url !== head.url)];
+  const { evidence: final, retryAfter } = await readPolygonWithRetryHint(providers, async url => {
     const state = await polygonRequest<unknown>(url, "eth_call", polygonResultQuery(condition, "finalized"));
     if (!isPolygonResultState(state)) throw new ReviewError(503, "The finalized Polymarket state is unavailable.");
     return state;
@@ -703,7 +704,7 @@ async function polygonPayout(condition: string, head: bigint) {
     return null;
   }
   const index = await readPolygonPayoutIndex(condition);
-  return polygonReceipt(await findPolygonPayout(condition, head, index));
+  return polygonReceipt(await findPolygonPayout(condition, head.height, index, providers));
 }
 
 function polygonReporterCall(data: string, length: number) {
@@ -801,7 +802,7 @@ async function replayPolymarketReceipt(pair: PolymarketPair, { reportTransaction
   const { condition } = polymarket;
   if (supplied) polygonEvent(supplied, polygonBinary, payoutTopic, condition);
   let head = await finalizedPolygonHead(supplied && BigInt(supplied.blockNumber));
-  const payout = supplied ?? await polygonPayout(condition, head.height);
+  const payout = supplied ?? await polygonPayout(condition, head);
   if (!payout) return null;
   const payoutLog = polygonEvent(payout, polygonBinary, payoutTopic, condition);
   const payoutBlock = BigInt(payout.blockNumber);
