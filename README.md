@@ -11,7 +11,7 @@ pnpm install --frozen-lockfile
 pnpm dev
 ```
 
-Open [the local app](http://localhost:3000). Import a PREDICT account address, numeric market ID, or a supported devnet Explorer or PREDICT URL. **See a finalized Pyth settlement on devnet** opens a historical receipt without a wallet. The same receipt route recognizes finalized transactions from the supported Pyth resolver, finds its earlier rule and Pyth update, and verifies the PREDICT outcome on public devnet.
+Open [the local app](http://localhost:3000). Import a PREDICT account address, numeric market ID, or a supported devnet Explorer or PREDICT URL. The public receipt for the supported Pyth resolver verifies the earlier rule, the Pyth update, and the final PREDICT outcome. **Test this rule** lets you try an early timestamp or a different feed alongside the accepted update. [Finalized Pyth receipt on devnet](https://settlement-check-tau.vercel.app/receipts/2BNTeX9zC2nB8HqcLbGMq71J3HfS8aKGZxiAxNuPk8F6BbkUFgfuMGQTK6hgQpsenV2w7xhFK8Ty2d4tByt7W7Zf)
 
 **Try a real market** replays the outcome check for two finalized devnet markets. The replay evaluates the committed rule against the evidence included in the original settlement memo. The linked receipt independently checks that evidence against Solana or Coinbase.
 
@@ -34,8 +34,6 @@ The [deliberate devnet mismatch](https://settlement-check-tau.vercel.app/audit?m
 A separate test trader spent 1 mUSDC to buy 1.839660 NO tokens through PREDICT. Aftline blocked YES, verified the $65.17 closing price, and finalized NO. The trader claimed 1.839660 mUSDC through PREDICT, confirmed by the finalized collateral balance change.
 
 [Market creation](https://explorer.solana.com/tx/4iusnTrRp9DPe3hkWYAQ99iuwgPnwKzYhi8mg6VUqVcoCj1P6SQ2p2BSqtdGxKdQaL892uDfHXX3w2FMjw5LT3oF?cluster=devnet) · [PREDICT trade](https://explorer.solana.com/tx/5j2yDSN99amTMZ83C5CtF1UsVRbsFUMhFFbXr4mavmooRwbMEQTYFTxW62omdGuBtr4TLM7Hes476UVabLDxXacR?cluster=devnet) · [Settlement receipt](https://settlement-check-tau.vercel.app/receipts/33txPZLbz2oF33WB8Nn4LW7rsaRTpPM1VZvF2buYTM8QTJpE9VkGZxt2L8RWyc3Gxyiz4JYZbM9qtaCttThGyAze) · [PREDICT payout](https://explorer.solana.com/tx/Ws2TciA6YCyJPqG539tME2pJG4oaLxmdS7uHQp3akt4V3vUPm33k9mNVYSyvfzeWvTxFBcUZXBzzEgiFmarK1Lz?cluster=devnet)
-
-On that historical receipt, **Test this rule** runs the same observation checks used to verify the receipt. The actual update passes. The simulated cases demonstrate how an early timestamp or a different feed is rejected. The recorded settlement and its transaction links stay visible throughout.
 
 Set the optional values from [the environment example](.env.example) in `.env.local` for the web app. Keep custom RPC credentials on the server.
 
