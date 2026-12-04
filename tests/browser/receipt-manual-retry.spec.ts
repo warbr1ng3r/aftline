@@ -6,6 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, type Request } from "@playwright/test";
 
+type ReceiptClockWindow = Window & { scheduledReceiptDelays?: number[] };
+
 test.use({ viewport: { width: 320, height: 800 } });
 test.skip(Boolean(process.env.SETTLEMENT_E2E_URL), "Requires an isolated server for receipt outages");
 
@@ -40,8 +42,14 @@ test("keeps receipt retries available and respects the source delay before reche
       if (request.headers().rsc === "1" && new URL(request.url()).pathname === path) refreshes.push(request);
     });
 
+    function waitForRetryTimer(delay: number) {
+      // The response can finish before React commits and schedules the next retry.
+      return expect.poll(() => page.evaluate(() => (window as ReceiptClockWindow).scheduledReceiptDelays)).toContain(delay);
+    }
+
     async function exhaustRefreshes() {
       for (const [index, delay] of [2_000, 4_000, 8_000].entries()) {
+        await waitForRetryTimer(delay);
         await page.clock.runFor(delay + 200);
         await expect.poll(() => refreshes.length).toBe(index + 1);
         const response = await refreshes[index].response();
@@ -54,6 +62,16 @@ test("keeps receipt retries available and respects the source delay before reche
 
     await page.clock.install({ time: new Date(initialTime) });
     await page.clock.pauseAt(new Date(initialTime + 200));
+    await page.addInitScript(() => {
+      const receiptWindow: ReceiptClockWindow = window;
+      const delays: number[] = [];
+      receiptWindow.scheduledReceiptDelays = delays;
+      const schedule = receiptWindow.setTimeout;
+      receiptWindow.setTimeout = (handler, delay, ...args) => {
+        if (typeof delay === "number") delays.push(delay);
+        return schedule(handler, delay, ...args);
+      };
+    });
     await page.goto(url);
     await expect(page.getByRole("heading", { name: "Receipt pending" })).toBeVisible();
     await exhaustRefreshes();
@@ -93,6 +111,7 @@ test("keeps receipt retries available and respects the source delay before reche
     await expect(page).toHaveURL(url);
     await expect(page.getByText("Finalized on Solana")).toBeVisible();
     await expect(page.getByText(/Waiting for the source to return data/)).toBeVisible();
+    await waitForRetryTimer(10_000);
     await page.clock.runFor(9_000);
 
     const api = `${base}/api${path}`;
