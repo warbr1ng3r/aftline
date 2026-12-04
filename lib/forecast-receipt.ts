@@ -171,9 +171,9 @@ type PolygonBlock = { number: string; hash: string; transactions: string[] };
 type PolygonFinality = { url: string; height: bigint };
 type PolymarketPair = Pick<ForecastPair, "opensAt" | "closesAt" | "polymarket">;
 
-async function polygonRequest<T>(url: string, method: string, params: unknown[]) {
+async function polygonRequest<T>(url: string, method: string, params: unknown[], signal = AbortSignal.timeout(8_000)) {
   const response = await fetch(url, {
-    method: "POST", cache: "no-store", signal: AbortSignal.timeout(8_000),
+    method: "POST", cache: "no-store", signal,
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
   });
@@ -254,8 +254,9 @@ async function verifyPolygonReceiptBlocks(payout: PolygonReceipt, report: Polygo
   if (!verified) throw new ReviewError(503, "The Polygon RPCs have not confirmed the canonical transaction blocks.");
 }
 
-async function findPolygonEvent(contract: string, event: string, condition: string, from: bigint, to: bigint) {
-  const logs = await polygonRpc<PolygonLog[]>("eth_getLogs", [{
+async function findPolygonEvent(contract: string, event: string, condition: string, from: bigint, to: bigint,
+  read = polygonRpc) {
+  const logs = await read<PolygonLog[]>("eth_getLogs", [{
     address: contract, topics: [event, condition], fromBlock: hexBlock(from), toBlock: hexBlock(to),
   }], records => !records.length);
   if (!logs.length) throw new ReviewError(503, "The matching finalized Polygon transaction is still being indexed.");
@@ -278,22 +279,83 @@ async function indexedPayoutBlock(condition: string) {
     ? BigInt(entry.resolved_block) : undefined;
 }
 
+function polygonResultQuery(condition: string, block: string) {
+  return [{ to: polygonBinary, data: `0x8b005065${condition.slice(2)}` }, block];
+}
+
+async function findHistoricalPolygonPayout(condition: string, head: bigint, read: typeof polygonRpc) {
+  const invalidState = (state: string) => !/^0x0{63}[01]$/.test(state);
+  async function hasResult(height: bigint) {
+    const state = await read<string>("eth_call", polygonResultQuery(condition, hexBlock(height)), invalidState);
+    if (invalidState(state)) throw new ReviewError(503, "The historical Polymarket state is unavailable.");
+    return BigInt(state) === 1n;
+  }
+
+  // BinaryModule keeps the result once written. Verify both sides of that transition at numbered blocks.
+  if (head <= 0n || !(await hasResult(head))) {
+    throw new ReviewError(503, "The Polymarket payout has not reached this finalized block.");
+  }
+  let high = head;
+  let low: bigint;
+  let step = 256n;
+  for (;;) {
+    const previous = high > step ? high - step : 0n;
+    if (!(await hasResult(previous))) {
+      low = previous;
+      break;
+    }
+    if (previous === 0n) throw new ReviewError(503, "The historical Polymarket result could not be bounded.");
+    high = previous;
+    step *= 4n;
+  }
+  while (high - low > 64n) {
+    const middle = (low + high) / 2n;
+    if (await hasResult(middle)) high = middle;
+    else low = middle;
+  }
+  return findPolygonEvent(polygonBinary, payoutTopic, condition, low + 1n, high, read);
+}
+
+async function findUnindexedPolygonPayout(condition: string, head: bigint) {
+  // One budget covers range scans, archive reads and every provider attempt.
+  const signal = AbortSignal.timeout(5_000);
+  let requests = 0;
+  function read<T>(method: string, params: unknown[], isPending?: (result: T) => boolean) {
+    return fromRpc(polygonRpcs, async url => {
+      if (signal.aborted || requests >= 24) throw new ReviewError(503, "The Polymarket payout search is temporarily unavailable.");
+      requests++;
+      return polygonRequest<T>(url, method, params, signal);
+    }, "Polygon", isPending);
+  }
+
+  let tip = head;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      if (attempt === 1) {
+        const refreshed = await read<{ number: string }>("eth_getBlockByNumber", ["finalized", false],
+          block => BigInt(block.number) <= tip);
+        const nextTip = BigInt(refreshed.number);
+        if (nextTip <= tip) break;
+        tip = nextTip;
+      }
+      return await findPolygonEvent(polygonBinary, payoutTopic, condition, tip - 256n, tip, read);
+    } catch (error) {
+      if (!(error instanceof ReviewError) || error.status !== 503) throw error;
+    }
+  }
+  return findHistoricalPolygonPayout(condition, tip, read);
+}
+
 async function polygonPayout(condition: string, head: bigint) {
-  const final = await polygonRpc<string>("eth_call", [
-    { to: polygonBinary, data: `0x8b005065${condition.slice(2)}` }, "finalized",
-  ], state => words(state, 1)[0] !== 1n);
+  const final = await polygonRpc<string>("eth_call", polygonResultQuery(condition, "finalized"),
+    state => words(state, 1)[0] !== 1n);
   if (words(final, 1)[0] !== 1n) return null;
   const indexed = await indexedPayoutBlock(condition);
   if (indexed !== undefined) {
     if (indexed > head) await finalizedPolygonHead(indexed);
     return polygonReceipt(await findPolygonEvent(polygonBinary, payoutTopic, condition, indexed, indexed));
   }
-  const recentPayout = (tip: bigint) => findPolygonEvent(polygonBinary, payoutTopic, condition, tip - 256n, tip);
-  const payoutId = await recentPayout(head).catch(async (error: unknown) => {
-    if (!(error instanceof ReviewError) || error.status !== 503) throw error;
-    return recentPayout((await finalizedPolygonHead(head + 1n)).height);
-  });
-  return polygonReceipt(payoutId);
+  return polygonReceipt(await findUnindexedPolygonPayout(condition, head));
 }
 
 export async function verifyPolymarketWindow(pair: PolymarketPair) {

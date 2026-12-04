@@ -6,9 +6,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 
-test.skip(Boolean(process.env.SETTLEMENT_E2E_URL), "Requires an isolated server for the resolution index outage");
+test.skip(Boolean(process.env.SETTLEMENT_E2E_URL), "Requires an isolated server for the discovery outage");
 
-test("shares verified transactions outside the journal without relying on the resolution index", async ({ browser, page, request }) => {
+test("shares verified transactions outside the journal when indexes and historical logs are unavailable", async ({ browser, page, request }) => {
   const listener = createServer().listen(0, "127.0.0.1");
   await once(listener, "listening");
   const address = listener.address();
