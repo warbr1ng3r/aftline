@@ -136,6 +136,89 @@ test("keeps the verified Jupiter result while the pinned Polygon payout RPC is u
   }
 });
 
+test("keeps pinned copies when only Polygon payout is unavailable with a healthy catalog", async ({ browser, page, pinnedServer }) => {
+  const { base, mode } = pinnedServer;
+  await page.setViewportSize({ width: 320, height: 800 });
+  await page.addInitScript(() => {
+    let copied = "";
+    Object.defineProperty(navigator, "clipboard", { value: {
+      writeText: async (value: string) => { copied = value; },
+      readText: async () => copied,
+    } });
+  });
+  const link = new URL("/compare", base);
+  link.search = new URLSearchParams({ market, receipt, side: "UP" }).toString();
+  const strip = page.getByRole("region", { name: "Matched UTC window" });
+  const positions = page.locator(".position-check");
+  const payment = page.getByRole("region", { name: "Polymarket" });
+  const up = positions.getByRole("button", { name: "Jupiter UP", exact: true });
+
+  await writeFile(mode, "payout-unavailable-healthy-catalog");
+  await page.goto(link.href);
+  await expect(strip).toContainText("Awaiting proof");
+  await expect(page.getByRole("region", { name: "Jupiter Forecast" }).getByText("Matches finalized payout")).toBeVisible();
+  await expect(payment.getByRole("alert")).toContainText("Proof temporarily unavailable");
+  await expect(page.getByRole("link", { name: "Open receipt JSON" })).toHaveCount(0);
+  const proofCopy = strip.getByRole("button", { name: "Copy proof link", exact: true });
+  await expect(proofCopy).toBeVisible({ timeout: 3_000 });
+  await proofCopy.focus();
+  await page.keyboard.press("Enter");
+  await expect(strip.getByRole("button", { name: "Link copied" })).toBeVisible();
+  const proof = new URL(await page.evaluate(() => navigator.clipboard.readText()));
+  expect(proof.pathname).toBe("/compare");
+  expect([...proof.searchParams]).toEqual([["market", market], ["receipt", receipt]]);
+
+  await positions.getByRole("button", { name: "Copy comparison link", exact: true }).focus();
+  await page.keyboard.press("Enter");
+  await expect(positions.getByRole("button", { name: "Link copied" })).toBeVisible();
+  const comparison = new URL(await page.evaluate(() => navigator.clipboard.readText()));
+  expect(comparison.href).toBe(link.href);
+
+  const refresh = strip.getByRole("link", { name: "Refresh finalized proofs" });
+  expect(new URL((await refresh.getAttribute("href"))!, base).searchParams.get("receipt")).toBe(receipt);
+  await writeFile(mode, "healthy");
+  await refresh.click();
+  await expect(strip).toContainText("Payouts verified");
+  await expect(strip.getByRole("button", { name: "Copy receipt link" })).toBeVisible();
+  await expect(up).toHaveAttribute("aria-pressed", "true");
+
+  const receiver = await browser.newContext({ javaScriptEnabled: false, viewport: { width: 320, height: 800 } });
+  try {
+    const reopened = await receiver.newPage();
+    await reopened.goto(comparison.href);
+    await expect(reopened.getByText("Matches finalized payout")).toHaveCount(2);
+    await expect(reopened.getByRole("button", { name: "Jupiter UP", exact: true })).toHaveAttribute("aria-pressed", "true");
+  } finally {
+    await receiver.close();
+  }
+
+  async function expectUnpinnedMarketCopy() {
+    await expect(proofCopy).toHaveCount(0);
+    await strip.getByRole("button", { name: "Copy market link", exact: true }).click();
+    await expect(strip.getByRole("button", { name: "Link copied" })).toBeVisible();
+    const copied = new URL(await page.evaluate(() => navigator.clipboard.readText()));
+    expect([...copied.searchParams]).toEqual([["market", market]]);
+  }
+
+  await writeFile(mode, "payout-unavailable-healthy-catalog");
+  const foreign = new URL(link);
+  foreign.searchParams.set("receipt", [opening, closing, report, foreignPayout].join(","));
+  await page.goto(foreign.href);
+  await expect(payment.getByRole("alert")).toContainText("This transaction belongs to a different Polymarket condition.");
+  await expectUnpinnedMarketCopy();
+  await positions.getByRole("button", { name: "Copy comparison link", exact: true }).click();
+  await expect(positions.getByRole("button", { name: "Link copied" })).toBeVisible();
+  const foreignComparison = new URL(await page.evaluate(() => navigator.clipboard.readText()));
+  expect([...foreignComparison.searchParams]).toEqual([["market", market], ["side", "UP"]]);
+
+  const manual = new URL(link);
+  manual.searchParams.set("jupiter", closing);
+  await page.goto(manual.href);
+  await expect(payment.getByRole("alert")).toContainText("Proof temporarily unavailable");
+  await expectUnpinnedMarketCopy();
+  await expect(positions.getByRole("button", { name: "Copy comparison link", exact: true })).toHaveCount(0);
+});
+
 test("serves only verified pinned settlements as JSON through RPC and catalog outages", async ({ request, pinnedServer }) => {
   const { base, mode } = pinnedServer;
   const receiptUrl = new URL("/api/forecast/receipt", base);

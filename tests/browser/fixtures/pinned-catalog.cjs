@@ -24,11 +24,12 @@ globalThis.fetch = async (input, options) => {
   }
   if (hostname === "gamma-api.polymarket.com") {
     if (mode === "healthy") return checkout(input, options);
+    const catalogAvailable = mode === "payout-unavailable-healthy-catalog";
     if (mode === "missing" || mode === "missing-before-close") return new Response(null, { status: 404 });
     if (mode === "truncated") {
       return new Response('{"slug":', { headers: { "content-type": "application/json" } });
     }
-    if (["conflict", "corrupt", "mixed-conflict", "foreign-condition", "payout-unavailable-foreign-condition"].includes(mode) &&
+    if ((catalogAvailable || ["conflict", "corrupt", "mixed-conflict", "foreign-condition", "payout-unavailable-foreign-condition"].includes(mode)) &&
         pathname === `/markets/slug/${slug}`) {
       const wrongTime = mode === "conflict" || mode === "mixed-conflict";
       return Response.json({
@@ -36,7 +37,7 @@ globalThis.fetch = async (input, options) => {
         eventStartTime: wrongTime ? "2026-12-04T04:30:01Z" : "2026-12-04T04:30:00Z",
         endDate: "2026-12-04T04:45:00Z",
         resolutionSource: "https://data.chain.link/streams/btc-usd-twap-60s-streams",
-        outcomes: mode === "conflict" ? '["Up","Down"]' : {},
+        outcomes: catalogAvailable || mode === "conflict" ? '["Up","Down"]' : {},
       });
     }
     return new Response(null, { status: 503 });

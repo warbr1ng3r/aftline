@@ -264,7 +264,7 @@ export default async function ComparePage({ searchParams }: {
   const receiptJsonHref = canonicalMarket && verifiedReceipt
     ? `/api/forecast/receipt?${new URLSearchParams({ market: canonicalMarket, receipt: verifiedReceipt })}` : undefined;
   const importedMarket = link === undefined ? undefined : canonicalMarket;
-  const pendingReceipt = closed && waiting && recoveredPolymarket?.message ? sharedReceipt?.token : undefined;
+  const pendingReceipt = closed && waiting ? sharedReceipt?.token : undefined;
   const importedReceipt = importedMarket ? verifiedReceipt ?? pendingReceipt : undefined;
   const copySubject = outcomes && !testing ? "receipt" : pendingReceipt ? "proof" : "market";
   const copyPath = shareUrl(importedMarket, { reverse, recheck, receipt: importedReceipt });
