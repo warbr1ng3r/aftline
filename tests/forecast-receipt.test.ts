@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
+import { setImmediate } from "node:timers/promises";
 import { getBase58Decoder } from "@solana/kit";
 import windows from "../app/evidence/btc-windows.json";
 import { forecastConfig, forecastExample, forecastIssuer, spotFeed } from "../lib/forecast-market";
-import { replayJupiter, replayPolymarket } from "../lib/forecast-receipt";
+import { replayJupiter, replayPinnedPolymarket, replayPolymarket } from "../lib/forecast-receipt";
 
 const pair = forecastExample;
 const row = windows.find(window => window.opensAt === pair.opensAt)!;
@@ -367,6 +368,9 @@ test("verifies the known Polygon report without querying indexed logs", async t 
   let logReads = 0;
   let state = "direct";
   let receiptFault = "";
+  let beforeReceiptRead: ((hash: string) => Promise<void>) | undefined;
+  let unavailableReceipt: string | undefined;
+  const receiptReads: string[] = [];
   let receiptOverride: { transaction: string; fields: Record<string, unknown>; replace?: boolean; both?: boolean } | undefined;
   let reporterFault: { selector: string; value: unknown; both?: boolean } | undefined;
   const reporterReads: { selector: string; preferred: boolean }[] = [];
@@ -396,6 +400,12 @@ test("verifies the known Polygon report without querying indexed logs", async t 
         address, topics, transactionHash: address === reporter ? reportTransaction : settlementTransaction,
       }];
     } else if (method === "eth_getTransactionReceipt") {
+      receiptReads.push(params[0]);
+      await beforeReceiptRead?.(params[0]);
+      if (params[0] === unavailableReceipt) return new Response(null, { status: 503 });
+      if (params[0] === foreign.polymarket.settlementTransaction) {
+        return Response.json({ jsonrpc: "2.0", id, result: { transactionHash: params[0], status: "0x0" } });
+      }
       const report = params[0] === reportTransaction;
       const blockHash = report && reportBlock !== "0xfe" ? reportBlockHash : payoutBlockHash;
       const receipt = { transactionHash: params[0], status: "0x1", blockNumber: report ? reportBlock : "0xfe",
@@ -446,6 +456,67 @@ test("verifies the known Polygon report without querying indexed logs", async t 
   const result = await replayPolymarket(pair, settlementTransaction, reportTransaction);
   assert.equal(result?.outcome, "UP");
   assert.equal(result?.records[0].url, `https://polygonscan.com/tx/${reportTransaction}`);
+  const readPinned = (window = pair) => replayPinnedPolymarket(window, settlementTransaction, reportTransaction);
+  await t.test("shares only unfinished receipt reads while checking each window and canonical block", async () => {
+    const started = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    receiptReads.length = 0;
+    blockReads.length = 0;
+    beforeReceiptRead = async hash => {
+      if (hash === settlementTransaction || hash === reportTransaction) {
+        started.resolve();
+        await release.promise;
+      }
+    };
+    const first = readPinned();
+    await started.promise;
+    const second = readPinned();
+    const wrongWindow = assert.rejects(readPinned({ ...pair, opensAt: pair.opensAt + 900, closesAt: pair.closesAt + 900 }),
+      { status: 422 });
+    const differentHash = assert.rejects(replayPolymarket(pair, foreign.polymarket.settlementTransaction, reportTransaction),
+      { status: 422 });
+    const checked = Promise.all([first, second, wrongWindow, differentHash]);
+    await setImmediate();
+    const overlapping = [...receiptReads];
+    release.resolve();
+    beforeReceiptRead = undefined;
+
+    const [verified, shared] = await checked;
+    assert.deepEqual(overlapping, [settlementTransaction, reportTransaction, foreign.polymarket.settlementTransaction]);
+    assert.deepEqual(verified.evidence, result);
+    assert.deepEqual(shared, verified);
+    assert.deepEqual(blockReads.sort(), ["0xfd", "0xfd", "0xfe", "0xfe"]);
+
+    receiptReads.length = 0;
+    assert.deepEqual(await readPinned(), verified);
+    assert.deepEqual(receiptReads, [settlementTransaction, reportTransaction]);
+  });
+
+  await t.test("clears an unfinished failed receipt so the same hash can recover", async () => {
+    const started = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    receiptReads.length = 0;
+    unavailableReceipt = settlementTransaction;
+    beforeReceiptRead = async hash => {
+      if (hash === settlementTransaction) {
+        started.resolve();
+        await release.promise;
+      }
+    };
+    const first = assert.rejects(readPinned(), { status: 503 });
+    await started.promise;
+    const second = assert.rejects(readPinned(), { status: 503 });
+    release.resolve();
+    await Promise.all([first, second]);
+    beforeReceiptRead = undefined;
+    unavailableReceipt = undefined;
+    assert.equal(receiptReads.filter(hash => hash === settlementTransaction).length, 2);
+
+    receiptReads.length = 0;
+    assert.deepEqual((await readPinned()).evidence, result);
+    assert.deepEqual(receiptReads, [settlementTransaction, reportTransaction]);
+  });
+
   for (const transaction of [settlementTransaction, reportTransaction]) {
     for (const fault of [
       { fields: {}, replace: true }, { fields: { blockHash: null } }, { fields: { blockNumber: "0x" } },

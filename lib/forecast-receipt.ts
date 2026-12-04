@@ -225,8 +225,17 @@ function readablePolygonReceiptLog(log: PolygonLog) {
     hasAbiWords(log.transactionHash, 1) && (log.removed === undefined || typeof log.removed === "boolean");
 }
 
+// The comparison page and receipt API can load separate bundles in the same process.
+const globalPolygonReads = globalThis as typeof globalThis & {
+  aftlineInFlightPolygonReceiptReads?: Map<string, Promise<PolygonReceipt>>;
+};
+const inFlightPolygonReceiptReads = globalPolygonReads.aftlineInFlightPolygonReceiptReads ??= new Map();
+
 function polygonReceipt(id: string) {
-  return fromRpc(polygonRpcs, async url => {
+  const active = inFlightPolygonReceiptReads.get(id);
+  if (active) return active;
+
+  const pending = fromRpc(polygonRpcs, async url => {
     const receipt = await polygonRequest<PolygonReceipt>(url, "eth_getTransactionReceipt", [id]);
     const hasHash = hasAbiWords(receipt.transactionHash, 1);
     requireProof((!hasHash || receipt.transactionHash === id) && receipt.status !== "0x0",
@@ -237,7 +246,9 @@ function polygonReceipt(id: string) {
       throw new ReviewError(503, "The Polygon transaction receipt is temporarily unavailable.");
     }
     return receipt;
-  }, "Polygon");
+  }, "Polygon").finally(() => { inFlightPolygonReceiptReads.delete(id); });
+  inFlightPolygonReceiptReads.set(id, pending);
+  return pending;
 }
 
 function polygonEvents(receipt: PolygonReceipt, contract: string, event: string) {
