@@ -185,6 +185,9 @@ importers:
 
   .:
     dependencies:
+      '@noble/hashes':
+        specifier: 2.4.0
+        version: 2.4.0
       '@solana/kit':
         specifier: 8.6.0
         version: 8.6.0(typescript@7.0.2)

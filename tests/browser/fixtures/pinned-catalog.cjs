@@ -26,6 +26,7 @@ const payoutTopic = "0xe560c1a2847d4cf2e66de11fe592605556989449f38cc3ab96e2e287d
 const readMode = () => readFileSync(modeFile, "utf8");
 const capturedRecords = new Map(captured.captured.map(({ method, param, result }) => [JSON.stringify([method, param]), result]));
 const capturedOpening = captured.receipt.jupiter.proofs[0].url.split("/").at(-1);
+const capturedReport = captured.receipt.polymarket.proofs[0].url.split("/").at(-1);
 const capturedPayout = captured.receipt.polymarket.proofs[1].url.split("/").at(-1);
 const capturedPayoutBlock = capturedRecords.get(JSON.stringify(["eth_getTransactionReceipt", capturedPayout])).blockNumber;
 
@@ -71,8 +72,10 @@ async function capturedProofReply(mode, url, options) {
   }
   if (mode.startsWith("captured-proof-shared-")) {
     const mark = event => `${modeFile}.${mode}.${event}`;
-    if (method === "eth_call" && params[0].data.startsWith("0xefbcb9d5")) writeFileSync(mark("question"), "");
-    if (method === "getAccountInfo" && params[1]?.minContextSlot) writeFileSync(mark("bounded-account"), "");
+    if (method === "eth_getTransactionReceipt" && params[0] === capturedReport) {
+      const event = existsSync(mark("first-report")) ? "second-report" : "first-report";
+      setImmediate(() => writeFileSync(mark(event), ""));
+    }
     if (method === "eth_getTransactionReceipt" && params[0] === capturedPayout) {
       if (mode !== "captured-proof-shared-serial" && url.hostname === "polygon.drpc.org") {
         writeFileSync(mark("payout"), "");

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { keccak_256 } from "@noble/hashes/sha3.js";
 import {
   getBase58Encoder, isAddress, isSignature, signature, type GetTransactionApiResponseJsonParsed, type TransactionVersion,
 } from "@solana/kit";
@@ -849,8 +850,13 @@ export async function replayPolymarket(pair: PolymarketPair, transaction?: strin
 type PolygonWindow = Pick<PolymarketPair, "opensAt" | "closesAt">;
 
 function polygonQuestion({ opensAt, closesAt }: PolygonWindow) {
-  return polygonReporterCall(
-    `0xefbcb9d5${polygonAsset}${(closesAt - opensAt).toString(16).padStart(64, "0")}${opensAt.toString(16).padStart(64, "0")}`, 1);
+  // ChainlinkReporterModule.computeQuestionId uses abi.encode(bytes32, bytes32, uint256, uint256).
+  const input = Buffer.alloc(128);
+  input.write("CHAINLINK_CANDLE");
+  input.write(polygonAsset, 32, "hex");
+  input.writeBigUInt64BE(BigInt(closesAt - opensAt), 88);
+  input.writeBigUInt64BE(BigInt(opensAt), 120);
+  return `0x${Buffer.from(keccak_256(input)).toString("hex")}`;
 }
 
 function readPolymarketPriceReport(source: PolygonLog) {
@@ -872,14 +878,13 @@ export function replayPinnedPolymarketForCompare(window: PolygonWindow, transact
 
 async function replayPinnedPolymarketEvidence(window: PolygonWindow, transaction: string, reportTransaction: string,
   allowUnavailablePayout: boolean) {
-  const [payout, report, question] = await Promise.all([
+  const [payout, report] = await Promise.all([
     observePolygonRead(suppliedPolygonReceipt(transaction)),
     observePolygonRead(suppliedPolygonReceipt(reportTransaction)),
-    observePolygonRead(polygonQuestion(window)),
   ]);
-  if (report instanceof ReviewError) throw strongestPolygonFailure(report, payout, question);
-  if (question instanceof ReviewError) throw strongestPolygonFailure(question, payout);
+  if (report instanceof ReviewError) throw strongestPolygonFailure(report, payout);
   if (payout instanceof ReviewError && !allowUnavailablePayout) throw payout;
+  const question = polygonQuestion(window);
   // Both transactions can batch unrelated markets. Bind the report to this exact Chainlink question first.
   const reports = polygonEvents(report, polygonReporter, reportTopic).filter(log => log.topics[2] === question);
   requireProof(reports.length > 0, "The Polygon price report is for a different question.");
@@ -921,14 +926,14 @@ async function replayPolymarketReceipt(pair: PolymarketPair, { reportTransaction
   if (reportTransaction !== undefined) {
     requireProof(/^0x[0-9a-f]{64}$/i.test(reportTransaction), "Enter a valid Polygon report transaction hash.");
   }
-  const [reportId, , question] = await Promise.all([
+  const [reportId] = await Promise.all([
     pinned?.report.transactionHash ?? reportTransaction?.toLowerCase() ??
       findPolygonEvent(polygonReporter, reportTopic, condition, payoutBlock - 128n, payoutBlock),
     verifyPolymarketWindow(pair),
-    pinned?.question ?? polygonQuestion(pair),
   ]);
   const report = pinned?.report ?? await (reportRead ?? polygonReceipt(reportId));
   const source = polygonEvent(report, polygonReporter, reportTopic, condition);
+  const question = pinned?.question ?? polygonQuestion(pair);
   requireProof(source.topics[2] === question, "The Polygon price report is for a different question.");
   const { open, close, outcome, up } = readPolymarketPriceReport(source);
   const reportBlock = BigInt(report.blockNumber);

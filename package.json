@@ -20,6 +20,7 @@
     "test:devnet": "next build && tsx scripts/run-scenario.ts devnet"
   },
   "dependencies": {
+    "@noble/hashes": "2.4.0",
     "@solana/kit": "8.6.0",
     "@solana/kit-plugin-wallet": "0.23.0",
     "@solana/program-client-core": "8.6.0",

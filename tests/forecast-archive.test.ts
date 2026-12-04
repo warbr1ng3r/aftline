@@ -12,7 +12,8 @@ const polygonBinary = "0x1000008dd9001b968442c1000017eae6e0da00ba";
 const polygonReporter = "0xc12ec12e0000326890ca5560def5eb5c22b16814";
 const payoutTopic = "0xe560c1a2847d4cf2e66de11fe592605556989449f38cc3ab96e2e287daa68caa";
 const reportTopic = "0xdc53ded0d26e27b31f5cf0e3d4c9c4bbf186d45abf6b5f88af0b1534bfbe677f";
-const question = `0x${"f".repeat(64)}`;
+// Finalized computeQuestionId response for forecastExample's December 3 16:15 UTC BTC window.
+const question = "0x4534691ad72f061377e176a4d867f796251a40cfebd968af2a329d85705f627c";
 const payoutBlock = 90_000n;
 const reportBlock = payoutBlock - 5n;
 const head = 100_000n;
@@ -368,7 +369,7 @@ test("keeps archive lookup hints only when the exact payout remains unavailable"
   }
 
   indexLimits = ["23", "61"];
-  for (const [response, recoveredCalls, foreignCalls] of [[indexed, 12, 5], [delayedIndex, 10, 3]] as const) {
+  for (const [response, recoveredCalls, foreignCalls] of [[indexed, 11, 5], [delayedIndex, 9, 3]] as const) {
     resolutionResponse = response;
     resultMode = "recovered";
     requests = 0;
@@ -404,6 +405,8 @@ test("keeps reserve provider delays for pending Polygon payout and reporter call
   const hosts = ["polygon.drpc.org", "polygon-bor-rpc.publicnode.com"];
   const observed: string[] = [];
   let indexReads = 0;
+  let archived = false;
+  let archiveReads = 0;
   let selector = "0x8b005065";
   let preferred: unknown = words(0n);
   let reserve: "limited" | "pending" | "healthy" = "limited";
@@ -411,6 +414,7 @@ test("keeps reserve provider delays for pending Polygon payout and reporter call
     const { hostname } = new URL(String(input));
     if (hostname === "data-api.polymarket.com") {
       indexReads++;
+      if (archived) return new Response(null, { status: 503 });
       return Response.json({ data: [{ condition_id: scope.polymarket.condition,
         resolved_block: Number(BigInt(payoutReceipt.blockNumber)), status: "resolved" }] });
     }
@@ -422,8 +426,22 @@ test("keeps reserve provider delays for pending Polygon payout and reporter call
       if (hostname === hosts[0] || reserve === "pending") return reply(preferred);
       if (reserve === "limited") return new Response(null, { status: 429, headers: { "Retry-After": "61" } });
     }
-    if (method === "eth_call" && params[0].to === polygonBinary) return reply(words(1n));
-    if (method === "eth_getLogs") return reply(params[0].address === polygonReporter ? reportReceipt.logs : payoutReceipt.logs);
+    if (method === "eth_call" && params[0].to === polygonBinary) {
+      if (!archived || params[1] === "finalized") return reply(words(1n));
+      if (hostname === hosts[0]) return new Response(null, { status: 503 });
+      assert.equal(hostname, "tenderly.rpc.polygon.community");
+      archiveReads++;
+      return reply(words(BigInt(params[1]) >= BigInt(payoutReceipt.blockNumber) ? 1n : 0n));
+    }
+    if (method === "eth_getBlockByNumber" && archived && params[0] === "finalized") {
+      return reply({ number: "0x5de238c" }); // Finalized after the genuine December 4 06:30 UTC payout.
+    }
+    if (method === "eth_getLogs") {
+      if (params[0].address === polygonReporter) return reply(reportReceipt.logs);
+      const { fromBlock, toBlock } = params[0];
+      const height = BigInt(payoutReceipt.blockNumber);
+      return reply(BigInt(fromBlock) <= height && height <= BigInt(toBlock) ? payoutReceipt.logs : []);
+    }
     const found = records.get(key(method, params[0]));
     assert.notEqual(found, undefined, `Unexpected ${method}`);
     return reply(found);
@@ -431,7 +449,6 @@ test("keeps reserve provider delays for pending Polygon payout and reporter call
 
   for (const [phase, prefix, pendingValue] of [
     ["BinaryModule state", "0x8b005065", words(0n)], ["reporter window", "0x310e8bae", "0x"],
-    ["reporter question", "0xefbcb9d5", "0x"],
   ] as const) {
     await t.test(phase, async () => {
       selector = prefix;
@@ -470,6 +487,20 @@ test("keeps reserve provider delays for pending Polygon payout and reporter call
   observed.length = 0;
   await assert.rejects(replayPolymarket(scope), { status: 422, retryAfter: undefined });
   assert.deepEqual(observed, [hosts[0]]);
+
+  await t.test("derives the question locally for pinned and historical RPC recovery", async () => {
+    selector = "0xefbcb9d5";
+    preferred = "0x";
+    reserve = "limited";
+    observed.length = 0;
+    const pinned = await replayPinnedPolymarket(scope, payout, report);
+    assert.equal(pinned.evidence?.outcome, scope.polymarket.outcome);
+    assert.deepEqual(pinned.evidence?.records, scope.polymarket.proofs);
+    archived = true;
+    assert.deepEqual(await replayPolymarket(scope), pinned.evidence);
+    assert(archiveReads > 0);
+    assert.deepEqual(observed, []);
+  });
 });
 
 test("prefers the finalized-head provider for Polygon state without reordering payout logs", async t => {
@@ -542,7 +573,7 @@ test("prefers the finalized-head provider for Polygon state without reordering p
   assert.equal(proof?.outcome, polymarket.outcome);
   assert.deepEqual(proof?.records, polymarket.proofs);
   assert.deepEqual({ discovery, failedPrimaryCalls, indexReads }, {
-    discovery: [reserve + " eth_call", primary + " eth_getLogs", reserve + " eth_getLogs"], failedPrimaryCalls: 7, indexReads: 1,
+    discovery: [reserve + " eth_call", primary + " eth_getLogs", reserve + " eth_getLogs"], failedPrimaryCalls: 6, indexReads: 1,
   });
 
   mode = "recover";

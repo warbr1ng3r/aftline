@@ -399,9 +399,10 @@ test("preserves shared Polygon backoff across the comparison and receipt endpoin
     await writeFile(mode, scenario);
     const first = request.get(links[owner]);
     await waitFor("payout");
+    await waitFor("first-report");
     const second = request.get(links[owner === "html" ? "json" : "html"]);
     try {
-      await waitFor(owner === "html" ? "question" : "bounded-account");
+      await waitFor("second-report");
     } finally {
       await writeFile(mark("release"), "");
     }
