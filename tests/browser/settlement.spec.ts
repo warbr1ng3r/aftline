@@ -40,17 +40,23 @@ test("audits verified, conflicting, and external outcomes without a wallet", asy
   test.skip(process.env.SETTLEMENT_E2E_RPC_KIND === "fork", "These finalized markets live on public devnet.");
   await page.setViewportSize({ width: 390, height: 800 });
   await page.goto("/audit");
+  const receipt = page.getByRole("link", { name: "Open settlement receipt" });
+  const resolve = page.getByRole("link", { name: "View the resolve transaction" });
+  await expect(receipt).toHaveCount(0);
   await page.getByRole("link", { name: "Example with recorded evidence" }).click();
   await expect(page.getByText("Outcome matches the source")).toBeVisible();
   await expect(page.getByText("The recorded snapshot matches the source.")).toBeVisible();
+  await expect(resolve).toHaveAttribute("href", /^https:\/\/explorer\.solana\.com\/tx\//);
+  const signature = new URL((await resolve.getAttribute("href")) ?? "").pathname.split("/").at(-1);
+  await expect(receipt).toHaveAttribute("href", `/receipts/${signature}`);
   await page.getByRole("link", { name: "Deliberate mismatch on devnet" }).click();
   await expect(page.getByText("Outcome conflicts with the source")).toBeVisible();
-  await expect(page.getByRole("link", { name: "View the resolve transaction" })).toHaveAttribute("href", /\/tx\/4wKyw9Gw/);
+  await expect(resolve).toHaveAttribute("href", /\/tx\/4wKyw9Gw/);
   await page.getByRole("link", { name: "AutoCall example" }).click();
   await expect(page.getByRole("heading", { name: "AC SOL>70.87 @1795859551" })).toBeVisible();
   await expect(page.getByText("This market’s rule cannot be recalculated here.")).toBeVisible();
   await expect(page.getByText("No evidence memo in this transaction.")).toBeVisible();
-  await expect(page.getByRole("link", { name: "View the resolve transaction" })).toHaveAttribute("href", /\/tx\/3FimoVug/);
+  await expect(resolve).toHaveAttribute("href", /\/tx\/3FimoVug/);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
 

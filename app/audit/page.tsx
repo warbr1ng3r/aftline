@@ -109,6 +109,7 @@ export default async function MarketAuditPage({ searchParams }: {
                   digest={"digest" in audit.source ? audit.source.digest : null}
                   sourceUnsupported={audit.source.status === "unsupported"}
                   recordedSide={market?.winningSide ?? null} />
+                <p><a href={`/receipts/${audit.transaction.transaction.signature}`}>Open settlement receipt ↗</a></p>
                 <a href={audit.transaction.transaction.url} target="_blank" rel="noreferrer">View the resolve transaction ↗</a>
               </>
             ) : audit.transaction.status === "unavailable" ? (
