@@ -31,6 +31,7 @@ export default async function MarketAuditPage({ searchParams }: {
   const { result, error } = search ? await loadAudit(search) : { result: null, error: null };
   const market = result?.market;
   const audit = result?.audit;
+  const canRecheck = audit?.source.status === "unavailable" || audit?.transaction.status === "unavailable";
 
   return (
     <main className="shell receipt-shell">
@@ -87,7 +88,7 @@ export default async function MarketAuditPage({ searchParams }: {
             ) : (
               <p className="notice subtle">{audit.source.status === "unsupported"
                 ? "This market’s rule cannot be recalculated here."
-                : "The source is temporarily unavailable. The finalized PREDICT outcome is still visible above."}</p>
+                : "Source data is temporarily unavailable."}</p>
             )}
           </section>
           <section className="panel" aria-labelledby="audit-transaction">
@@ -96,24 +97,27 @@ export default async function MarketAuditPage({ searchParams }: {
               <>
                 <EvidenceSummary evidence={audit.transaction.transaction.evidence}
                   digest={"digest" in audit.source ? audit.source.digest : null}
+                  sourceUnsupported={audit.source.status === "unsupported"}
                   recordedSide={market?.winningSide ?? null} />
                 <a href={audit.transaction.transaction.url} target="_blank" rel="noreferrer">View the resolve transaction ↗</a>
               </>
             ) : (
               <p className="notice subtle">{audit.transaction.status === "unavailable"
-                ? "Transaction history is temporarily unavailable."
+                ? "Resolve transaction data is temporarily unavailable."
                 : "No matching resolve transaction was found in the recent market history."}</p>
             )}
           </section>
         </div>
       )}
+      {market && canRecheck && <p><a className="secondary action-link" href={`/audit?market=${market.address}`}>Recheck this market ↗</a></p>}
     </main>
   );
 }
 
-function EvidenceSummary({ evidence, digest, recordedSide }: {
+function EvidenceSummary({ evidence, digest, sourceUnsupported, recordedSide }: {
   evidence: { status: "attached"; digest: string; outcome: string } | { status: "absent" | "unrecognized" };
   digest: string | null;
+  sourceUnsupported: boolean;
   recordedSide: string | null;
 }) {
   if ("digest" in evidence) {
@@ -121,7 +125,8 @@ function EvidenceSummary({ evidence, digest, recordedSide }: {
     return <p className={`notice ${conflicts ? "error" : digest ? "success" : "subtle"}`}>
       {conflicts ? "The recorded snapshot conflicts with the outcome or the source."
         : digest ? "The recorded snapshot matches the source."
-        : "A recorded snapshot was found. A fresh source check is unavailable."}
+        : sourceUnsupported ? "A recorded snapshot was found. Independent source verification is unsupported for this rule."
+        : "A recorded snapshot was found. Source data is temporarily unavailable."}
     </p>;
   }
   return <p className="notice subtle">{evidence.status === "absent"
