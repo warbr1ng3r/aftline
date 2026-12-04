@@ -15,6 +15,7 @@ const base58 = getBase58Decoder();
 const slugPattern = /^btc-updown-15m-(\d{10})$/;
 const addressPattern = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 const marketIdPattern = /^BISON-([1-9A-HJ-NP-Za-km-z]{32,44})(?:-(?:UP|DOWN))?$/;
+const gammaOrigin = "https://gamma-api.polymarket.com";
 
 const mainnetRpc = createSolanaRpc("https://api.mainnet-beta.solana.com");
 const publicNode = createSolanaRpc("https://solana-rpc.publicnode.com");
@@ -89,6 +90,14 @@ export async function fromRpc<Rpc, Result>(rpcs: Rpc[], read: (rpc: Rpc) => Prom
   throw new ReviewError(503, `${network} evidence is temporarily unavailable from the public RPC endpoints.${hint}`, retryAfter);
 }
 
+function polymarketOpensAt(slug?: string) {
+  const match = slug?.match(slugPattern);
+  if (!match) throw new ReviewError(422, "This Polymarket link is outside the BTC 15-minute series.");
+  const opensAt = Number(match[1]);
+  requireProof(opensAt % 900 === 0, "The Polymarket link does not start on a UTC quarter hour.");
+  return opensAt;
+}
+
 export function parseForecastLink(input: string): { market: Address } | { opensAt: number } {
   const invalid = "Paste a Jupiter Forecast market link or an international Polymarket BTC 15-minute link.";
   let link: URL;
@@ -104,11 +113,7 @@ export function parseForecastLink(input: string): { market: Address } | { opensA
       slugPattern.test(segment) && ["event", "market", "slug"].includes(path[index - 1])));
     requireProof(slugs.size <= 1, "This Polymarket link identifies more than one BTC 15-minute window.");
     const [slug] = slugs;
-    const match = slug?.match(slugPattern);
-    if (!match) throw new ReviewError(422, "This Polymarket link is outside the BTC 15-minute series.");
-    const opensAt = Number(match[1]);
-    requireProof(opensAt % 900 === 0, "The Polymarket link does not start on a UTC quarter hour.");
-    return { opensAt };
+    return { opensAt: polymarketOpensAt(slug) };
   }
 
   let candidate: string | undefined;
@@ -350,21 +355,23 @@ async function findJupiterMarket(opensAt: number): Promise<ForecastPair["jupiter
   throw new ReviewError(missingMarketStatus(opensAt), "Jupiter Forecast has no finalized BTC 15-minute market for this window yet.");
 }
 
-async function readPolymarket(opensAt: number, compacted?: true) {
+type PolymarketListing = {
+  id?: unknown;
+  slug?: unknown;
+  conditionId?: unknown;
+  eventStartTime?: unknown;
+  endDate?: unknown;
+  resolutionSource?: unknown;
+  outcomes?: unknown;
+};
+
+async function readPolymarketListing(response: Response): Promise<PolymarketListing> {
+  return (await response.json().catch(() => null) as PolymarketListing | null) ?? {};
+}
+
+function validatePolymarketListing(listing: PolymarketListing, opensAt: number, compacted?: true) {
   const slug = `btc-updown-15m-${opensAt}`;
-  const response = await fetch(`https://gamma-api.polymarket.com/markets/slug/${slug}`, {
-    cache: "no-store", signal: AbortSignal.timeout(8_000),
-  }).catch(() => null);
-  if (response?.status === 404) throw new PolymarketCatalogUnavailable(opensAt, { listingMissing: true, compacted });
-  if (!response?.ok) {
-    const retryAfter = serviceRetryAfter(response?.status, response?.headers);
-    throw new PolymarketCatalogUnavailable(opensAt, { retryAfter, compacted });
-  }
-  const { slug: catalogSlug, conditionId, eventStartTime, endDate, resolutionSource, outcomes } =
-    (await response.json().catch(() => null) as {
-      slug?: unknown; conditionId?: unknown; eventStartTime?: unknown; endDate?: unknown;
-      resolutionSource?: unknown; outcomes?: unknown;
-    } | null) ?? {};
+  const { slug: catalogSlug, conditionId, eventStartTime, endDate, resolutionSource, outcomes } = listing;
   const condition = typeof conditionId === "string" ? conditionId : undefined;
   const readableOutcomes = Array.isArray(outcomes) || typeof outcomes === "string";
   let outcomeOrder: unknown = outcomes;
@@ -388,6 +395,41 @@ async function readPolymarket(opensAt: number, compacted?: true) {
     throw new PolymarketCatalogUnavailable(opensAt, { condition, compacted });
   }
   return { condition, slug };
+}
+
+async function readPolymarket(opensAt: number, compacted?: true) {
+  const response = await fetch(`${gammaOrigin}/markets/slug/btc-updown-15m-${opensAt}`, {
+    cache: "no-store", signal: AbortSignal.timeout(8_000),
+  }).catch(() => null);
+  if (response?.status === 404) throw new PolymarketCatalogUnavailable(opensAt, { listingMissing: true, compacted });
+  if (!response?.ok) {
+    const retryAfter = serviceRetryAfter(response?.status, response?.headers);
+    throw new PolymarketCatalogUnavailable(opensAt, { retryAfter, compacted });
+  }
+  return validatePolymarketListing(await readPolymarketListing(response), opensAt, compacted);
+}
+
+export async function resolvePolymarketIdLink(input: string) {
+  const url = URL.parse(input);
+  if (!url || url.origin !== gammaOrigin || url.username || url.password) return;
+  const id = /^\/markets\/([1-9]\d*)$/.exec(url.pathname)?.[1];
+  if (!id) return;
+
+  const response = await fetch(`${gammaOrigin}/markets/${id}`, {
+    cache: "no-store", redirect: "error", signal: AbortSignal.timeout(8_000),
+  }).catch(() => null);
+  if (response?.status === 404) throw new ReviewError(404, "This Polymarket market ID was not found.");
+  if (!response?.ok) throw new ReviewError(503, "The Polymarket catalog is temporarily unavailable.",
+    serviceRetryAfter(response?.status, response?.headers));
+
+  const listing = await readPolymarketListing(response);
+  if (typeof listing.id !== "string" || typeof listing.slug !== "string") {
+    throw new ReviewError(503, "The Polymarket catalog could not be read.");
+  }
+  requireProof(listing.id === id, "This Polymarket ID does not match the catalog listing.");
+  const opensAt = polymarketOpensAt(listing.slug);
+  const { condition } = validatePolymarketListing(listing, opensAt);
+  return { opensAt, condition };
 }
 
 export async function importForecastPair(link: string): Promise<ForecastPair> {

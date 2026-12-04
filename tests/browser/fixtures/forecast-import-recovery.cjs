@@ -40,6 +40,7 @@ const word = value => value.toString(16).padStart(64, "0");
 const polygonWindow = start => `0x4254435f5553445f545741505f36300000000000000000000000000000000000${word(900)}${word(start)}${word(start + 900)}`;
 
 const { window: archiveWindow, jupiter, polymarket } = archive.receipt;
+const archivedMarketId = "7554256";
 const archiveOpening = Buffer.alloc(8);
 archiveOpening.writeBigUInt64LE(BigInt(archiveWindow.opensAt));
 const archiveFilter = getBase58Decoder().decode(archiveOpening);
@@ -53,14 +54,24 @@ const archivedReport = captured.get(key("eth_getTransactionReceipt", report));
 function archiveResponse(url, options, mode) {
   const reads = `${publishedFile}.archive-reads`;
   const unavailable = () => new Response(null, { status: 503 });
+  const listing = {
+    slug: polymarket.slug, conditionId: polymarket.condition,
+    eventStartTime: new Date(archiveWindow.opensAt * 1_000).toISOString(),
+    endDate: new Date(archiveWindow.closesAt * 1_000).toISOString(), resolutionSource: source, outcomes: '["Up","Down"]',
+  };
+  const discoveryAvailable = mode === "archive-healthy" || mode === "archive-id-wrong-condition";
+  if (url.hostname === "gamma-api.polymarket.com" && url.pathname === `/markets/${archivedMarketId}`) {
+    appendFileSync(reads, `${mode} Gamma ID\n`);
+    if (mode === "archive-id-throttled") return new Response(null, { status: 429, headers: { "Retry-After": "37" } });
+    return Response.json({ ...listing,
+      id: mode === "archive-id-wrong-echo" ? "7554257" : archivedMarketId,
+      slug: mode === "archive-id-other-series" ? listing.slug.replace("btc", "eth") : listing.slug,
+      conditionId: mode === "archive-id-wrong-condition" ? `0x${"a".repeat(64)}` : listing.conditionId,
+    });
+  }
   if (url.hostname === "gamma-api.polymarket.com" && url.pathname === `/markets/slug/${polymarket.slug}`) {
     appendFileSync(reads, `${mode} Gamma\n`);
-    if (mode !== "archive-healthy") return unavailable();
-    return Response.json({
-      slug: polymarket.slug, conditionId: polymarket.condition,
-      eventStartTime: new Date(archiveWindow.opensAt * 1_000).toISOString(),
-      endDate: new Date(archiveWindow.closesAt * 1_000).toISOString(), resolutionSource: source, outcomes: '["Up","Down"]',
-    });
+    return discoveryAvailable ? Response.json(listing) : unavailable();
   }
   if (url.hostname === "data-api.polymarket.com" && url.searchParams.get("condition") === polymarket.condition) {
     return Response.json({ data: [{ condition_id: polymarket.condition, status: "resolved", resolved_block: Number(archivedPayout.blockNumber) }] });
@@ -70,7 +81,7 @@ function archiveResponse(url, options, mode) {
   if (method === "getProgramAccounts" && param === issuer && config?.filters?.some(({ memcmp }) =>
     memcmp?.offset === 9 && memcmp.bytes === archiveFilter)) {
     appendFileSync(reads, `${mode} ${method}\n`);
-    if (mode !== "archive-healthy") return unavailable();
+    if (!discoveryAvailable) return unavailable();
     return respond(config.filters.some(({ dataSize }) => dataSize === 676)
       ? [{ pubkey: jupiter.market, account: captured.get(key("getAccountInfo", jupiter.market)).value }] : []);
   }

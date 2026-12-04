@@ -277,6 +277,61 @@ test("reuses an archived match without reusing its payout proofs during discover
   }
 });
 
+test("imports the recorded Gamma market ID and retries the same native URL", async ({ browser, importServer }) => {
+  const { base, published } = importServer;
+  const market = "https://gamma-api.polymarket.com/markets/7554256";
+  const path = `/compare?${new URLSearchParams({ market })}`;
+  const context = await browser.newContext({ javaScriptEnabled: false, viewport: { width: 320, height: 568 } });
+  try {
+    const page = await context.newPage();
+    const match = page.getByRole("region", { name: "Matched UTC window" });
+    const alert = page.getByRole("region", { name: "Import a market pair" }).getByRole("alert");
+    const retry = alert.getByRole("link", { name: "Retry market import" });
+    await writeFile(published, "archive-id-throttled");
+    await page.goto(`${base}/compare`);
+    await page.getByLabel("Market link").fill(market);
+    await page.getByRole("button", { name: "Find matching market" }).press("Enter");
+    await expect(alert).toContainText("Try again in 37 seconds.");
+    await expect(match).toHaveCount(0);
+    await expect(retry).toHaveAttribute("href", path);
+    expect(await readFile(`${published}.archive-reads`, "utf8")).toBe("archive-id-throttled Gamma ID\n");
+
+    await writeFile(published, "archive-healthy");
+    await retry.press("Enter");
+    await expect(page).toHaveURL(`${base}${path}`);
+    await expect(match).toContainText("06:30–06:45");
+    await expect(match).toContainText("Payouts verified");
+    await expect(match.getByRole("link", { name: "Open receipt JSON" })).toHaveAttribute("href", archive.path);
+    await page.getByText("Check opposing positions", { exact: true }).press("Enter");
+    const position = page.getByRole("button", { name: "Jupiter UP", exact: true });
+    await expect(position).toBeVisible();
+    await position.press("Enter");
+    await expect(page.getByRole("link", { name: "Open comparison link" })).toHaveAttribute(
+      "href", `${archive.path.replace("/api/forecast/receipt", "/compare")}&side=UP#opposing-positions`);
+
+    for (const [mode, message] of [
+      ["archive-id-wrong-echo", "This Polymarket ID does not match the catalog listing."],
+      ["archive-id-other-series", "This Polymarket link is outside the BTC 15-minute series."],
+      ["archive-id-wrong-condition", "This Polymarket ID does not match the condition listed for this BTC window."],
+    ] as const) {
+      await writeFile(published, mode);
+      await page.goto(`${base}${path}`);
+      await expect(alert).toContainText(message);
+      await expect(match).toHaveCount(0);
+      await expect(retry).toHaveCount(0);
+    }
+    const before = await readFile(`${published}.archive-reads`, "utf8");
+    for (const invalid of [market.replace("7554256", "not-a-number"), market.replace("polymarket.com", "polymarket.com.example")]) {
+      await page.goto(`${base}/compare?${new URLSearchParams({ market: invalid })}`);
+      await expect(alert).toBeVisible();
+      await expect(match).toHaveCount(0);
+    }
+    expect(await readFile(`${published}.archive-reads`, "utf8")).toBe(before);
+  } finally {
+    await context.close();
+  }
+});
+
 test("chooses a position without JavaScript and keeps the original receipt pins", async ({ browser, importServer }) => {
   const { base, published } = importServer;
   const exact = new URL(archive.path, base).searchParams;

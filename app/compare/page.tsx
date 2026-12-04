@@ -3,7 +3,7 @@ import type { Metadata } from "next";
 import { unstable_cache } from "next/cache";
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { importForecastPair, parseForecastLink, PolymarketCatalogUnavailable, requireProof, type ForecastPair } from "@/lib/forecast-market";
+import { importForecastPair, parseForecastLink, PolymarketCatalogUnavailable, requireProof, resolvePolymarketIdLink, type ForecastPair } from "@/lib/forecast-market";
 import { foreignExamples, replayJupiter, replayPinnedPolymarketForCompare, replayPolymarket, verifyPolymarketWindow } from "@/lib/forecast-receipt";
 import { forecastReference, reverseForecastReference } from "@/lib/forecast-reference";
 import { readSharedReceipt } from "@/lib/forecast-share";
@@ -241,7 +241,8 @@ export default async function ComparePage({ searchParams }: {
     if (Array.isArray(query.market)) throw new ReviewError(400, "Import one market link at a time.");
     sharedReceipt = readSharedReceipt(query.receipt);
     if (sharedReceipt && !link) throw new ReviewError(400, "Shared receipt rejected. Its market link is missing.");
-    const input = link === undefined ? { market: reference.pair.jupiter.market } : parseForecastLink(link);
+    const marketById = link === undefined ? undefined : await resolvePolymarketIdLink(link);
+    const input = marketById ?? (link === undefined ? { market: reference.pair.jupiter.market } : parseForecastLink(link));
     importUrl = link === undefined ? undefined : canonicalImportUrl(input);
     journalEntry = journal.find(entry => (recheck || link === undefined || importStartedAt >= entry.opensAt + 900) &&
       ("market" in input ? entry.jupiter.market === input.market : entry.opensAt === input.opensAt));
@@ -267,6 +268,8 @@ export default async function ComparePage({ searchParams }: {
       } : { market: input.market };
       return { opensAt, closesAt, jupiter, polymarket };
     });
+    requireProof(!marketById || marketById.condition === candidate.polymarket.condition,
+      "This Polymarket ID does not match the condition listed for this BTC window.");
     if (candidate.jupiter.compacted) recoveredJupiter = await verifyCompactedImport(candidate, sharedReceipt);
     pair = candidate;
   } catch (failure) {
