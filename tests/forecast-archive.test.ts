@@ -26,6 +26,8 @@ test("recovers an archived payout when the index is missing, unreadable or stale
   let hintTimedOut = false;
   let lookupRequests = 0;
   let receiptReads = 0;
+  let finalResult: readonly [unknown, unknown] | undefined;
+  const finalizedStateReads: string[] = [];
   let logOverride: { address: string; result: unknown; both?: boolean } | undefined;
   const overriddenLogReads: string[] = [];
   const signals = new Set<AbortSignal | null | undefined>();
@@ -98,7 +100,12 @@ test("recovers an archived payout when the index is missing, unreadable or stale
       assert.equal(method, "eth_call");
       if (params[0].data.startsWith("0x8b005065")) {
         if (params[1] === "finalized") {
-          result = words(state === "unsettled" ? 0n : 1n);
+          if (finalResult) {
+            finalizedStateReads.push(hostname);
+            result = finalResult[hostname === "polygon.drpc.org" ? 0 : 1];
+          } else {
+            result = words(state === "unsettled" ? 0n : 1n);
+          }
         } else {
           stateProbes.push(BigInt(params[1]));
           if (state === "offline") return new Response(null, { status: 503 });
@@ -124,6 +131,28 @@ test("recovers an archived payout when the index is missing, unreadable or stale
   const archiveRange = ranges.at(-1)!;
   assert(archiveRange.to - archiveRange.from + 1n <= 64n);
   assert(archiveRange.from <= payoutBlock && payoutBlock <= archiveRange.to);
+
+  const providers = ["polygon.drpc.org", "polygon-bor-rpc.publicnode.com"];
+  for (const unreadable of ["0x", "0x1234", words(2n), 42]) {
+    finalResult = [unreadable, words(1n)];
+    finalizedStateReads.length = 0;
+    assert.deepEqual(await replayPolymarket(pair), proof);
+    assert.deepEqual(finalizedStateReads, providers);
+  }
+  for (const fallback of [["0x", words(0n)], [words(0n), "0x"], [words(0n), words(0n)]] as const) {
+    finalResult = fallback;
+    attemptedIndex = false;
+    finalizedStateReads.length = 0;
+    assert.equal(await replayPolymarket(pair), null);
+    assert.deepEqual(finalizedStateReads, providers);
+    assert.equal(attemptedIndex, false);
+  }
+  finalResult = ["0x", words(2n)];
+  finalizedStateReads.length = 0;
+  await assert.rejects(replayPolymarket(pair), { status: 503 });
+  assert.deepEqual(finalizedStateReads, providers);
+  assert.equal(attemptedIndex, false);
+  finalResult = undefined;
 
   const payoutLog = { address: polygonBinary, topics: [payoutTopic, condition], transactionHash: settlementTransaction };
   const reportLog = { address: polygonReporter, topics: [reportTopic, condition], transactionHash: reportTransaction };

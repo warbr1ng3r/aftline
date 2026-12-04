@@ -301,11 +301,14 @@ function polygonResultQuery(condition: string, block: string) {
   return [{ to: polygonBinary, data: `0x8b005065${condition.slice(2)}` }, block];
 }
 
+function isPolygonResultState(state: unknown): state is string {
+  return typeof state === "string" && state.length === 66 && /^0x0{63}[01]$/.test(state);
+}
+
 async function findHistoricalPolygonPayout(condition: string, head: bigint, read: typeof polygonRpc) {
-  const invalidState = (state: string) => !/^0x0{63}[01]$/.test(state);
   async function hasResult(height: bigint) {
-    const state = await read<string>("eth_call", polygonResultQuery(condition, hexBlock(height)), invalidState);
-    if (invalidState(state)) throw new ReviewError(503, "The historical Polymarket state is unavailable.");
+    const state = await read<unknown>("eth_call", polygonResultQuery(condition, hexBlock(height)), value => !isPolygonResultState(value));
+    if (!isPolygonResultState(state)) throw new ReviewError(503, "The historical Polymarket state is unavailable.");
     return BigInt(state) === 1n;
   }
 
@@ -378,9 +381,11 @@ async function findPolygonPayout(condition: string, head: bigint, indexed?: bigi
 }
 
 async function polygonPayout(condition: string, head: bigint) {
-  const final = await polygonRpc<string>("eth_call", polygonResultQuery(condition, "finalized"),
-    state => words(state, 1)[0] !== 1n);
-  if (words(final, 1)[0] !== 1n) return null;
+  const final = await polygonRpc<string>("eth_call", polygonResultQuery(condition, "finalized"), state => {
+    if (!isPolygonResultState(state)) throw new ReviewError(503, "The finalized Polymarket state is unavailable.");
+    return BigInt(state) === 0n;
+  });
+  if (BigInt(final) === 0n) return null;
   const indexed = await indexedPayoutBlock(condition);
   return polygonReceipt(await findPolygonPayout(condition, head, indexed));
 }
