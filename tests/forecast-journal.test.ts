@@ -16,6 +16,10 @@ test("the published BTC journal covers the entire sample with unique transaction
     jupiter.openingTransaction, jupiter.settlementTransaction, polymarket.reportTransaction, polymarket.settlementTransaction,
   ]);
   assert.equal(new Set(transactions).size, 192);
+
+  const conditions = windows.map(({ polymarket }) => polymarket.condition);
+  assert.equal(new Set(conditions).size, 48);
+  conditions.forEach(condition => assert.match(condition, /^0x[0-9a-f]{64}$/));
 });
 
 test("both published receipt snapshots match their own journal records", () => {
@@ -25,6 +29,7 @@ test("both published receipt snapshots match their own journal records", () => {
     assert.equal(row.jupiter.market, pair.jupiter.market);
     assert.equal(row.jupiter.outcome, jupiter.outcome);
     assert.equal(row.polymarket.outcome, polymarket.outcome);
+    assert.equal(row.polymarket.condition, pair.polymarket.condition);
     assert.equal(row.polymarket.settlementTransaction, polygonPayout);
     assert.equal(jupiter.outcome, jupiter.close >= jupiter.open ? "UP" : "DOWN");
     assert.equal(polymarket.outcome, polymarket.close >= polymarket.open ? "UP" : "DOWN");

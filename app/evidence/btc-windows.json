@@ -9,6 +9,7 @@
       "settlementTransaction": "qnB7o5479UkwTkX9zT44J5QJtPoVpKHeT5vcyuWH9WfXxo12S2LU7YSBFRW3gSMgQmLiWYVwcygYxpRfKnLydZo"
     },
     "polymarket": {
+      "condition": "0x01b8b23ec10b7964c988a89d0656c49fb7000000000000000000000000000000",
       "outcome": "UP",
       "reportTransaction": "0xc9f08c911d7f1fbe44641d217eca8fbc9ee471027ec2dcaf1de27570c76d1a0b",
       "settlementTransaction": "0xee5766e51c8d0a83d4511285bff7a9a2abd16e36ba7bbcc978769fbc63245cc1"
@@ -24,6 +25,7 @@
       "settlementTransaction": "3Sz3fJqDP38ijrdVKZenXFv5AN69SxnZMXCcbeHcnzQY8RuuzwbZGoYVvKiCDf1mYQXJ6kT7kow8uexcBS5iUaSs"
     },
     "polymarket": {
+      "condition": "0x01807bb99f4408b76896e7cb37bf066a6e000000000000000000000000000000",
       "outcome": "UP",
       "reportTransaction": "0xf16f19d6b7cf67f2f689424ab6ac3c0968e7edf3aaccbbd01697d93918d74d68",
       "settlementTransaction": "0x7a737a26799eda0b0f7072e5a4c9e1a9fd38e9126c3d81f56b57fc3f7803db00"
@@ -39,6 +41,7 @@
       "settlementTransaction": "rW4btcaaMLreZwoen9iZ9FFTeX5wfUxeDmb7QWS7gu6eYb9qdivM3oLq3CLuxR4Pu66LbroTbJTXfDTEW4YscpR"
     },
     "polymarket": {
+      "condition": "0x0115ce719513588c808bc04bb7c6c09b2c000000000000000000000000000000",
       "outcome": "DOWN",
       "reportTransaction": "0xd5f1999035867163de82705d5c601755f16e0d7f7c5eccb9a2b683097a5015ca",
       "settlementTransaction": "0x6609ffafa2efc30492dd40e78525f5005d831042ebbb08cf9a87ee87648ed448"
@@ -54,6 +57,7 @@
       "settlementTransaction": "3dhDoo5JjQzQFa4XLmk6AXyevqnj7LW3UPjoeGYaK1CR9sxfGVFaSMtFDGUYTDXTadqwSAz4MjZv1rVAQpkacMjG"
     },
     "polymarket": {
+      "condition": "0x0174c2ae34c24e1ca7a29270d5cf922016000000000000000000000000000000",
       "outcome": "DOWN",
       "reportTransaction": "0x04c4d29d7070bd8a860c791c099c0b9461f1a97b98da377b9ec19dd8a5a98c47",
       "settlementTransaction": "0xff154f7ecb527efe76c01f0da99624008b4f7a3336e15718efa6e1ff282e225b"
@@ -69,6 +73,7 @@
       "settlementTransaction": "3Y7mqrxcDLdgydeEoKyYpjoCXQgbJyc8DHXQR2wUoGQ4hQ3YRKADtZ1aHpGx4ZNCb7e2h38zhUHjVc37PY8MuJvb"
     },
     "polymarket": {
+      "condition": "0x016f11c6c529db92c15c45e3ea4f81bcd2000000000000000000000000000000",
       "outcome": "DOWN",
       "reportTransaction": "0x06621b04462123da59189056e50098b020e0cda72fe6d13cc63768d2a2e4ffb7",
       "settlementTransaction": "0x59d8e2b9277ad47f9e8c4ee5957a5ff802f071cb2e81ebcce5cf17626d60a31e"
@@ -84,6 +89,7 @@
       "settlementTransaction": "sQSefHLoH3woncxCT7K3si9CoMQziEEmxXY9Knaz7gYiu3aADKMgK7DxgwTT2yTGJFhNqoeB8PZekXu2gLeRx1Y"
     },
     "polymarket": {
+      "condition": "0x0108fa5312336855f76b0485f1d2c0fe55000000000000000000000000000000",
       "outcome": "DOWN",
       "reportTransaction": "0xa24df208a73fdfbf85ecf5ed5a1a64a00a220bea0bf2b57acb025ef5ccc0bba9",
       "settlementTransaction": "0x9f423f9f7ed0231ff1cd2ae473995cbd5cac26ef02b2bee3561f67172e128da8"
@@ -99,6 +105,7 @@
       "settlementTransaction": "5SUhBEW8y4q14RtTp6wbTfoMXXDV24XeaYErA9LAvCtCnHRAzjtsqnvvTrceAn3wh8LMA8b1PQA9kYUmrKcm2WAd"
     },
     "polymarket": {
+      "condition": "0x016dffb4d930d2ce652a9729b03dd5302a000000000000000000000000000000",
       "outcome": "DOWN",
       "reportTransaction": "0xc52e0cd1e3095ba5559431b49e05e81733db131422a74c181769a082755f9c20",
       "settlementTransaction": "0xe274715e354de543687693bd0d174b430d42df25af092001e41549662cbc0817"
@@ -114,6 +121,7 @@
       "settlementTransaction": "3tM5K9TnSG3P1ZP2oReP8uvx9d22qdwzm6ndaYTHp8DrSwQo5W6hR2K6ZbsSryybdiydULETT6SywDUbRsczbSKi"
     },
     "polymarket": {
+      "condition": "0x0153f9dfff6db02e65b57947a35b5efd5b000000000000000000000000000000",
       "outcome": "UP",
       "reportTransaction": "0xa0830cc74694a9d51a001458d276a3198e3a79873e3510658a0d7e1c6aadec24",
       "settlementTransaction": "0x756e9629e9e6958f6fc222abbe10ffaf43ee83babd5f7f1a98a27bfa3743e82e"
@@ -129,6 +137,7 @@
       "settlementTransaction": "4XJnqnF6qzaPYCw2tUq2hqGA73NaYXrfx3ZXZbLR9gRD8NomE3ttBAFLjMkQixJj6TaJdY7b9PUTHMMaiDJjJu2Q"
     },
     "polymarket": {
+      "condition": "0x01de47c6f35f3b6b7dc47f8c5f9189e2f0000000000000000000000000000000",
       "outcome": "DOWN",
       "reportTransaction": "0xb9d0436727f6e7db36154d73446efbbbee124939125247680bb6bd8560c5f024",
       "settlementTransaction": "0x78623a3f44f2abd9d07e3bccf3778103c9b0bbb5cef4842a10428bafbf4ee209"
@@ -144,6 +153,7 @@
       "settlementTransaction": "5XW5Hf84gNLAGVFHduZcPiTbMiqMiFYqrXJEUKdE55ijG5nV5EAkuE9gtTjT1yXcJntW6ET53xz3ZZPyJ8TQzU2r"
     },
     "polymarket": {
+      "condition": "0x01f19fdacce01c4ec832724ddd0e480813000000000000000000000000000000",
       "outcome": "DOWN",
       "reportTransaction": "0x7ed47cf64c5a3f17de1886977bed478e2aa60092cc2d409f141a3174a99fb306",
       "settlementTransaction": "0x7908e182af1bf963e055b0eef2e4e06f6712135e3a47e9bf8c5413246c9fe93c"
@@ -159,6 +169,7 @@
       "settlementTransaction": "3LFUpYPDvCMyDv5tSmbc587xY7T1aAUsXNbChGU3WeoXHZjEMv9CL4Af6GhDXBy6sfi6yofQPEv3KiSMzZzucj6n"
     },
     "polymarket": {
+      "condition": "0x0164dc5ce67a55328cc9aef314e7348278000000000000000000000000000000",
       "outcome": "DOWN",
       "reportTransaction": "0x44c2383f46260da8bd371438a698c4dff2cc9d593bb5f6c5f69be9d3fc4e8cde",
       "settlementTransaction": "0x1c66b8d5640d8f9f826c9a8f50c5ccd3d658994318416f08fcf1e70925ece926"
@@ -174,6 +185,7 @@
       "settlementTransaction": "4ivu5hSfQPT7jgXUqDkfiTW2ps7gMVNJP2ab1XAHRcg3pyS8uuJY65V6BDjrDw5bWzs6VXKoX8XoCewP65rxGmgM"
     },
     "polymarket": {
+      "condition": "0x0156a475ad8a592bc826a8873b6ff42ec5000000000000000000000000000000",
       "outcome": "DOWN",
       "reportTransaction": "0xe6e61c1963b64ad8aca1f147cb1f7ab74c22222b23ae81995499e604b9a89896",
       "settlementTransaction": "0xfc7295fd441ea32df2c068b4f80fa150b00d33232a9f73ff46350465ed9a18de"
@@ -189,6 +201,7 @@
       "settlementTransaction": "5FeR3yMeQiJPAjXh52dVoqFhaCg1v2TVm2SFp9LCQQvUpQJonU437DTyYzqfGtz3WEJZ6WDAzYrTkTSVN2z7rrk4"
     },
     "polymarket": {
+      "condition": "0x01335fa8c60eb86c02b1deb552ff23803d000000000000000000000000000000",
       "outcome": "UP",
       "reportTransaction": "0x28d30da7987fcbfc923e6f345b1fa979ff17efffa6a8636a56055cb1141d61de",
       "settlementTransaction": "0x9293ebdf813e0c9b538c7c4c83f5b5d69e1356d4e08db405c70f20e3426059f4"
@@ -204,6 +217,7 @@
       "settlementTransaction": "E4Fct6XS8N2B7AjkFQi4F4rgPhnGLUxBuopQt1zr8apF7homZYHoNcpVChVJNWzoVUpqHPjeLLxLfoLQo3QDAn4"
     },
     "polymarket": {
+      "condition": "0x0105f7902a94e0512771b77bf9b03d055e000000000000000000000000000000",
       "outcome": "UP",
       "reportTransaction": "0xd19987d85187fe155324aef5b47140c075eefa8157f2f235987121fae1311a28",
       "settlementTransaction": "0x49a87c5154b900d76759b2f81fee8bafcd7c35a70690accfcf673dacafa3749a"
@@ -219,6 +233,7 @@
       "settlementTransaction": "5y1fSYFVUbATFYhZAyt2e4ZWkv6H9YdfLs1Z1YvSGq4WYVXfwCXTqJznzWpGjRKDiKA5B6n7povKKXDbrmT42hru"
     },
     "polymarket": {
+      "condition": "0x01775aa961a06eb1a709773d5d2eaea80f000000000000000000000000000000",
       "outcome": "DOWN",
       "reportTransaction": "0x1a2636f8218b3400e1d2fbaa45f6248cbb019159d2b4a1fdc18f332403d6114d",
       "settlementTransaction": "0x298dca1e2c684f5a8ba7b5442b387535b4d414a6eeb3abaa42ee87af73c04176"
@@ -234,6 +249,7 @@
       "settlementTransaction": "tR4ViAn632GDh73BAdtzgqkchv5cWTNGgVBCU2AFuoMKc2zYUf4XjWcC9EiH7zVzdfbdQpcDYW9cPnrqP4r9DjZ"
     },
     "polymarket": {
+      "condition": "0x01089cc61db69cad1ded9328273040b377000000000000000000000000000000",
       "outcome": "DOWN",
       "reportTransaction": "0x61c14e9a597bfeae7782ef713876632ea3a1cd36e51de0208558c1e272e1bd34",
       "settlementTransaction": "0x32161d570e2a12de683ebd657a1b7838334b666481413994dcb707b61fae6c26"
@@ -249,6 +265,7 @@
       "settlementTransaction": "2QQou1ZrvZRnCWfku86RjTkMkTnLUrotmsnRk5oDqHTajPVfeBHhegumQ8w44htLzJfn1jHCJrwLJuCHtEBMw1Fh"
     },
     "polymarket": {
+      "condition": "0x013165d1c56c6296069a48d8b06f52a4c3000000000000000000000000000000",
       "outcome": "UP",
       "reportTransaction": "0x3473935d93eb19e981a3de9c0a24eff52d95efbb12044bdd11b525d9aa876fad",
       "settlementTransaction": "0xdd0a149ba9dba556d88b9e4e75ebe71af86aeffecec1dc5ede1b9182e186368b"
@@ -264,6 +281,7 @@
       "settlementTransaction": "2EUDi4PpmmKvUH3ixg5Z1EH9qBtU5aBrp9F9kPucdmyrw3MqrQipF5UZSbTUH6M8qaSi15hfDu6otUMbtXfWncsn"
     },
     "polymarket": {
+      "condition": "0x013e15bd425a3e26c8ed752618bb0bd5e9000000000000000000000000000000",
       "outcome": "DOWN",
       "reportTransaction": "0xcac2561467186a8a099c0b0afe8b488ba10f8897fa194981a14ae61eb290e7ff",
       "settlementTransaction": "0x5f1367a5f31a9dc29833f1c70f7dcd29935e75477a27ea63326722a660f4fecc"
@@ -279,6 +297,7 @@
       "settlementTransaction": "49Q2emsxNfcyQRzGo7zMdjhhpnr9SHu1QHXDokfaqEk2TatgJzWQPH3GHeRStPhJA7Tb9pLzuhaFjprEex9B4Eye"
     },
     "polymarket": {
+      "condition": "0x012e81b3a0af31a848722504cb7e251cc0000000000000000000000000000000",
       "outcome": "DOWN",
       "reportTransaction": "0x6016ed7e7e6d4b07b5bf60da43a6a4926b380098d7a9ad2937049e5132f08d8d",
       "settlementTransaction": "0xa9092ce51afc6eb73be26e0f27a8791f5d7c27edf24e11dd8c638afe018334fb"
@@ -294,6 +313,7 @@
       "settlementTransaction": "4BLKUDBVMSsZTpYmbRUGyqRNQA7gjXdV5j4EzmAK6nnwnJ6y6GyEzpHvx3D3uQNsNSB1H8H4nzMG5Aio69xaUXCh"
     },
     "polymarket": {
+      "condition": "0x016be996ee97c2c7026162c937fb5626e1000000000000000000000000000000",
       "outcome": "UP",
       "reportTransaction": "0x6faa17132d007eeeae3a53e5f673a3986888d43814a71583ced59a2b7346a9fe",
       "settlementTransaction": "0xe49ebcd1c924cb6c2b301f7b12e362f37306fb85f585776bc54165a39e945458"
@@ -309,6 +329,7 @@
       "settlementTransaction": "4xfSbTDnHi1EmGcGG9rCDNYe3f1tCdEqdTc1B3dQgNaNcV8NDytxkiYYYYRkjhDh6Uu3ZYqYW5oDN1CmCpN9AZKs"
     },
     "polymarket": {
+      "condition": "0x01555f2059c9d5bda31ed1d9642bcd99a3000000000000000000000000000000",
       "outcome": "DOWN",
       "reportTransaction": "0xa1abede1a7fc57b0601b371b8d4287bcd7fd3a02fee178f429f6440e4adbdb86",
       "settlementTransaction": "0xab58a94764f26acab9389efd38a9a8f25f74d846bd17335c04970e9c854f56c0"
@@ -324,6 +345,7 @@
       "settlementTransaction": "3rVQz13rZJCjknDvjoAWpYytKrHSDgi6pMjA6eEA5w5X9fNjJMwDp9z5Z8NhCVACW6eAkxFKGWtre4x1N3fx5ELF"
     },
     "polymarket": {
+      "condition": "0x01da6b7bc4626ec5b9e2d6d2bae00e61ab000000000000000000000000000000",
       "outcome": "UP",
       "reportTransaction": "0x89884cf4c9a42930605ca8b40317ac7857ac62a802ffd3b9761da2dc9f0029c5",
       "settlementTransaction": "0xbf05e03332c1ad8d331c6ab18c03d74d2f8c62dced686f3b38c93ab143acd29b"
@@ -339,6 +361,7 @@
       "settlementTransaction": "5PWBism4BeRPX1djnd2HAr9GFUNXN3HYckVasDSjKMuHiKZ9tHPTrohkAmZLVGqHSs99Ef264cG4ZJnLoLXqjNv9"
     },
     "polymarket": {
+      "condition": "0x01ed2bd96b8c8a117d2641f2c4afd20a9a000000000000000000000000000000",
       "outcome": "UP",
       "reportTransaction": "0x002737437bb993ad97793f7b9849e708f7fb838c063444b5cc275c1aad33fee8",
       "settlementTransaction": "0x5cf81cd3aa22e611211daa89f0adc2f297667ed790206399e326b84fc97c4d58"
@@ -354,6 +377,7 @@
       "settlementTransaction": "osjmD7SyLpEPLJDjJusxUYzu1Nw7uRkCDg18LA3magCL1EwmkpWsLcp2dGCFyW26aaToyexSWvMxH1c85NG3G1H"
     },
     "polymarket": {
+      "condition": "0x01359290395d4f73594a26ca227b2eaffe000000000000000000000000000000",
       "outcome": "UP",
       "reportTransaction": "0x22f7dbdfe72c7de09d8ebbe2889dc85b83d9738f87d4e6b1380a106d5964eab3",
       "settlementTransaction": "0xa4ab0758df9f046218239454b759618d2faa4f4f46a6df6b026a6f9f9176621f"
@@ -369,6 +393,7 @@
       "settlementTransaction": "3z7sk2pMgjuBeqVNybQtjCKzgJ5Z9vLAas1uv5s282irYcXyAWgd8HHD465QtVA5RJ83ozecrS8S6xDrSi3CHiJv"
     },
     "polymarket": {
+      "condition": "0x01c43096d35ac238ee10f4ff44366e5d7d000000000000000000000000000000",
       "outcome": "DOWN",
       "reportTransaction": "0x4afc8b857fa5b71dc6e5d0a8907ebcf6b99658abce0fbd0673affbd0b8eade3e",
       "settlementTransaction": "0x502196d439ad5a9d2650d7a616d49c56e7f1d2d9c31e78d8d738406e98b13235"
@@ -384,6 +409,7 @@
       "settlementTransaction": "4EtngqBmUThLRNMU12M8X5RD9uPi8m4yGtTnLxYwMpfdJYHiQqwpCr2P8wMKjbd7DTUcws7L71DASfsTq64a9eVD"
     },
     "polymarket": {
+      "condition": "0x015053a6c2656e4bac5c149587bffb2b0f000000000000000000000000000000",
       "outcome": "DOWN",
       "reportTransaction": "0xa6103c90af6298fca00f2b8a5a3d95e79dbd748133d795490e7df775bcf556c1",
       "settlementTransaction": "0x57ee0b90c4d2606f9ea97ac735041c2e7495fa9cc6e1b159ced40b174ff28ce2"
@@ -399,6 +425,7 @@
       "settlementTransaction": "3D4hp62cSZ1o1VLkKNsUo456wrHsvXMGXaTNUUFENrsvXRF5U2AxRcrKMFPHNMDsyEif5N2kDgeNivJfXmGRG8kH"
     },
     "polymarket": {
+      "condition": "0x01e65fe9b1f32ac873752e56173c6a0a18000000000000000000000000000000",
       "outcome": "UP",
       "reportTransaction": "0xa10741e1a5090e55ecada19328c772363448c327a222691f2b2b34cb39175644",
       "settlementTransaction": "0x69549be8e7295846a22560aa2f6c8901ec19582a3af765f74e4b6c301fbfdfbb"
@@ -414,6 +441,7 @@
       "settlementTransaction": "36j8aLjr25pPNzw41JonmbkTcUo28UXB99WXoZP43Bj9P5WTK9LZ4p7NAQWfcgndqW4kyNnvwkhxLejHi5vZeFxx"
     },
     "polymarket": {
+      "condition": "0x0124038e7b20ca61b567e2cc75cfc27e66000000000000000000000000000000",
       "outcome": "UP",
       "reportTransaction": "0x8e072f18cf761c954c643d7ffc7139fc08f34fcdf90c7e1c0be9c0b52e3a0a4a",
       "settlementTransaction": "0xd9ad1f940245e5366a3495517bb5b71b4c93775c4cbf2ac50568b736922482b5"
@@ -429,6 +457,7 @@
       "settlementTransaction": "5WCMia8a1HUoFMNacJtNtJ9RWpgPEmM9HrDF3S9K1bC3aNEL2xg9dvQuuCFTQqneFN7JCnD7FsZtSzNRV7F8rM4t"
     },
     "polymarket": {
+      "condition": "0x01fe6c1886279d732e383aa343616c95ca000000000000000000000000000000",
       "outcome": "UP",
       "reportTransaction": "0x65b64fb40214af08a855902af176d14991becd61798a49a0d8e8757ddbec6b54",
       "settlementTransaction": "0x5b2c500196a8dc32a6895036c8659df7ca406b59ce50a5bb29347d8da3ecfe55"
@@ -444,6 +473,7 @@
       "settlementTransaction": "4a7Pha6Amft2Rnk7H5E489gxnWRjLt5aERiLAqzQryH1WMfkjbb7R7MonWqDe46eRCTM7Hi8zxsjuyfzCKxk8UPW"
     },
     "polymarket": {
+      "condition": "0x01162a799219a5eebee713070640433fda000000000000000000000000000000",
       "outcome": "UP",
       "reportTransaction": "0xde3c5b297e9dd1005720c97aae2b2c9a89fc4c141365f0a62f3e986178ad3821",
       "settlementTransaction": "0x32898fec0968d702b3b6c06df7ae27cb6dbd30258e053a9388f13ba39beeee88"
@@ -459,6 +489,7 @@
       "settlementTransaction": "2Pep9566ebncfcYQsTjFxNAwPVAdKLmEoURgD6BXcR3sB46aU54GHZbRN4cWXyLiKRJ7aNwAjhxS7bEevV3bugCA"
     },
     "polymarket": {
+      "condition": "0x014ee166bf218ad4a0db310b8225416054000000000000000000000000000000",
       "outcome": "UP",
       "reportTransaction": "0x7888aa7d7050aa5619f6e0349d175d15c369602c907a6906f199b7eae5f38c24",
       "settlementTransaction": "0x056326854d4f3a9834493cbe1922ae833ff354366185b6b2af48ac6e4f2f0f13"
@@ -474,6 +505,7 @@
       "settlementTransaction": "27RzuGJ2Qq1cgB2JYe3tE7e8cC4f2xunpwWLyWxkmuyZK2V5RQrpopWtwZv3WeQJ4Zotqd8kWqxPACfVjXz9y3VC"
     },
     "polymarket": {
+      "condition": "0x0108d098708261afb3af4f881e694a7b41000000000000000000000000000000",
       "outcome": "DOWN",
       "reportTransaction": "0x6e3065c84347551296db3b917dd1816510b9ee462595101bafec0c0597e6e6ab",
       "settlementTransaction": "0x654446088934344f63b5088895db06132303dfb5072f2bb22549d9a8be72fa63"
@@ -489,6 +521,7 @@
       "settlementTransaction": "2ocDJbT2cEWkTUPHEtk5pdguY6yPF3zM3mHXeXXKBMg7uxuyEiaQuBFA47fvbHcXFAaxR9b3aaE9TjZNPrExtj2R"
     },
     "polymarket": {
+      "condition": "0x01037bb9e4b933f33aae89a90b666711e9000000000000000000000000000000",
       "outcome": "DOWN",
       "reportTransaction": "0x5ee361e979ac85932b1258633ad5583939c820126f53e0f743e7d42864a41c94",
       "settlementTransaction": "0x0e6972e14fa2e4858e4bc11bfc1c5a9da8d9ecac6c4884a970d5f671288f9ac5"
@@ -504,6 +537,7 @@
       "settlementTransaction": "uPpPqQGLzBeVWKC4gjA892SjWk9Nnm42K5AeEMGrBGNVqpb3jz89svJbRtUEjfarBTa6kZLaWxEWNryYZdhsWRw"
     },
     "polymarket": {
+      "condition": "0x017517c125c3367d5c37ba4172d62af0c3000000000000000000000000000000",
       "outcome": "UP",
       "reportTransaction": "0x60e54810f55c6989c6b5b00db61c7e9b0b15e124296a9055db0f882872182f00",
       "settlementTransaction": "0x89acc6849f1e2f8985f25775556a7cf90b186afceb5f5ad01269256898d3a770"
@@ -519,6 +553,7 @@
       "settlementTransaction": "FLSKdgvMAYfoFvJ6EEtwr1jBc5ZjHwrdod5zPZ4BWAjsjVEGmhH3sT18Jk7UshJi6DHipciGJADYPQQRh1pskho"
     },
     "polymarket": {
+      "condition": "0x016e6b43e99c70b89e6931f594be7c1837000000000000000000000000000000",
       "outcome": "DOWN",
       "reportTransaction": "0xea38c7ad86e2013ad5fd6e1336a6db292cefbf2590175f09a414dcd51fdef9b4",
       "settlementTransaction": "0xdb8063f8b4a81c6274a2e5d8d69fb346da8a618a920baadec5ca215376120aa3"
@@ -534,6 +569,7 @@
       "settlementTransaction": "3XK5RaWAiQ38v865YFy5wSwhH2euypy7p1iatcau3fuysKsZzn1GhxiV9eXHjzSA8H4Gnog4qMbeYtTdgQNY1qkw"
     },
     "polymarket": {
+      "condition": "0x012baf0e39b22c40cd895031ab977706d9000000000000000000000000000000",
       "outcome": "DOWN",
       "reportTransaction": "0x1d29799795a7e1daa050ab508b97153ffa2b8b62ece82c876e87bf63d17af13a",
       "settlementTransaction": "0x8046ae597f768ecf3dd1d7045472a22d08d5e2e3eedb2b32b9d508f89344e784"
@@ -549,6 +585,7 @@
       "settlementTransaction": "5XazJsKdhtTov5QXXpMMx8WnPhUTaR2PmppQhWPYoh8qEMVmXbiUTvX2YTBu98eAKMZrxFbagLz5wjZMyU2oQCMU"
     },
     "polymarket": {
+      "condition": "0x0157e5b45ccdc7438418d0b2b2a3ed25b9000000000000000000000000000000",
       "outcome": "DOWN",
       "reportTransaction": "0x165c1b5740d245c5ca336ffc87ad879f9dd87b4f74c2e74e44499468da0d9ea3",
       "settlementTransaction": "0xe572ebb43cd71d75f6c2e5a4cea408a601b3657abfc865bdfbb15194c33ee15d"
@@ -564,6 +601,7 @@
       "settlementTransaction": "3P2qxoWqUaFq7zbyUt5q1y4yMrs9YvWbhYENWKFcpVtkfWRq4MpXw4xg1tVsNzZgtkEaf1fFtSVaN2qHPfRttY9t"
     },
     "polymarket": {
+      "condition": "0x014d574538a294e5a9c60804ede0c3c9b9000000000000000000000000000000",
       "outcome": "DOWN",
       "reportTransaction": "0xe7bdef5b0ceff2db1422958ca243ec04a8307f9b4a790837ec462e634a6e4484",
       "settlementTransaction": "0xc9036019dac82bd60ead063561901fd7883ed6120c24ed20a121871245b23c83"
@@ -579,6 +617,7 @@
       "settlementTransaction": "5UtnRfiVvRBytPFikHQcgjsgobnKsCYLetmnWxkfdPdS6nE78FgdQpBhSAeSmeR2yjvh34Dm2dbWZrD2fweR6v8W"
     },
     "polymarket": {
+      "condition": "0x014917227d24892a04908f851a953c5054000000000000000000000000000000",
       "outcome": "DOWN",
       "reportTransaction": "0x8f981d881423382c163fbd276420f844c3283576576a98a9f2b6c4df016c08c6",
       "settlementTransaction": "0x6dead96ceb09557cad87c74bd983f9292a75131f99ef97ceb276dc53178f480d"
@@ -594,6 +633,7 @@
       "settlementTransaction": "Ko3JxngHC2TN8qeDwhbvkGPcHT4FsDzeE2CQfpoX1J3U5ENfcGjgYiSSNNsuJqMkQiB33DjCNXLwo4LdvEdgwMx"
     },
     "polymarket": {
+      "condition": "0x01359c617b6d143b3566acd0e41473580b000000000000000000000000000000",
       "outcome": "DOWN",
       "reportTransaction": "0xfec8dae191d05889e9447d761335fd669ac4ee06978eb37de03175588532571e",
       "settlementTransaction": "0x8edfb55f7af8f2b8d6c5413108cf9d2355494349dc0e153268a914b40b98ca0c"
@@ -609,6 +649,7 @@
       "settlementTransaction": "67iGt7VjzD6YsNQScN7ncCr7udJ56xkzx4vWebhD7LXg8g4SZsLWuj4HPF3gJfqqDsTBhegerfADQhvhzFby1fqE"
     },
     "polymarket": {
+      "condition": "0x01355397d15ef623018f54bedbe2040014000000000000000000000000000000",
       "outcome": "DOWN",
       "reportTransaction": "0xf38626c6e2235ec907163a4c73c104888b365d569c3f66f27296f9cc37feb583",
       "settlementTransaction": "0xc15b17d758bc40bde5d2fdcd636d430641386ad5cebec1c0d2b89acd4354836a"
@@ -624,6 +665,7 @@
       "settlementTransaction": "3Xu6NRC5V8aWhjETtwknXExHB18ozGnCRFu4G8Rd2wRnMFFgX8d27vkpkqH783nJbAWh6os8xqyonZUw6RzeqEAz"
     },
     "polymarket": {
+      "condition": "0x010a75e7d5c6ca773bba75ef203c6c6857000000000000000000000000000000",
       "outcome": "UP",
       "reportTransaction": "0x09be86586d2e85c251665821de2d17939dc1a5d5e5d63e808b6ba05c0f9c14a0",
       "settlementTransaction": "0x6f834a7751b386101d8ca560194900d43280168602c2f935225dfe1d729e0d33"
@@ -639,6 +681,7 @@
       "settlementTransaction": "sgcEuscct4YDrTkDjXGX3PbaTBdRF8B6uR9XFHJeNhmr89REyD9CMES5JjjsS3nRJDDjwBD88YYvDqDRzKpHYfd"
     },
     "polymarket": {
+      "condition": "0x01659a9f8f4b15087715b7026386630af5000000000000000000000000000000",
       "outcome": "DOWN",
       "reportTransaction": "0xb35bdf8b6924c6efe0b52ede2e552b6179e867314c81e825e0212fd627898cb4",
       "settlementTransaction": "0x360d965f9d46e46ae274779d0321a7539cab92ecca5f84cee483de43db9cd7e6"
@@ -654,6 +697,7 @@
       "settlementTransaction": "5ZRCcX7bNx1DEJ8devihUHdbsWxx97Mhq7ELtqmFfqxQECYFQzyS3VugJjrpDGr8ZyW7bhrrKNpayhEonFP5u9Hc"
     },
     "polymarket": {
+      "condition": "0x01e07601700a92b0a96dd5f3a0e8d4a6c2000000000000000000000000000000",
       "outcome": "DOWN",
       "reportTransaction": "0x67f9f927f3559c6f2960265db890b1cf4776ba7220dc30cb5bee1bcadc26e2c7",
       "settlementTransaction": "0xddd71319225961edf0a67be0181b0118049602e243431a096ad03e5ae824b0d1"
@@ -669,6 +713,7 @@
       "settlementTransaction": "4HAk9L296jU2MTit5p9HoBTUb8vEiUfa7MVFtb4S5hJ2mtvVngEibHNcLfesGVJnhuqKUawnEVtHE1bBTEeRkBD"
     },
     "polymarket": {
+      "condition": "0x0156c7ae7e346cd20235c05444eef66e3b000000000000000000000000000000",
       "outcome": "DOWN",
       "reportTransaction": "0xaec640a5d044b92705a28dfbc53bc7de1101b975d426bae582960cef598c23e5",
       "settlementTransaction": "0x9a1f9c50fc94201511633abc5bfb502831af3d542caec14e3bacc67ab5daf801"
@@ -684,6 +729,7 @@
       "settlementTransaction": "6xAGRz6Z8m72xj9eQo9an9UhE95JTTVeda1PAX5YfF1EqEyQ2Af4466MedG3in9rh9wS6gQt5wbBEdft9tDAMti"
     },
     "polymarket": {
+      "condition": "0x01db095f42d2f1029df4633795ec4d773b000000000000000000000000000000",
       "outcome": "UP",
       "reportTransaction": "0xca77bd16091a158430d2ab7890c09b63a29d40e5caa4c5e198eee75eebc63b1e",
       "settlementTransaction": "0x5474ccbdfdff6fea3b2b43e07887774923a5da8a1cac0568040130b98aa4ba01"
@@ -699,6 +745,7 @@
       "settlementTransaction": "3mMw9DiPNFFejw5PsQa92eZHEGkQrN5hd7FPtVuWhNBt1VqLrSWnkdnshRFU9VqZAqwXn4qXeRa32pgkNAr7dDTL"
     },
     "polymarket": {
+      "condition": "0x0186b908c24725474d5db54e2956c5b846000000000000000000000000000000",
       "outcome": "DOWN",
       "reportTransaction": "0x3589fb4af74ac3012312acaf3e4073252285f57007712f3b47110caa57900cf4",
       "settlementTransaction": "0xaf4b258e4cc288f407249008b80133802057d683236e66cb44369437b552dc8a"
@@ -714,6 +761,7 @@
       "settlementTransaction": "3bxNJQENeBFDTsVLmY1m9P32zn44gCkYn26C4MLKVMn1k8hroi1ysSVZcSPRX5adyuJ2pB65uKtUUcXzMSwkF2P3"
     },
     "polymarket": {
+      "condition": "0x0114388efde45e87f329da5e0842917fef000000000000000000000000000000",
       "outcome": "UP",
       "reportTransaction": "0x5128b127933ac00c39e8d7af272dc74c480022dcbcbf9aeb6aaca598b11c30c9",
       "settlementTransaction": "0x0df56ed0b010b548726f9c51ca83e72c66869f7e85eb9eef4454bfb1f5ff0ec0"
