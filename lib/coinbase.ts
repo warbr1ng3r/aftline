@@ -8,6 +8,9 @@ export type PriceEvidence = {
 };
 
 const pricePattern = /^(0|[1-9]\d{0,6})(?:\.(\d{0,7}[1-9]))?$/;
+const zonedHttpDate = /^(?:[A-Z][a-z]{2}, \d{2} [A-Z][a-z]{2} \d{4}|[A-Z][a-z]{5,8}, \d{2}-[A-Z][a-z]{2}-\d{2}) \d{2}:\d{2}:\d{2} GMT$/;
+const asctimeHttpDate = /^[A-Z][a-z]{2} [A-Z][a-z]{2} (?: \d|\d{2}) \d{2}:\d{2}:\d{2} \d{4}$/;
+const unavailable = "Coinbase candle data is temporarily unavailable.";
 
 export function priceUnits(value: string) {
   const parsed = pricePattern.exec(value);
@@ -28,6 +31,17 @@ export function candleUrl(pair: CoinbasePair, start: number) {
   return url.toString();
 }
 
+function retryAfterSeconds(header: string | null) {
+  const value = header?.trim() ?? "";
+  if (/^\d+$/.test(value)) {
+    const seconds = Number(value);
+    return Number.isSafeInteger(seconds) ? seconds : undefined;
+  }
+  if (!zonedHttpDate.test(value) && !asctimeHttpDate.test(value)) return;
+  const timestamp = Date.parse(value.endsWith(" GMT") ? value : `${value} GMT`);
+  return Number.isFinite(timestamp) ? Math.max(0, Math.ceil((timestamp - Date.now()) / 1_000)) : undefined;
+}
+
 export async function fetchCandle(pair: CoinbasePair, start: number): Promise<PriceEvidence> {
   if (Date.now() / 1_000 < start + 60) {
     throw new ReviewError(409, "Waiting for the first full Coinbase candle after trading closes.");
@@ -35,9 +49,14 @@ export async function fetchCandle(pair: CoinbasePair, start: number): Promise<Pr
   const response = await fetch(candleUrl(pair, start), {
     cache: "no-store", signal: AbortSignal.timeout(8_000),
   }).catch(() => null);
-  if (!response?.ok) throw new ReviewError(503, "Coinbase candle data is temporarily unavailable.");
+  if (!response?.ok) {
+    const retryAfter = response?.status === 429 ? retryAfterSeconds(response.headers.get("Retry-After")) : undefined;
+    const hint = retryAfter !== undefined && retryAfter > 0
+      ? ` Try again in ${retryAfter} ${retryAfter === 1 ? "second" : "seconds"}.` : "";
+    throw new ReviewError(503, unavailable + hint, retryAfter);
+  }
   const body: unknown = await response.json().catch(() => null);
-  if (!Array.isArray(body)) throw new ReviewError(503, "Coinbase candle data is temporarily unavailable.");
+  if (!Array.isArray(body)) throw new ReviewError(503, unavailable);
   // Coinbase can return candles from before the requested range.
   const candidates = body.filter(row => Array.isArray(row) && row[0] === start);
   const price: unknown = candidates[0]?.[4];

@@ -12,6 +12,7 @@ import {
 import { getSysvarClockEncoder, SYSVAR_CLOCK_ADDRESS } from "@solana/sysvars";
 import { GET as getMarket } from "../app/api/markets/[market]/route";
 import { GET as getMarketReceipt } from "../app/api/markets/[market]/receipt/route";
+import { POST as reviewMarket } from "../app/api/review/route";
 import { COLLATERAL_MINT, DEVNET_GENESIS, DEVNET_RPC_URL, MEMO_PROGRAM, PREDICT_PROGRAM, SYSTEM_PROGRAM } from "../lib/devnet";
 import { auditMarket } from "../lib/market-audit";
 import { readMarket } from "../lib/markets";
@@ -42,10 +43,14 @@ async function setup(t: TestContext) {
     winningSide: 0,
     count: 9,
     witnessAvailable: true,
+    marketName: "SD2 SLOT 1042 TX >= 10",
     marketOwner: PREDICT_PROGRAM as string,
     marketThrottle: [] as string[],
     marketReadSlots: [] as (number | undefined)[],
     simulationThrottle: [] as string[],
+    simulationCount: 0,
+    candleResponse: undefined as (() => Response) | undefined,
+    candleReads: 0,
     sendCount: 0,
     finalized: false,
     settlementSlot: context.slot,
@@ -65,7 +70,7 @@ async function setup(t: TestContext) {
 
   function account() {
     const name = Buffer.alloc(64);
-    name.write("SD2 SLOT 1042 TX >= 10");
+    name.write(state.marketName);
     return {
       data: [Buffer.from(getMarketEncoder().encode({
         authority: payer.address,
@@ -104,6 +109,12 @@ async function setup(t: TestContext) {
 
   t.mock.method(globalThis, "fetch", async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(input instanceof Request ? input.url : input);
+    if (url.hostname === "api.exchange.coinbase.com" && state.candleResponse) {
+      assert.equal(url.pathname, "/products/SOL-USD/candles");
+      assert.equal(url.searchParams.get("start"), new Date(endTime * 1_000).toISOString());
+      state.candleReads += 1;
+      return state.candleResponse();
+    }
     assert.equal(url.hostname, new URL(process.env.PREDICT_DEVNET_RPC_URL || DEVNET_RPC_URL).hostname);
     const { id, method, params } = JSON.parse(String(init?.body));
     let result: unknown;
@@ -148,6 +159,7 @@ async function setup(t: TestContext) {
         result = { context, value: { blockhash: fixedHash, lastValidBlockHeight: 40 } };
         break;
       case "simulateTransaction":
+        state.simulationCount += 1;
         if (state.simulationThrottle.length) {
           return new Response(null, { status: 429, headers: { "Retry-After": state.simulationThrottle.shift()! } });
         }
@@ -309,6 +321,38 @@ test("rechecks a throttled simulation before offering a transaction to sign", as
   assert.equal((await reviewSettlement(market, "NO", payer.address)).decision, "ready");
   state.simulationThrottle = ["45"];
   await assert.rejects(reviewSettlement(market, "NO", payer.address), /Try again in 45 seconds/);
+  assert.equal(state.sendCount, 0);
+});
+
+test("pre-sign review exposes Coinbase Retry-After and withholds the transaction until recovery", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: (endTime + 65) * 1_000 });
+  const { market, payer, state } = await setup(t);
+  state.marketName = "SD3 CB SOL-USD > 99";
+  state.candleResponse = () => new Response(null, { status: 429, headers: { "Retry-After": "45" } });
+  const review = () => reviewMarket(new Request("http://localhost/api/review", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ market, candidate: "YES", wallet: payer.address }),
+  }));
+
+  const blocked = await review();
+  assert.equal(blocked.status, 503);
+  assert.equal(blocked.headers.get("Retry-After"), "45");
+  const unavailable = await blocked.json();
+  assert.match(unavailable.error, /Coinbase.*Try again in 45 seconds/);
+  assert.equal(unavailable.transaction, undefined);
+  assert.equal(state.candleReads, 1);
+  assert.equal(state.simulationCount, 0);
+
+  state.candleResponse = () => Response.json([[endTime, 98, 102, 99, 101, 1000]]);
+  const restored = await review();
+  assert.equal(restored.status, 200);
+  const ready = await restored.json();
+  assert.equal(ready.decision, "ready");
+  assert.equal(ready.observation.outcome, "YES");
+  assert.equal(typeof ready.transaction, "string");
+  assert.equal(state.candleReads, 2);
+  assert.equal(state.simulationCount, 1);
   assert.equal(state.sendCount, 0);
 });
 

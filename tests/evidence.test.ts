@@ -180,3 +180,34 @@ test("waits for the complete Coinbase minute and uses only its exact candle", as
   fetch.mock.mockImplementation(async () => Response.json([neighboring, candle]));
   assert.deepEqual(await fetchCandle("SOL-USD", endTime), { candleStart: endTime, close: "101" });
 });
+
+test("uses only valid Coinbase Retry-After hints on rate-limited candle reads", async t => {
+  const now = (endTime + 60) * 1_000;
+  t.mock.method(Date, "now", () => now);
+  const fetch = t.mock.method(globalThis, "fetch");
+  const retryDate = new Date(now + 12_000).toUTCString();
+  const responses = [
+    { status: 429, hint: "0", expected: "0" },
+    { status: 429, hint: retryDate, expected: "12" },
+    { status: 429, hint: "Wednesday, 02-Dec-26 04:06:12 GMT", expected: "12" },
+    { status: 429, hint: "Wed Dec  2 04:06:12 2026", expected: "12" },
+    { status: 429, hint: undefined, expected: null },
+    { status: 429, hint: "-1", expected: null },
+    { status: 429, hint: "2026-12-02T04:06:12.000Z", expected: null },
+    { status: 429, hint: "9007199254740992", expected: null },
+    { status: 503, hint: "45", expected: null },
+  ];
+  for (const { status, hint, expected } of responses) {
+    fetch.mock.mockImplementation(async () => new Response(null, {
+      status, headers: hint === undefined ? undefined : { "Retry-After": hint },
+    }));
+    const response = await fetchCandle("SOL-USD", endTime).catch(responseError);
+    assert.ok(response instanceof Response);
+    assert.equal(response.status, 503);
+    assert.equal(response.headers.get("Retry-After"), expected, `Upstream ${status} with hint ${hint}`);
+    if (expected === null) {
+      assert.deepEqual(await response.json(), { error: "Coinbase candle data is temporarily unavailable." });
+    }
+  }
+  assert.equal(fetch.mock.callCount(), responses.length);
+});
