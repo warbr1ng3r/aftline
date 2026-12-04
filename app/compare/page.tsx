@@ -230,14 +230,18 @@ export default async function ComparePage({ searchParams }: {
   const retryReceipt = testing || !(sol.rejected || poly.rejected) ? sharedReceipt?.token : undefined;
   const retryLink = shareUrl(link, { reverse, recheck, receipt: retryReceipt });
   const waiting = !outcomes && !testing && !rule.conflict && !sol.rejected && !poly.rejected;
-  const verifiedReceipt = closed && link !== undefined && !testing && sol.evidence && poly.evidence
+  const verifiedReceipt = closed && !testing && sol.evidence && poly.evidence
     ? pinVerifiedReceipt(sol.evidence, poly.evidence) : undefined;
-  const canonicalMarket = link !== undefined && scope ? `https://jup.ag/prediction/BISON-${scope.jupiter.market}` : undefined;
+  const canonicalMarket = scope ? `https://jup.ag/prediction/BISON-${scope.jupiter.market}` : undefined;
+  const receiptJsonHref = canonicalMarket && verifiedReceipt
+    ? `/api/forecast/receipt?${new URLSearchParams({ market: canonicalMarket, receipt: verifiedReceipt })}` : undefined;
+  const importedMarket = link === undefined ? undefined : canonicalMarket;
+  const importedReceipt = importedMarket ? verifiedReceipt : undefined;
   const copySubject = outcomes && !testing ? "receipt" : "market";
-  const copyPath = shareUrl(canonicalMarket, { reverse, recheck, receipt: verifiedReceipt });
+  const copyPath = shareUrl(importedMarket, { reverse, recheck, receipt: importedReceipt });
   const comparisonPath = testing || !scope ? undefined : shareUrl(
-    canonicalMarket,
-    { reverse, recheck: link !== undefined && recheck, receipt: verifiedReceipt },
+    importedMarket,
+    { reverse, recheck: link !== undefined && recheck, receipt: importedReceipt },
   );
 
   return <main className="shell terminal">
@@ -270,6 +274,7 @@ export default async function ComparePage({ searchParams }: {
           <WindowClock opensAt={scope.opensAt} closesAt={scope.closesAt} serverTime={now}
             waiting={waiting} manualRetryHref={closed && waiting ? retryLink : undefined} />
           <CopyLink path={copyPath} subject={copySubject} />
+          {receiptJsonHref && <a className="text-button" href={receiptJsonHref}>Open receipt JSON ↗</a>}
         </div>
       </section>
       {showingReference && <p className="reference-note">

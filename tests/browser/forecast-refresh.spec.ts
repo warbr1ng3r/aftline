@@ -103,6 +103,7 @@ test("shows the independently verified position and keeps its selection through 
   await expect(page.getByText(/of 2 positions pay out/)).toHaveCount(0);
   await expect(page.getByTestId("combined-payout")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Copy market link" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Open receipt JSON" })).toHaveCount(0);
 
   const up = page.getByRole("button", { name: "Jupiter UP", exact: true });
   await up.focus();
@@ -120,6 +121,7 @@ test("shows the independently verified position and keeps its selection through 
   await expect(page.getByTestId("combined-payout")).toBeVisible();
   await expect(up).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByRole("button", { name: "Copy receipt link" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Open receipt JSON" })).toBeVisible();
 
   await page.getByLabel("Polymarket payout hash").fill(windows[0].polymarket.settlementTransaction);
   await page.getByLabel("Polymarket payout hash").press("Enter");
@@ -128,11 +130,13 @@ test("shows the independently verified position and keeps its selection through 
   await expect(payouts.locator("dd")).toHaveText(["Would pay out", "Payout proof rejected"]);
   await expect(page.getByText(/of 2 positions pay out/)).toHaveCount(0);
   await expect(page.getByTestId("combined-payout")).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Open receipt JSON" })).toHaveCount(0);
 
   const next = windows.find(window => window.opensAt === entry.opensAt + 900)!;
   const nextMarket = `https://jup.ag/prediction/BISON-${next.jupiter.market}`;
   await page.goto(`${base}/compare?${new URLSearchParams({ market: nextMarket, recheck: "1", side: "UP" })}`);
   await expect(page.getByRole("region", { name: "Matched UTC window" })).toContainText("Live window");
+  await expect(page.getByRole("link", { name: "Open receipt JSON" })).toHaveCount(0);
   await expect(payouts).toHaveCount(0);
   await expect(page.getByText(/of 2 positions pay out/)).toHaveCount(0);
 });
