@@ -267,7 +267,7 @@ async function readFinalizedReceipt(id: Signature): Promise<PublicProof | null> 
   const compiled = getCompiledTransactionMessageDecoder().decode(transaction.messageBytes);
   if (compiled.version !== 1 && compiled.instructions.some(instruction =>
     compiled.staticAccounts[instruction.programAddressIndex] === PYTH_RESOLVER_PROGRAM)) {
-    const receipt = await readPythReceipt(id);
+    const receipt = await readPythReceipt(id, result, compiled);
     cacheProof(id, receipt);
     return receipt;
   }

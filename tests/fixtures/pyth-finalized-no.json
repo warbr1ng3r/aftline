@@ -1,0 +1,257 @@
+[
+  {
+    "method": "getGenesisHash",
+    "params": [],
+    "result": "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG"
+  },
+  {
+    "method": "getTransaction",
+    "params": [
+      "2BNTeX9zC2nB8HqcLbGMq71J3HfS8aKGZxiAxNuPk8F6BbkUFgfuMGQTK6hgQpsenV2w7xhFK8Ty2d4tByt7W7Zf",
+      {
+        "encoding": "base64",
+        "maxSupportedTransactionVersion": 1
+      }
+    ],
+    "result": {
+      "blockTime": 1794061226,
+      "meta": {
+        "err": null,
+        "loadedAddresses": {
+          "readonly": [],
+          "writable": []
+        },
+        "innerInstructions": [
+          {
+            "index": 2,
+            "instructions": [
+              {
+                "accounts": [
+                  5,
+                  3,
+                  1
+                ],
+                "data": "27KMpwgetDrKS",
+                "programIdIndex": 8,
+                "stackHeight": 2
+              }
+            ]
+          }
+        ]
+      },
+      "slot": 519688026,
+      "transaction": [
+        "ATr1rd4t3F4I6ec+Tz5OCw625q4rzgvtPfOnZbIJt7QOhlZTkfvPz8kmJjSuBKWXLr0xdwCAagLyOEwlLJaTqgYBAAcJL+vESyyJ7YegtnFQMXqI3c20D1zP1ZEz98NcpvEbURHdUjsXivYrhGceRRgATlFSLEo42UKQAOPuBADUkeh6HxdnyOKye6ryyF9Qv7pMjYsApNDiTlUq5QRjvsFLLKr2bXGrRmCHFsmqRSHl9yb292OSYyqIoXEGAiROo7iwzCmE9C4rWDFjHDvWosAnrbTRkpyPgg32dkxt8wL5yZPtC64YlVDbeVwJgM6aSYsgku43FnLdXY7Eh6qZWIDo9eqzAwZGb+UhFzL/7K26csOb57yM5bvF9xJrLEObOkAAAADDuuDloWXWoXxYTGzv1I5yxVtAU0m2MIijjU4dzY3uvuYL2KZhx3vPp6vTnOk97TU5JAnY3mdw/14iFLDmmoTC8lq5l1Eot8VR8khQ6X7DJqj9sCbIB/YvspgV1v2ZAxoDBgAJA9i4BQAAAAAABgAFAkANAwAEBgIDAQcFCAIBAQ==",
+        "base64"
+      ],
+      "version": "legacy"
+    }
+  },
+  {
+    "method": "getMultipleAccounts",
+    "params": [
+      [
+        "2aNAZHshF4wFLx13q1EVHw4RNWVSnRv5CbWE6cf3sXX3",
+        "EB3n63CCtgyETv3gQHESZXFj9mFvAJfxbvSpJju1kb4H"
+      ],
+      {
+        "encoding": "base64",
+        "minContextSlot": 519688026
+      }
+    ],
+    "result": {
+      "context": {
+        "apiVersion": "4.5.0-rc.1",
+        "slot": 529277615
+      },
+      "value": [
+        {
+          "data": [
+            "Q0FMTEVEQjFtcatGYIcWyapFIeX3Jvb3Y5JjKoihcQYCJE6juLDMKS/rxEssie2HoLZxUDF6iN3NtA9cz9WRM/fDXKbxG1ERAO9tMgIAAAD4////hTPvagAAAAC0AAAAAAAAAGQAAAAAAAAA",
+            "base64"
+          ],
+          "executable": false,
+          "lamports": 1198880,
+          "owner": "9wzmgmenVRKRamYLC2Ug3DHdKxd7MKNd76nofkRpAjza",
+          "rentEpoch": 18446744073709552000,
+          "space": 108
+        },
+        {
+          "data": [
+            "IvEjY51+9M0v68RLLInth6C2cVAxeojdzbQPXM/VkTP3w1ym8RtREQHvDYtv2izrpB2hXUCV0do5Kg0vjtDGx7wPTPrIwoC1bTCucxcCAAAA6XgjAAAAAAD4////hTPvagAAAACEM+9qAAAAAKjRdhcCAAAArzovAAAAAABEz/keAAAAAAA=",
+            "base64"
+          ],
+          "executable": false,
+          "lamports": 1330960,
+          "owner": "rec5EKMGg6MxZYaMdyBfgwp4d5rB9T1VQH5pJv5LtFJ",
+          "rentEpoch": 18446744073709552000,
+          "space": 134
+        }
+      ]
+    }
+  },
+  {
+    "method": "getMultipleAccounts",
+    "params": [
+      [
+        "Ftwpwa1xswwq6prPpsqAtrL68qLoHXND7xoWYXt6ZSVL",
+        "SysvarC1ock11111111111111111111111111111111"
+      ],
+      {
+        "encoding": "base64",
+        "minContextSlot": 519688026
+      }
+    ],
+    "result": {
+      "context": {
+        "apiVersion": "4.5.0-rc.1",
+        "slot": 529277615
+      },
+      "value": [
+        {
+          "data": [
+            "277VNwDjxpptcatGYIcWyapFIeX3Jvb3Y5JjKoihcQYCJE6juLDMKVFKr0UhUgAAJT9fnCWGmj5XTTzCQISc02i1qqi5w/e8E4Qvh8D7MZZCwHbsspa334f/ag2rOiLjBatI6FlAoelDB1z4FSNKKWdDZeYdHgWYRwYWBHmclop7I4baYXtxuSswpHHj8EM5hU/JhnXxuW2fJy/H16STGVMGW/+REjrVqrm1dGOjB9szMe9qAAAAAIUz72oAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMzHvagAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQL8V2lsbCBTT0wgZW5kIGFib3ZlIHRoZSB0YXJnZXQ/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIgTAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+            "base64"
+          ],
+          "executable": false,
+          "lamports": 2900680,
+          "owner": "GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y",
+          "rentEpoch": 18446744073709552000,
+          "space": 443
+        },
+        {
+          "data": [
+            "ryKMHwAAAAB3BRJrAAAAAMkEAAAAAAAAygQAAAAAAABRThJrAAAAAA==",
+            "base64"
+          ],
+          "executable": false,
+          "lamports": 1169280,
+          "owner": "Sysvar1111111111111111111111111111111111111",
+          "rentEpoch": 18446744073709552000,
+          "space": 40
+        }
+      ]
+    }
+  },
+  {
+    "method": "getSignaturesForAddress",
+    "params": [
+      "EB3n63CCtgyETv3gQHESZXFj9mFvAJfxbvSpJju1kb4H",
+      {
+        "before": "2BNTeX9zC2nB8HqcLbGMq71J3HfS8aKGZxiAxNuPk8F6BbkUFgfuMGQTK6hgQpsenV2w7xhFK8Ty2d4tByt7W7Zf",
+        "limit": 6
+      }
+    ],
+    "result": [
+      {
+        "blockTime": 1794061221,
+        "confirmationStatus": "finalized",
+        "err": null,
+        "memo": null,
+        "signature": "2nQsQ7Wd517bewro6tnGgZY71wU5z8bqNwrzu7TDUzfYhTVHAeMHrbPwhppQa5Jwksqbiw3yCoPVqruoijJBZsN5",
+        "slot": 519688004,
+        "transactionIndex": 54
+      }
+    ]
+  },
+  {
+    "method": "getSignaturesForAddress",
+    "params": [
+      "2aNAZHshF4wFLx13q1EVHw4RNWVSnRv5CbWE6cf3sXX3",
+      {
+        "before": "2BNTeX9zC2nB8HqcLbGMq71J3HfS8aKGZxiAxNuPk8F6BbkUFgfuMGQTK6hgQpsenV2w7xhFK8Ty2d4tByt7W7Zf",
+        "limit": 6
+      }
+    ],
+    "result": [
+      {
+        "blockTime": 1794060619,
+        "confirmationStatus": "finalized",
+        "err": null,
+        "memo": null,
+        "signature": "2HJ9MLfpGo78WGvMHKyikqbTBpDrKpEs6VDeiaVh77hDn5hynzBa8VFBfMxfvVzdNXg5kGvNnDaUjDTmtFKqjywQ",
+        "slot": 519685490,
+        "transactionIndex": 16
+      }
+    ]
+  },
+  {
+    "method": "getTransaction",
+    "params": [
+      "2HJ9MLfpGo78WGvMHKyikqbTBpDrKpEs6VDeiaVh77hDn5hynzBa8VFBfMxfvVzdNXg5kGvNnDaUjDTmtFKqjywQ",
+      {
+        "encoding": "jsonParsed",
+        "maxSupportedTransactionVersion": 0
+      }
+    ],
+    "result": {
+      "blockTime": 1794060619,
+      "meta": {
+        "err": null
+      },
+      "slot": 519685490,
+      "transaction": {
+        "signatures": [
+          "2HJ9MLfpGo78WGvMHKyikqbTBpDrKpEs6VDeiaVh77hDn5hynzBa8VFBfMxfvVzdNXg5kGvNnDaUjDTmtFKqjywQ"
+        ],
+        "message": {
+          "instructions": [
+            {
+              "accounts": [
+                "4E4gA7dobgKvneKRiTYJE2WobiLAQENxhZLr3qPMUTdA",
+                "2aNAZHshF4wFLx13q1EVHw4RNWVSnRv5CbWE6cf3sXX3",
+                "11111111111111111111111111111111"
+              ],
+              "data": "1FKU5TYJ2BwXUGyhDDyCegegtU8v4b6ZUeHH7CBwdUdcoAt5Qh7PvzUcroNNyuA8S3345LNgPo1n9YRtWXroBoeF8tJPCs",
+              "programId": "9wzmgmenVRKRamYLC2Ug3DHdKxd7MKNd76nofkRpAjza",
+              "stackHeight": 1
+            }
+          ]
+        }
+      },
+      "version": "legacy"
+    }
+  },
+  {
+    "method": "getTransaction",
+    "params": [
+      "2nQsQ7Wd517bewro6tnGgZY71wU5z8bqNwrzu7TDUzfYhTVHAeMHrbPwhppQa5Jwksqbiw3yCoPVqruoijJBZsN5",
+      {
+        "encoding": "jsonParsed",
+        "maxSupportedTransactionVersion": 0
+      }
+    ],
+    "result": {
+      "blockTime": 1794061221,
+      "meta": {
+        "err": null
+      },
+      "slot": 519688004,
+      "transaction": {
+        "signatures": [
+          "2nQsQ7Wd517bewro6tnGgZY71wU5z8bqNwrzu7TDUzfYhTVHAeMHrbPwhppQa5Jwksqbiw3yCoPVqruoijJBZsN5",
+          "4hy3uwQ69fc9HEok4Zvj3ZxcEYBYEg7PUXWcb175WTa6vE361sTt7Zc3k8qhogH1AKSjAEY7SZcdkeeN1YpFsfgF"
+        ],
+        "message": {
+          "instructions": [
+            {
+              "accounts": [
+                "4E4gA7dobgKvneKRiTYJE2WobiLAQENxhZLr3qPMUTdA",
+                "CRP7ky6WkiKByBgwDPxtASKFSnjQQQL1defMaBdTw8t5",
+                "DaWUKXCyXsnzcvLUyeJRWou8KTn7XtadgTsdhJ6RHS7b",
+                "BADUUyw1sPvCcfHXWn3hySa3nTAqaLZ6bf2WyqX25WUQ",
+                "EB3n63CCtgyETv3gQHESZXFj9mFvAJfxbvSpJju1kb4H",
+                "11111111111111111111111111111111",
+                "4E4gA7dobgKvneKRiTYJE2WobiLAQENxhZLr3qPMUTdA"
+              ],
+              "data": "eoDV8ecjgAnB366pEb1J4PG83sQmrQYoVzd5ui4q7LVBL9NejqGJxUxghQrpsSFifUDhwr2q2UJaTNSjZg2yBz6aF5y3s9RMnKcEJE9LCBXHatgKpGDHsV1TAnBHmxsAqQb2TFvhUDPReYoQXosRGX56FvaCksPUuKy48PoK3ghnZ6tjTqA95pPtkJ3PYzi4T3hdidp3GSJ2NTymQABRUrtH31EVcNZcPwVTnktFGY1tc7WNJYgADErsuG7QRJifW9YvqMfUc9N3BroUjukz7RVufSgDMcoBHJ5Z7tir3vs3GFLPcU86B537gaQi5Bwa5ZH8xEZVE3hi8Xh4SwibE15jMMpm2TNFx541ja9LCctL78YYXo4WpR5YqFYogyS7EsXvveH7DPiz8yECGdYx4BBfqxs7WfzQBLk4qQKRvj2AiivsHpYALFRPN4jeQwiThDwae1H86kENRVsriWX",
+              "programId": "rec5EKMGg6MxZYaMdyBfgwp4d5rB9T1VQH5pJv5LtFJ",
+              "stackHeight": 1
+            }
+          ]
+        }
+      },
+      "version": 0
+    }
+  }
+]

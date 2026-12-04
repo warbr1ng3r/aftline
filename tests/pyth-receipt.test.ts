@@ -1,0 +1,69 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { address, getBase58Decoder, type Base58EncodedBytes, type CompiledTransactionMessage } from "@solana/kit";
+import fixture from "./fixtures/pyth-finalized-no.json";
+import { PREDICT_PROGRAM } from "../lib/devnet";
+import { getResolveBetVaultInstructionDataEncoder } from "../lib/predict-generated/instructions/resolveBetVault";
+import { Side } from "../lib/predict-generated/types/side";
+import { inspectPythResolution, pythExampleSignature, PYTH_RESOLVER_PROGRAM } from "../lib/pyth-receipt";
+import { getReceipt } from "../lib/settlement";
+
+test("verifies a finalized Pyth payout with one read of the resolving transaction", async t => {
+  // Recorded devnet responses for the actual NO receipt, without a second copy of the resolving transaction.
+  const settlementReads: string[] = [];
+  t.mock.method(globalThis, "fetch", async (_input: unknown, init?: RequestInit) => {
+    const { id, method, params } = JSON.parse(String(init?.body));
+    if (method === "getTransaction" && params[0] === pythExampleSignature) settlementReads.push(params[1].encoding);
+    const response = fixture.find(item => item.method === method && JSON.stringify(item.params) === JSON.stringify(params ?? []));
+    assert(response, `Unexpected ${method}: ${JSON.stringify(params)}`);
+    return Response.json({ jsonrpc: "2.0", id, result: response.result });
+  });
+
+  const receipt = await getReceipt(pythExampleSignature);
+  assert.equal(receipt?.kind, "pyth");
+  assert.equal(receipt.outcome, "NO");
+  assert.equal(receipt.closeUsd, "89.83391792");
+  assert.equal(receipt.transactions.at(-1)?.signature, pythExampleSignature);
+  assert.equal(receipt.transactions.at(-1)?.slot, "519688026");
+  assert.deepEqual(settlementReads, ["base64"]);
+});
+
+test("binds the Pyth CPI to its resolver and resolves writable and readonly lookup-table addresses", () => {
+  const payer = address("4E4gA7dobgKvneKRiTYJE2WobiLAQENxhZLr3qPMUTdA");
+  const resolverAuthority = address("CibgVoLCMECGhb9EkXJatvWyDk3GH5p9ofHuixQkkFfQ");
+  const configuration = address("2aNAZHshF4wFLx13q1EVHw4RNWVSnRv5CbWE6cf3sXX3");
+  const vault = address("8NDyB9WUWgaFKBPFJ5gvK64PaeYsW9JKtd24upRKGZ2x");
+  const marketAddress = address("Ftwpwa1xswwq6prPpsqAtrL68qLoHXND7xoWYXt6ZSVL");
+  const priceAccount = address("EB3n63CCtgyETv3gQHESZXFj9mFvAJfxbvSpJju1kb4H");
+  const lookup = address("11111111111111111111111111111111");
+  const compiled: CompiledTransactionMessage = {
+    version: 0,
+    header: { numSignerAccounts: 1, numReadonlySignerAccounts: 0, numReadonlyNonSignerAccounts: 3 },
+    staticAccounts: [payer, address("ComputeBudget111111111111111111111111111111"), PYTH_RESOLVER_PROGRAM, resolverAuthority],
+    addressTableLookups: [{ lookupTableAddress: lookup, writableIndexes: [0, 1, 2], readonlyIndexes: [3, 4] }],
+    instructions: [
+      { programAddressIndex: 1, data: Uint8Array.of(2, 64, 13, 3, 0) },
+      { programAddressIndex: 2, accountIndices: [4, 5, 6, 7, 3, 8], data: Uint8Array.of(1, Side.No) },
+    ],
+  };
+  const cpiData = getResolveBetVaultInstructionDataEncoder().encode({ winningSide: Side.No });
+  const meta = {
+    loadedAddresses: { writable: [configuration, vault, marketAddress], readonly: [priceAccount, PREDICT_PROGRAM] },
+    innerInstructions: [{ index: 1, instructions: [{ programIdIndex: 8, accounts: [3, 5, 6], stackHeight: 2,
+      data: getBase58Decoder().decode(cpiData) as Base58EncodedBytes }] }],
+  };
+
+  assert.deepEqual(inspectPythResolution(compiled, meta), {
+    configuration, vault, marketAddress, priceAccount, side: Side.No, cpiData: Buffer.from(cpiData),
+  });
+  assert.throws(() => inspectPythResolution(compiled, {
+    ...meta, loadedAddresses: { ...meta.loadedAddresses, writable: [configuration, vault] },
+  }), /missing its address lookup table accounts/);
+  assert.throws(() => inspectPythResolution(compiled, {
+    ...meta, innerInstructions: [{ ...meta.innerInstructions[0], index: 0 }],
+  }), /required historical instruction/);
+  assert.throws(() => inspectPythResolution(compiled, {
+    ...meta,
+    innerInstructions: [{ index: 1, instructions: [{ ...meta.innerInstructions[0].instructions[0], accounts: [3, 6, 5] }] }],
+  }), /did not settle the expected PREDICT market/);
+});

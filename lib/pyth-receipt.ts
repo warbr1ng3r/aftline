@@ -1,5 +1,9 @@
 import { createHash } from "node:crypto";
-import { address, getAddressEncoder, getBase58Encoder, signature, type Address, type Signature } from "@solana/kit";
+import {
+  address, getAddressEncoder, getBase58Encoder, signature, walkInstructions,
+  type Address, type CompiledTransactionMessage, type LoadedAddresses, type MetaWithInnerInstructions,
+  type Signature, type Slot, type TracedInstruction, type TransactionError, type UnixTimestamp,
+} from "@solana/kit";
 import { explorerUrl, getDevnetRpc, PREDICT_PROGRAM, rpcRequest } from "./devnet";
 import { readMarket } from "./markets";
 import { getResolveBetVaultInstructionDataEncoder } from "./predict-generated/instructions/resolveBetVault";
@@ -18,7 +22,7 @@ function requireProof<T>(value: T, message: string): asserts value {
   if (!value) throw new ReviewError(422, message);
 }
 
-async function transaction(id: Signature) {
+async function historicalTransaction(id: Signature) {
   const rpc = await getDevnetRpc();
   const result = await rpc.getTransaction(id, {
     commitment: "finalized", encoding: "jsonParsed", maxSupportedTransactionVersion: 0,
@@ -30,16 +34,56 @@ async function transaction(id: Signature) {
 }
 
 function requiredInstruction(
-  instructions: Awaited<ReturnType<typeof transaction>>["transaction"]["message"]["instructions"],
+  instructions: Awaited<ReturnType<typeof historicalTransaction>>["transaction"]["message"]["instructions"],
   program: string,
 ) {
   const matches = instructions.filter(instruction => instruction.programId === program && "data" in instruction);
   requireProof(matches.length === 1 && "data" in matches[0], "A required historical instruction could not be located.");
   return {
-    index: instructions.indexOf(matches[0]),
     accounts: matches[0].accounts,
     data: Buffer.from(base58.encode(matches[0].data)),
   };
+}
+
+type PythMessage = Exclude<CompiledTransactionMessage, { version: 1 }>;
+type SettlementInstructions = MetaWithInnerInstructions & { loadedAddresses?: LoadedAddresses | null };
+type SettlementResponse = {
+  slot: Slot;
+  blockTime: UnixTimestamp | null;
+  meta: (SettlementInstructions & { err: TransactionError | null }) | null;
+};
+
+function requiredTracedInstruction(instructions: readonly TracedInstruction[], program: string) {
+  const matches = instructions.filter(instruction => instruction.programAddress === program && instruction.data);
+  const [match] = matches;
+  requireProof(matches.length === 1 && match.accounts && match.data, "A required historical instruction could not be located.");
+  return { trace: match.trace, accounts: match.accounts.map(account => account.address), data: Buffer.from(match.data) };
+}
+
+export function inspectPythResolution(compiledMessage: PythMessage, meta: SettlementInstructions) {
+  const loadedAddresses = meta.loadedAddresses;
+  const lookups = compiledMessage.version === 0 ? compiledMessage.addressTableLookups ?? [] : [];
+  requireProof((loadedAddresses?.writable?.length ?? 0) === lookups.reduce((count, lookup) => count + lookup.writableIndexes.length, 0) &&
+    (loadedAddresses?.readonly?.length ?? 0) === lookups.reduce((count, lookup) => count + lookup.readonlyIndexes.length, 0),
+  "The finalized Pyth transaction is missing its address lookup table accounts.");
+
+  let instructions;
+  try {
+    instructions = walkInstructions({ compiledMessage, meta, loadedAddresses });
+  } catch {
+    throw new ReviewError(422, "The finalized Pyth transaction contains invalid instruction accounts.");
+  }
+  const resolution = requiredTracedInstruction(instructions.filter(instruction => instruction.trace.kind === "outer"), PYTH_RESOLVER_PROGRAM);
+  const trace = resolution.trace;
+  requireProof(trace.kind === "outer" && resolution.data.length === 2 && resolution.data[0] === 1 &&
+    resolution.accounts.length === 6 && resolution.accounts[5] === PREDICT_PROGRAM,
+  "The transaction is not a supported Pyth resolution.");
+  const [configuration, vault, marketAddress, priceAccount, resolverAuthority] = resolution.accounts;
+  const cpi = requiredTracedInstruction(instructions.filter(instruction =>
+    instruction.trace.kind === "inner" && instruction.trace.outerIndex === trace.index), PREDICT_PROGRAM);
+  requireProof(cpi.accounts.join() === [resolverAuthority, vault, marketAddress].join(),
+    "The Pyth resolver did not settle the expected PREDICT market.");
+  return { configuration, vault, marketAddress, priceAccount, side: resolution.data[1], cpiData: cpi.data };
 }
 
 function usd(value: bigint, decimals: number) {
@@ -57,18 +101,11 @@ async function latestSuccessfulUse(account: Address, before: Signature) {
   return previous.signature;
 }
 
-export async function readPythReceipt(id: Signature) {
+export async function readPythReceipt(id: Signature, settle: SettlementResponse, compiledMessage: PythMessage) {
+  requireProof(settle.meta?.err === null && settle.blockTime != null,
+    "A transaction in this example is not an eligible finalized record.");
+  const { configuration, vault, marketAddress, priceAccount, side: resolvedSide, cpiData } = inspectPythResolution(compiledMessage, settle.meta);
   const rpc = await getDevnetRpc();
-  const settle = await transaction(id);
-  const resolution = requiredInstruction(settle.transaction.message.instructions, PYTH_RESOLVER_PROGRAM);
-  requireProof(resolution.data.length === 2 && resolution.data[0] === 1 &&
-    resolution.accounts.length === 6 && resolution.accounts[5] === PREDICT_PROGRAM,
-    "The transaction is not a supported Pyth resolution.");
-  const [configuration, vault, marketAddress, priceAccount, resolverAuthority] = resolution.accounts;
-  const invocations = settle.meta.innerInstructions?.find(group => group.index === resolution.index);
-  const cpi = requiredInstruction(invocations?.instructions ?? [], PREDICT_PROGRAM);
-  requireProof(cpi.accounts.join() === [resolverAuthority, vault, marketAddress].join(),
-    "The Pyth resolver did not settle the expected PREDICT market.");
 
   const [configSignature, priceSignature, accountResult, market] = await Promise.all([
     latestSuccessfulUse(configuration, id),
@@ -78,7 +115,7 @@ export async function readPythReceipt(id: Signature) {
     }).send(rpcRequest()),
     readMarket(marketAddress, settle.slot),
   ]);
-  const [record, publish] = await Promise.all([transaction(configSignature), transaction(priceSignature)]);
+  const [record, publish] = await Promise.all([historicalTransaction(configSignature), historicalTransaction(priceSignature)]);
   requireProof(record.slot < publish.slot && publish.slot < settle.slot, "The historical transactions are out of sequence.");
 
   const [configState, priceState] = accountResult.value;
@@ -141,7 +178,7 @@ export async function readPythReceipt(id: Signature) {
   const { outcome } = result;
   const side = outcome === "YES" ? Side.Yes : Side.No;
   const expectedCpi = getResolveBetVaultInstructionDataEncoder().encode({ winningSide: side });
-  requireProof(resolution.data[1] === side && cpi.data.equals(Buffer.from(expectedCpi)) &&
+  requireProof(resolvedSide === side && cpiData.equals(Buffer.from(expectedCpi)) &&
     market.authority === vault && market.phase === "resolved" && market.winningSide === outcome,
     "The rule result does not match the PREDICT settlement instruction and market state.");
 
@@ -157,7 +194,7 @@ export async function readPythReceipt(id: Signature) {
     cutoff: Number(cutoff),
     publishedAt: Number(publishedAt),
     postedAt: publish.blockTime,
-    settledAt: settle.blockTime,
+    settledAt: Number(settle.blockTime),
     priceRule,
     oracleObservation,
     transactions: [
