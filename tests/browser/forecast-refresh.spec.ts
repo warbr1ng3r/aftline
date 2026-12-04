@@ -1,0 +1,74 @@
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, test } from "@playwright/test";
+
+async function localPort() {
+  const listener = createServer().listen(0, "127.0.0.1");
+  await once(listener, "listening");
+  const address = listener.address();
+  if (!address || typeof address === "string") throw new Error("No local port available");
+  listener.close();
+  await once(listener, "close");
+  return address.port;
+}
+
+test("holds one refresh during a slow settlement read and recovers with positions intact", async ({ page, request }) => {
+  test.skip(Boolean(process.env.SETTLEMENT_E2E_URL), "Requires an isolated local server for the RPC outage");
+
+  const port = await localPort();
+  const directory = await mkdtemp(join(tmpdir(), "aftline-forecast-outage-"));
+  const outage = join(directory, "offline");
+  await writeFile(outage, "");
+  const base = `http://127.0.0.1:${port}`;
+  const server = spawn(process.execPath, [
+    "--require", "./tests/browser/fixtures/forecast-outage.cjs",
+    "node_modules/next/dist/bin/next", "start", "-H", "127.0.0.1", "-p", String(port),
+  ], { env: { ...process.env, AFTLINE_TEST_OUTAGE_FILE: outage }, stdio: "inherit" });
+  const closed = once(server, "close");
+  const slowRead = Promise.withResolvers<void>();
+  let refreshes = 0;
+
+  try {
+    await expect.poll(async () => (await request.get(base).catch(() => undefined))?.ok()).toBe(true);
+    await page.clock.install({ time: new Date("2026-12-03T16:30:01Z") });
+    await page.route(/\/compare\?/, async route => {
+      const request = route.request();
+      const headers = request.headers();
+      if (headers.rsc !== "1" || headers["next-router-prefetch"] ||
+        new URL(request.url()).searchParams.get("recheck") !== "1") return route.continue();
+      refreshes++;
+      await slowRead.promise;
+      await route.continue();
+    });
+    await page.goto(`${base}/compare?recheck=1`);
+
+    const matchedWindow = page.getByRole("region", { name: "Matched UTC window" });
+    await expect(matchedWindow).toContainText("Awaiting proof");
+    await expect(page.getByText("Proof temporarily unavailable")).toHaveCount(2);
+    await expect(page.getByTestId("combined-payout")).toHaveCount(0);
+    const position = page.getByRole("button", { name: "Jupiter UP", exact: true });
+    await position.click();
+    await expect(position).toHaveAttribute("aria-pressed", "true");
+
+    await page.clock.runFor(12_000);
+    await expect.poll(() => refreshes).toBe(1);
+    await page.clock.runFor(25_000);
+    expect(refreshes).toBe(1);
+
+    await rm(outage);
+    slowRead.resolve();
+    // Let the pending read report its result through the real app and mainnet RPCs.
+    await expect(matchedWindow).toContainText("Payouts verified", { timeout: 35_000 });
+    await expect(page.getByText("Matches finalized payout")).toHaveCount(2);
+    await expect(position).toHaveAttribute("aria-pressed", "true");
+  } finally {
+    slowRead.resolve();
+    server.kill();
+    await closed;
+    await rm(directory, { recursive: true, force: true });
+  }
+});
