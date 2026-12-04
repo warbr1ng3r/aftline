@@ -58,15 +58,39 @@ test("preserves shared PREDICT receipt errors across the HTML and JSON routes", 
       if (mode === "conflict") expect(page).toContain("The resolver or Pyth account has an unexpected owner.");
       if (mode === "transport") expect(page).toContain("Could not read the finalized transaction.");
       expect(page.includes("Retry this receipt")).toBe(expectedStatus === 503);
+      if (expectedStatus === 422) expect(page).not.toContain("Check transaction on Solana Explorer");
     }
 
-    const context = await browser.newContext({ javaScriptEnabled: false });
+    const context = await browser.newContext({ javaScriptEnabled: false, viewport: { width: 320, height: 800 } });
     try {
       const page = await context.newPage();
       await writeFile(modeFile, "transport-native");
       await page.goto(routes.html);
       const retry = page.getByRole("link", { name: "Retry this receipt", exact: false });
       await expect(retry).toHaveAttribute("href", path);
+      await writeFile(modeFile, "oracle-native");
+      await retry.focus();
+      await page.keyboard.press("Enter");
+      await expect(page.getByText("The finalized resolver and Pyth account snapshot is temporarily unavailable.")).toBeVisible();
+      expect(await readFile(`${modeFile}.oracle-native.settlement`, "utf8")).toBe("1\n");
+      await expect(page.getByText("Finalized on Solana")).toHaveCount(0);
+      await expect(page.getByRole("link", { name: "Open machine-readable receipt" })).toHaveCount(0);
+      const partial = await request.get(routes.json);
+      expect(partial.status()).toBe(503);
+      expect(await partial.json()).toEqual({ error: "The finalized resolver and Pyth account snapshot is temporarily unavailable." });
+
+      const explorerUrl = `https://explorer.solana.com/tx/${signature}?cluster=devnet`;
+      await context.route(url => url.href === explorerUrl, route => route.fulfill({ contentType: "text/html", body: "<title>Solana Explorer</title>" }));
+      const explorer = page.getByRole("link", { name: "Check transaction on Solana Explorer" });
+      await retry.focus();
+      await page.keyboard.press("Tab");
+      await expect(explorer).toBeFocused({ timeout: 3_000 });
+      await expect(explorer).toBeInViewport({ ratio: 1 });
+      await expect(explorer).toHaveAttribute("href", explorerUrl);
+      const [opened] = await Promise.all([page.waitForEvent("popup"), page.keyboard.press("Enter")]);
+      await expect(opened).toHaveURL(explorerUrl);
+      await opened.close();
+
       await writeFile(modeFile, "healthy");
       await retry.focus();
       await page.keyboard.press("Enter");
@@ -81,6 +105,13 @@ test("preserves shared PREDICT receipt errors across the HTML and JSON routes", 
         transactions: [{ slot: "519685490" }, { slot: "519688004" }, { signature, slot: "519688026" }],
       });
       expect(await readFile(`${modeFile}.healthy.settlement`, "utf8")).toBe("1\n");
+
+      for (const invalid of ["invalid", ` ${signature}`, `${signature.slice(0, -1)}0`]) {
+        await page.goto(`${base}/receipts/${encodeURIComponent(invalid)}`);
+        await expect(page.getByText("Invalid Solana transaction signature.")).toBeVisible();
+        await expect(explorer).toHaveCount(0);
+        await expect(retry).toHaveCount(0);
+      }
     } finally {
       await context.close();
     }

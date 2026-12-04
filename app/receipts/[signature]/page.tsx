@@ -14,6 +14,7 @@ const formatTime = (seconds: number) => new Date(seconds * 1_000).toISOString().
 export default async function PublicReceipt({ params }: { params: Promise<{ signature: string }> }) {
   const { signature } = await params;
   const retryLink = <p><a href={`/receipts/${encodeURIComponent(signature)}`}>Retry this receipt ↗</a></p>;
+  const explorerLink = <a href={explorerUrl("tx", signature)} target="_blank" rel="noreferrer">Check transaction on Solana Explorer ↗</a>;
   let receipt;
   try {
     receipt = await getReceipt(signature);
@@ -25,7 +26,7 @@ export default async function PublicReceipt({ params }: { params: Promise<{ sign
       <section className="panel" aria-labelledby="receipt-error">
         <h1 id="receipt-error">Receipt unavailable</h1>
         <p className="notice error">{error instanceof ReviewError ? error.message : "Could not read the finalized transaction. Try again shortly."}</p>
-        {canRetry && retryLink}
+        {canRetry && <>{retryLink}{explorerLink}</>}
         <p><Link href="/#open-receipt">Open another receipt ↗</Link></p>
       </section>
     </main>;
@@ -40,7 +41,7 @@ export default async function PublicReceipt({ params }: { params: Promise<{ sign
         <p>Solana has not returned a finalized transaction for this signature.</p>
         <p className="mono full-key">{signature}</p>
         {retryLink}
-        <a href={explorerUrl("tx", signature)} target="_blank" rel="noreferrer">Check on Solana Explorer ↗</a>
+        {explorerLink}
         <p><Link href="/#open-receipt">Open another receipt ↗</Link></p>
       </section>
     </main>;

@@ -44,6 +44,9 @@ globalThis.fetch = async (input, config) => {
     const [config, price] = saved.result.value;
     return reply({ ...saved.result, value: [{ ...config, owner: "11111111111111111111111111111111" }, price] });
   }
+  if (mode === "oracle-native" && method === "getMultipleAccounts" && params[0][0] === configuration) {
+    return reply({ ...saved.result, value: [saved.result.value[0], null] });
+  }
   if (method === "getTransaction" && params[0] === signature) {
     if (mode === "transport" || mode === "transport-native") {
       if (mode === "transport") await hold(mode);
