@@ -2,10 +2,11 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
 import { setImmediate } from "node:timers/promises";
-import { getBase58Decoder } from "@solana/kit";
+import { address, getBase58Decoder, getBase58Encoder } from "@solana/kit";
 import windows from "../app/evidence/btc-windows.json";
 import { forecastConfig, forecastExample, forecastIssuer, spotFeed } from "../lib/forecast-market";
 import { replayJupiter, replayPinnedPolymarket, replayPolymarket } from "../lib/forecast-receipt";
+import closedMarket from "./fixtures/jupiter-closed-market.json" with { type: "json" };
 
 const pair = forecastExample;
 const row = windows.find(window => window.opensAt === pair.opensAt)!;
@@ -50,6 +51,52 @@ function jupiterAccount(settledSlot = 12n) {
   account.writeBigUInt64LE(settledSlot, 594);
   return { owner: forecastIssuer, executable: false, data: [account.toString("base64"), "base64"] };
 }
+
+test("verifies archived Jupiter payouts from the original issuer event after account compaction", async t => {
+  const archived = windows.find(window => window.opensAt === 1796286600)!;
+  const pair = { opensAt: archived.opensAt, closesAt: archived.opensAt + 900,
+    jupiter: { market: address(archived.jupiter.market) } };
+  const { openingTransaction, settlementTransaction } = archived.jupiter;
+  let settlement = structuredClone(closedMarket.settlement);
+  t.mock.method(globalThis, "fetch", async (input: unknown, init?: RequestInit) => {
+    if (new URL(String(input)).hostname === "solana-rpc.publicnode.com") return new Response(null, { status: 503 });
+    const { id, method, params } = JSON.parse(String(init?.body));
+    assert.equal(params[1].commitment ?? "finalized", "finalized");
+    if (method === "getAccountInfo") assert.equal(params[0], pair.jupiter.market);
+    else assert.equal(method, "getTransaction");
+    const result = method === "getAccountInfo" ? { context: closedMarket.context, value: closedMarket.value } :
+      params[0] === openingTransaction ? closedMarket.opening : params[0] === settlementTransaction ? settlement : undefined;
+    assert.notEqual(result, undefined);
+    return Response.json({ jsonrpc: "2.0", id, result });
+  });
+
+  const replay = () => replayJupiter(pair, undefined, archived.jupiter);
+  const result = await replay();
+  assert.equal(result?.outcome, "UP");
+  assert.equal(result?.open, 56018399304258125000000n);
+  assert.equal(result?.close, 56154265000342700000000n);
+  assert.deepEqual(result?.records.slice(0, 2).map(record => record.url),
+    [openingTransaction, settlementTransaction].map(signature => `https://explorer.solana.com/tx/${signature}`));
+  await assert.rejects(replayJupiter(pair), { status: 503 });
+
+  for (const [offset, value] of [[17, 0], [49, 0], [57, 0], [59, 0]] as const) {
+    settlement = structuredClone(closedMarket.settlement);
+    const event = settlement.meta.innerInstructions.flatMap(group => group.instructions)
+      .find(instruction => instruction.programId === forecastIssuer);
+    assert(event && "data" in event && typeof event.data === "string");
+    const payload = Buffer.from(getBase58Encoder().encode(event.data));
+    assert.notEqual(payload[offset], value);
+    payload[offset] = value;
+    event.data = encode.decode(payload);
+    await assert.rejects(replay(), { status: 422 });
+  }
+
+  settlement = structuredClone(closedMarket.settlement);
+  for (const group of settlement.meta.innerInstructions) {
+    group.instructions = group.instructions.filter(instruction => instruction.programId !== forecastIssuer);
+  }
+  await assert.rejects(replay(), { status: 422 });
+});
 
 test("verifies known Jupiter transactions while market history is unavailable", async t => {
   const { openingTransaction, settlementTransaction, market } = row.jupiter;

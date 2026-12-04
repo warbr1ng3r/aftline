@@ -251,6 +251,98 @@ test("requires explicit finalized Jupiter account owner and executability metada
   assert.deepEqual(reads, [primary, alternate]);
 });
 
+test("reads exact finalized ClosedMarket metadata without synthesizing prices or settlement", async t => {
+  // Captured at 477312620, immediately after the issuer's CloseMarket2 transactions.
+  const snapshots = [
+    { market: address("3E3psjpTPDNMynJ2bsDVbPCNEmDTnBBwk95xUyJXZVtw"), opensAt: 1796286600,
+      compactedSlot: 477311382n, compactedAt: 1796373915n, data: "Yxkz/qG0lJMBiCgRawAAAACWMXMcAAAAAJt9EmsAAAAA/vo=" },
+    { market: address("9ariVuYMXSeQGeVEwkzZaiCKV53hM6g8xnNrCxAuTdgi"), opensAt: 1796285700,
+      compactedSlot: 477307175n, compactedAt: 1796373014n, data: "Yxkz/qG0lJMBBCURawAAAAAnIXMcAAAAABZ6EmsAAAAA//8=" },
+  ];
+  const primary = "solana-rpc.publicnode.com";
+  const alternate = "api.mainnet-beta.solana.com";
+  const contextSlot = 477312620;
+  let current = snapshots[0];
+  const written = { owner: forecastIssuer, executable: false, lamports: 1, rentEpoch: 0, space: 35 };
+  const full = () => ({ ...written, data: [current.data, "base64"] });
+  let first: unknown = full();
+  let firstSlot: number | undefined = contextSlot;
+  let alternateHealthy = true;
+  let minContextSlot = 477300000n;
+  const reads: string[] = [];
+  t.mock.method(globalThis, "fetch", async (input: unknown, init?: RequestInit) => {
+    const host = new URL(String(input)).hostname;
+    reads.push(host);
+    const { id, method, params } = JSON.parse(String(init?.body));
+    assert.equal(method, "getAccountInfo");
+    assert.equal(params[0], current.market);
+    assert.equal(params[1].commitment ?? "finalized", "finalized");
+    assert.equal(params[1].minContextSlot, Number(minContextSlot));
+    const result = host === primary || !alternateHealthy ? { context: { slot: firstSlot }, value: first } :
+      { context: { slot: contextSlot }, value: full() };
+    return Response.json({ jsonrpc: "2.0", id, result });
+  });
+  const load = () => readJupiterMarket(current.market, { minContextSlot, preferSettled: true });
+  for (const snapshot of snapshots) {
+    current = snapshot;
+    first = full();
+    reads.length = 0;
+    const { data: _captured, ...window } = snapshot;
+    assert.deepEqual(await load(), { ...window, contextSlot: BigInt(contextSlot), closesAt: snapshot.opensAt + 900 });
+    assert.deepEqual(reads, [primary]);
+  }
+
+  current = snapshots[0];
+  first = full();
+  const exact = await load();
+  const bytes = Buffer.from(current.data, "base64");
+  for (const damaged of [
+    { data: [bytes.subarray(0, 7).toString("base64"), "base64"] },
+    { data: [bytes.subarray(0, 33).toString("base64"), "base64"] },
+    { space: undefined }, { owner: undefined }, { executable: undefined },
+  ]) {
+    first = { ...full(), ...damaged };
+    reads.length = 0;
+    assert.deepEqual(await load(), exact);
+    assert.deepEqual(reads, [primary, alternate]);
+  }
+  first = full();
+  for (const lagging of [Number(current.compactedSlot) - 1, undefined]) {
+    firstSlot = lagging;
+    reads.length = 0;
+    assert.deepEqual(await load(), exact);
+    assert.deepEqual(reads, [primary, alternate]);
+  }
+  alternateHealthy = false;
+  await assert.rejects(load(), { status: 503 });
+  alternateHealthy = true;
+  firstSlot = contextSlot;
+  minContextSlot = BigInt(contextSlot + 1);
+  await assert.rejects(load(), { status: 503 });
+  minContextSlot = 477300000n;
+
+  const offBoundary = Buffer.from(bytes);
+  offBoundary.writeBigUInt64LE(BigInt(current.opensAt + 1), 9);
+  const closedTooEarly = Buffer.from(bytes);
+  closedTooEarly.writeBigUInt64LE(BigInt(current.opensAt + 899), 25);
+  const missingCompactionSlot = Buffer.from(bytes);
+  missingCompactionSlot.writeBigUInt64LE(0n, 17);
+  for (const conflict of [
+    ...[0, 8].map(offset => {
+      const wrong = Buffer.from(bytes);
+      wrong[offset] ^= 1;
+      return { data: [wrong.toString("base64"), "base64"] };
+    }),
+    ...[offBoundary, closedTooEarly, missingCompactionSlot].map(wrong => ({ data: [wrong.toString("base64"), "base64"] })),
+    { owner: "11111111111111111111111111111111" }, { executable: true }, { space: 676 },
+  ]) {
+    first = { ...full(), ...conflict };
+    reads.length = 0;
+    await assert.rejects(load(), { status: 422 });
+    assert.deepEqual(reads, [primary]);
+  }
+});
+
 test("keeps retrying for a missing market near its window and stops for archived pairs", async t => {
   let now = opensAt * 1_000;
   let catalogPublished = false;

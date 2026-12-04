@@ -10,6 +10,7 @@ export const forecastIssuer = address("2sVcg2dBSUzXkmdZ8M5cp1LbnzDrWJmr6hktkHwB8
 export const forecastConfig = "8LczfBkVZJhGnTYH8nQke2YC3b83GFZ8qZtfuMRe6AN6";
 export const spotFeed = "00039d9e45394f473ab1f050a1b963e6b05351e52d71e507509ada0c95ed75b8";
 const discriminator = "dbbed53700e3c69a";
+const closedMarketDiscriminator = "631933fea1b49493";
 const base58 = getBase58Decoder();
 const slugPattern = /^btc-updown-15m-(\d{10})$/;
 const addressPattern = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
@@ -132,11 +133,21 @@ function readBigIntLE(bytes: Buffer) {
   return BigInt.asIntN(bytes.length * 8, BigInt(`0x${Buffer.from(bytes).reverse().toString("hex")}`));
 }
 
+type JupiterMarketSnapshot = { market: Address; contextSlot: bigint | undefined; opensAt: number; closesAt: number } & (
+  { open: bigint; close: bigint; settledSlot: bigint; upBps: number } |
+  { contextSlot: bigint; compactedSlot: bigint; compactedAt: bigint; settledSlot?: never }
+);
+
+function isQuarterHour(opensAt: number) {
+  return Number.isSafeInteger(opensAt) && opensAt >= 1_700_000_000 &&
+    opensAt <= 4_102_444_800 && opensAt % 900 === 0;
+}
+
 export async function readJupiterMarket(market: Address, { minContextSlot, preferSettled = false }: {
   minContextSlot?: bigint;
   preferSettled?: boolean;
 } = {}) {
-  return fromRpc(solanaRpcs, async rpc => {
+  return fromRpc(solanaRpcs, async (rpc): Promise<JupiterMarketSnapshot> => {
     const { value: account, context } = await rpc.getAccountInfo(market, {
       commitment: "finalized", encoding: "base64", minContextSlot,
     }).send(rpcRequest());
@@ -153,9 +164,27 @@ export async function readJupiterMarket(market: Address, { minContextSlot, prefe
       throw new ReviewError(503, "The finalized Jupiter account data could not be read.");
     }
 
+    const layout = data.subarray(0, 8).toString("hex");
+    const opensAt = data.length >= 17 ? Number(data.readBigUInt64LE(9)) : undefined;
+    if (layout === closedMarketDiscriminator || (data.length < 8 && account.space === 35n)) {
+      // The issuer's CloseMarket2 keeps the opening time and compaction coordinates.
+      const compactedSlot = data.length >= 25 ? data.readBigUInt64LE(17) : undefined;
+      const compactedAt = data.length >= 33 ? data.readBigUInt64LE(25) : undefined;
+      requireProof((typeof account.space !== "bigint" || account.space === 35n) && data.length <= 35 &&
+        (data.length < 9 || data[8] === 1) && (opensAt === undefined || isQuarterHour(opensAt)) &&
+        (compactedSlot === undefined || compactedSlot > 0n) &&
+        (compactedAt === undefined || opensAt !== undefined && compactedAt >= BigInt(opensAt + 900)),
+      "The closed Jupiter Forecast market has an unexpected layout or timeline.");
+      if (!readableOwner || executable !== false || account.space !== 35n || data.length !== 35 || opensAt === undefined ||
+          compactedSlot === undefined || compactedAt === undefined || typeof context?.slot !== "bigint" || context.slot < compactedSlot) {
+        throw new ReviewError(503, "The finalized closed Jupiter market data is incomplete.");
+      }
+      return { market, contextSlot: context.slot, opensAt, closesAt: opensAt + 900, compactedSlot, compactedAt };
+    }
+
     // shortcut: the observed 676-byte Forecast account layout, until the issuer publishes a versioned IDL.
     const layoutSize = 676;
-    const matchesDiscriminator = data.subarray(0, 8).toString("hex") === discriminator;
+    const matchesDiscriminator = layout === discriminator;
     const declaredLayoutSize = account.space === BigInt(layoutSize);
     const incomplete = data.length < layoutSize && (data.length < 8
       ? declaredLayoutSize
@@ -163,11 +192,9 @@ export async function readJupiterMarket(market: Address, { minContextSlot, prefe
     requireProof((data.length === layoutSize || incomplete) && (data.length < 8 || matchesDiscriminator) &&
       (data.length < 9 || data[8] === 1) && (data.length < 54 || data.subarray(22, 54).toString("hex") === spotFeed),
     "This Jupiter Forecast market does not use the supported BTC/USD spot feed.");
-    const opensAt = data.length >= 17 ? Number(data.readBigUInt64LE(9)) : undefined;
     const closesAt = data.length >= 70 ? Number(data.readBigUInt64LE(62)) : undefined;
     requireProof(
-      (opensAt === undefined || Number.isSafeInteger(opensAt) && opensAt >= 1_700_000_000 &&
-        opensAt <= 4_102_444_800 && opensAt % 900 === 0) &&
+      (opensAt === undefined || isQuarterHour(opensAt)) &&
       (closesAt === undefined || opensAt !== undefined && Number.isSafeInteger(closesAt) && closesAt === opensAt + 900),
     "This Jupiter Forecast market does not use an exact BTC 15-minute window.");
     if (!readableOwner || executable !== false || incomplete || opensAt === undefined || closesAt === undefined) {

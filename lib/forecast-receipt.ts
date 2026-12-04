@@ -121,10 +121,35 @@ function oraclePrice(tx: SolanaTransaction, market: string, boundary: number, in
 
 const openInstruction = "global:update_market_with_chainlink";
 const closeInstruction = "global:resolve_market_with_chainlink";
+const marketResolvedEvent = Buffer.concat([Buffer.from("e445a52e51cb9a1d", "hex"), anchorTag("event:MarketResolved")]);
+const issuerEventAuthority = "DSv6nw6XZoW9TAqeSrXNMJJecBxocEWVFpg9Rq7RM2pG";
 
 type JupiterPair = Pick<ForecastPair, "opensAt" | "closesAt" | "jupiter">;
 type SolanaHistory = Awaited<ReturnType<typeof jupiterHistory>>;
 type JupiterHistoryRead = Promise<SolanaTransaction | ReviewError | undefined>;
+
+function verifyClosedJupiterPayout(tx: SolanaTransaction, pair: JupiterPair,
+  compactedSlot: bigint, compactedAt: bigint, upBps: number) {
+  const resolutionIndex = tx.transaction.message.instructions.findIndex(ix => ix.programId === issuer && "data" in ix);
+  // The issuer's Anchor self-CPI records the payout before CloseMarket2 compacts the account.
+  const events = (tx.meta.innerInstructions ?? [])
+    .filter(group => group.index === resolutionIndex)
+    .flatMap(group => group.instructions.flatMap(ix => {
+      if (ix.programId !== issuer || !("data" in ix) || ix.stackHeight !== 2 ||
+          ix.accounts.length !== 1 || ix.accounts[0] !== issuerEventAuthority) return [];
+      const data = Buffer.from(base58.encode(ix.data));
+      return data.subarray(0, 16).equals(marketResolvedEvent) ? [data] : [];
+    }));
+  const [event] = events;
+  const mismatch = "The original Jupiter Forecast payout could not be verified for this closed market.";
+  requireProof(events.length === 1 && event.length === 139 && event[16] === 1, mismatch);
+  const resolvedAt = event.readBigUInt64LE(67);
+  requireProof(event.subarray(17, 49).equals(Buffer.from(base58.encode(pair.jupiter.market))) &&
+    event.readBigUInt64LE(49) === BigInt(pair.opensAt) && event.readUInt16LE(57) === upBps &&
+    event.readBigUInt64LE(59) === tx.slot && tx.slot < compactedSlot &&
+    resolvedAt >= BigInt(pair.closesAt) && resolvedAt <= compactedAt &&
+    typeof tx.blockTime === "bigint" && tx.blockTime <= compactedAt, mismatch);
+}
 
 async function jupiterHistory(rpc: typeof solanaRpcs[number], market: ForecastPair["jupiter"]["market"],
   closeSlot: bigint, before?: string) {
@@ -226,17 +251,20 @@ export async function replayJupiter(pair: JupiterPair, settlement?: string, jour
   void pinnedOpening?.catch(() => undefined);
   const market = await marketRead;
   if (market.settledSlot === 0n) return null;
-  const [openTx, detectedClose] = journal && supplied
+  const transactions = journal && supplied
     ? [await (pinnedOpening ?? solanaTransaction(journal.openingTransaction, { preferredRpc: supplied.rpc })), supplied]
-    : await findJupiterTransactions(pair, market.settledSlot);
+    : "compactedSlot" in market ? undefined : await findJupiterTransactions(pair, market.settledSlot);
+  if (!transactions) throw new ReviewError(503, "Open a receipt with the original Jupiter Forecast transactions for this closed market.");
+  const [openTx, detectedClose] = transactions;
   const closeTx = supplied ?? detectedClose;
   const open = oraclePrice(openTx, jupiter.market, opensAt, openInstruction);
   const close = oraclePrice(closeTx, jupiter.market, closesAt, closeInstruction);
   const outcome = marketOutcome(open, close);
-  requireProof(market.opensAt === opensAt && market.closesAt === closesAt && openTx.slot < closeTx.slot &&
-    market.open === open && market.close === close && market.settledSlot === closeTx.slot &&
-    market.upBps === (outcome === "UP" ? 10_000 : 0),
-  "The recorded Jupiter Forecast settlement does not match these observations.");
+  const upBps = outcome === "UP" ? 10_000 : 0;
+  const mismatch = "The recorded Jupiter Forecast settlement does not match these observations.";
+  requireProof(market.opensAt === opensAt && market.closesAt === closesAt && openTx.slot < closeTx.slot, mismatch);
+  if ("compactedSlot" in market) verifyClosedJupiterPayout(closeTx, pair, market.compactedSlot, market.compactedAt, upBps);
+  else requireProof(market.open === open && market.close === close && market.settledSlot === closeTx.slot && market.upBps === upBps, mismatch);
   return {
     outcome, open, close,
     records: [
