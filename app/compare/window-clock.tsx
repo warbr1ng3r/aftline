@@ -4,12 +4,13 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 import { PositionProofLink } from "./position-check";
 
-export function WindowClock({ opensAt, closesAt, serverTime, waiting, retryAfter, manualRetryHref }: {
+export function WindowClock({ opensAt, closesAt, serverTime, waiting, retryAfter, ruleRetryAfter, manualRetryHref }: {
   opensAt: number;
   closesAt: number;
   serverTime: number;
   waiting: boolean;
   retryAfter?: number;
+  ruleRetryAfter?: number;
   manualRetryHref?: string;
 }) {
   const router = useRouter();
@@ -43,6 +44,8 @@ export function WindowClock({ opensAt, closesAt, serverTime, waiting, retryAfter
     const retryDelay = serverTime >= closesAt ? (retryAfter ?? 0) * 1_000 : 0;
     const retryNotBefore = readClock() + retryDelay;
     const transition = serverTime < opensAt ? opensAt : closesAt;
+    const transitionAt = transition * 1_000;
+    const ruleRetryAt = ruleRetryAfter === undefined ? Infinity : readClock() + Math.max(12_000, ruleRetryAfter * 1_000);
     const expiresAt = (closesAt + 300) * 1_000;
     let requested = false;
     const requestRefresh = () => {
@@ -57,19 +60,19 @@ export function WindowClock({ opensAt, closesAt, serverTime, waiting, retryAfter
     const refreshOnReturn = () => {
       const currentTime = readClock();
       const afterDeadline = currentTime >= expiresAt;
-      if (currentTime < transition * 1_000 || (afterDeadline && recheckedAfterDeadline.current === closesAt)) return;
+      if (currentTime < Math.min(transitionAt, ruleRetryAt) || (afterDeadline && recheckedAfterDeadline.current === closesAt)) return;
       // A hidden tab may have missed the entire polling window.
       if (requestRefresh() && afterDeadline) recheckedAfterDeadline.current = closesAt;
     };
     const timer = serverTime < transition
-      ? setTimeout(refreshBeforeDeadline, Math.max(100, transition * 1_000 - readClock() + 1_000))
+      ? setTimeout(refreshBeforeDeadline, Math.max(100, Math.min(transitionAt + 1_000, ruleRetryAt) - readClock()))
       : setInterval(refreshBeforeDeadline, Math.max(12_000, Math.min(retryDelay, expiresAt - readClock())));
     document.addEventListener("visibilitychange", refreshOnReturn);
     return () => {
       clearTimeout(timer);
       document.removeEventListener("visibilitychange", refreshOnReturn);
     };
-  }, [readClock, refresh, opensAt, closesAt, serverTime, waiting, refreshing, retryAfter]);
+  }, [readClock, refresh, opensAt, closesAt, serverTime, waiting, refreshing, retryAfter, ruleRetryAfter]);
 
   const seconds = Math.max(0, (now < opensAt ? opensAt : closesAt) - now);
   const countdown = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;

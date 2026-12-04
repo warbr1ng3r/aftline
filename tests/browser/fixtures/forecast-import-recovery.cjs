@@ -91,19 +91,20 @@ globalThis.fetch = async (input, options) => {
   if (mode?.startsWith("archive-")) return archiveResponse(url, options, mode);
   if (hostname === "gamma-api.polymarket.com") {
     if (pathname !== `/markets/slug/${slug}` || mode === undefined) return new Response(null, { status: 404 });
-    if (mode) return new Response(null, { status: 429, headers: { "Retry-After": mode } });
+    if (mode && !mode.startsWith("rule-")) return new Response(null, { status: 429, headers: { "Retry-After": mode } });
     return Response.json({
       slug, conditionId: condition, eventStartTime: new Date(opensAt * 1_000).toISOString(),
       endDate: new Date(closesAt * 1_000).toISOString(), resolutionSource: source, outcomes: '["Up","Down"]',
     });
   }
-  if (hostname === "api.mainnet-beta.solana.com" || hostname === "solana-rpc.publicnode.com" || hostname === "polygon.drpc.org") {
+  if (["api.mainnet-beta.solana.com", "solana-rpc.publicnode.com", "polygon.drpc.org", "polygon-bor-rpc.publicnode.com"].includes(hostname)) {
     const { id, method, params } = JSON.parse(String(options?.body));
     if (method === "getProgramAccounts") return Response.json({ jsonrpc: "2.0", id, result: [{ pubkey: market, account }] });
     if (method === "getAccountInfo" && params[0] === market) {
       return Response.json({ jsonrpc: "2.0", id, result: { context: { slot: 1 }, value: account } });
     }
     if (method === "eth_call" && params[0].data === `0x310e8bae${condition.slice(2)}`) {
+      if (mode === "rule-throttled") return new Response(null, { status: 429, headers: { "Retry-After": "24" } });
       return Response.json({ jsonrpc: "2.0", id, result: polygonWindow });
     }
     throw new Error(`Unexpected ${method} request during the import recovery test`);

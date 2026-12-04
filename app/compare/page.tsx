@@ -269,7 +269,8 @@ export default async function ComparePage({ searchParams }: {
       .then(() => ({ source: "Both windows confirmed on-chain. Polymarket publishes the TWAP rule for this condition." }))
       .catch(error => error instanceof ReviewError && error.status < 500
         ? { source: error.message, conflict: true }
-        : { source: "Jupiter window confirmed on Solana. Polymarket rule shown from the market listing." })
+        : { source: "Jupiter window confirmed on Solana. Polymarket rule shown from the market listing.",
+          retryAfter: error instanceof ReviewError ? error.retryAfter : undefined })
     : undefined;
   const readJupiter = scope && (() => recoveredJupiter && query.jupiter === undefined ? { evidence: recoveredJupiter } :
     check(() => replayJupiter(scope, Array.isArray(query.jupiter) ? "" : jupiter, sharedReceipt?.jupiter ?? journalEntry?.jupiter)));
@@ -277,9 +278,10 @@ export default async function ComparePage({ searchParams }: {
     check(() => replayPolymarket(scope, polygonProof, sharedReceipt?.report ?? journalEntry?.polymarket.reportTransaction)));
   const jupiterOverride = query.jupiter !== undefined ? readJupiter?.() : undefined;
   const polymarketOverride = query.polymarket !== undefined ? readPolymarket?.() : undefined;
-  const liveRule: { source: string; conflict?: boolean } | undefined = await liveRuleCheck;
+  const liveRule: { source: string; conflict?: boolean; retryAfter?: number } | undefined = await liveRuleCheck;
   const now = Math.floor(Date.now() / 1_000);
   const closed = scope !== undefined && now >= scope.closesAt;
+  const ruleRetryAfter = scope && now >= scope.opensAt && !closed ? liveRule?.retryAfter : undefined;
   const shouldVerifyPayouts = closed && !liveRule?.conflict;
   const showingReference = shouldVerifyPayouts && isReference && !recheck;
   const [sol, poly]: [Status, Status] = showingReference ? [
@@ -349,7 +351,7 @@ export default async function ComparePage({ searchParams }: {
         <div className="strip-tools">
           <WindowClock opensAt={scope.opensAt} closesAt={scope.closesAt} serverTime={now}
             waiting={waiting} retryAfter={Math.max(sol.retryAfter ?? 0, poly.retryAfter ?? 0)}
-            manualRetryHref={waiting ? retryLink : undefined} />
+            ruleRetryAfter={ruleRetryAfter} manualRetryHref={waiting ? retryLink : undefined} />
           <CopyLink path={copyPath} subject={copySubject} nativeFallback />
           {receiptJsonHref && <a className="text-button" href={receiptJsonHref}>Open receipt JSON ↗</a>}
         </div>
@@ -360,7 +362,7 @@ export default async function ComparePage({ searchParams }: {
       </p>}
       {isReference && recheck && <p className="reference-note"><PositionProofLink href={cleanLink}>Open saved receipt ↗</PositionProofLink></p>}
       {rule.conflict ? <p className="notice error" role="alert">{rule.source} This pair could not be verified.</p> : <div className="terminal-rules">
-        <Rules ruleSource={rule.source} />
+        <Rules ruleSource={retryMessage(rule.source, ruleRetryAfter)} />
         <section className="panel implication">
           <h2>{outcomes ? "Contract payouts" : "Position comparison"}</h2>
           {different ? <div data-testid="combined-payout">
