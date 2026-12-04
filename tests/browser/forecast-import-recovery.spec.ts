@@ -10,6 +10,7 @@ import archive from "../fixtures/forecast-receipt-concurrency.json" with { type:
 
 const market = "https://polymarket.com/event/btc-updown-15m-1796325300";
 const jupiter = "https://jup.ag/prediction/BISON-4cSdaNzQtg8Dmf1BHypZr75TN33QhyEgPUzTJMqcQQ2w";
+const liveJupiter = "https://jup.ag/prediction/BISON-11111111111111111111111111111112";
 
 const test = browserTest.extend<{ importServer: { base: string; published: string } }>({
   importServer: async ({ request }, use) => {
@@ -63,6 +64,18 @@ function isImportRefresh(request: Request, link: string) {
     new URL(request.url()).searchParams.get("market") === link;
 }
 
+// The slow-index fixture holds the primary index for 2 500 ms while a hedged lookup shows the pair in
+// about 0.45 s, so half the delay keeps a 2x margin on both sides.
+const pairArrival = 1_250;
+
+// The matched strip shows the link's window as "YYYY-MM-DD · HH:MM–HH:MM".
+function windowOf(link: string) {
+  const opensAt = Number(link.slice(link.lastIndexOf("-") + 1));
+  const [date, start] = new Date(opensAt * 1_000).toISOString().split("T");
+  const end = new Date((opensAt + 900) * 1_000).toISOString().slice(11, 16);
+  return `${date} · ${start.slice(0, 5)}–${end}`;
+}
+
 test("shares a confirmed live Polymarket import after its catalog goes offline", async ({ browser, importServer }) => {
   const { base, published } = importServer;
   const sender = await browser.newContext({ javaScriptEnabled: false });
@@ -97,6 +110,53 @@ test("shares a confirmed live Polymarket import after its catalog goes offline",
     await recipient.close();
     await sender.close();
   }
+});
+
+test("imports the live pair without waiting for a slow Jupiter index", async ({ browser, request, importServer }) => {
+  const { base, published } = importServer;
+  await writeFile(published, "live-share-slow-index");
+  const redirect = await request.get(`${base}/compare?live=1`, { maxRedirects: 0 });
+  const market = new URL(redirect.headers().location, base).searchParams.get("market")!;
+  const context = await browser.newContext({ javaScriptEnabled: false });
+  try {
+    const page = await context.newPage();
+    const match = page.getByRole("region", { name: "Matched UTC window" });
+    // Nothing is sent before the lookup ends, so the bound has to cover the navigation itself.
+    const navigation = page.goto(`${base}/compare?${new URLSearchParams({ market })}`);
+    try {
+      await expect(match).toBeVisible({ timeout: pairArrival });
+    } finally {
+      // A late navigation finishes before the context closes, so only the bound can fail here.
+      await navigation;
+    }
+    await expect(match).toContainText(windowOf(market));
+    await expect(page.getByRole("region", { name: "Jupiter Forecast" })
+      .getByRole("link", { name: "Open market" })).toHaveAttribute("href", liveJupiter);
+    await expect(page.getByRole("alert")).toHaveCount(0);
+    const share = await page.getByRole("link", { name: "Open market link" }).getAttribute("href");
+    expect(new URL(share!, base).searchParams.get("market")).toBe(market);
+  } finally {
+    await context.close();
+  }
+});
+
+test("imports the live pair over the saved one without waiting for a slow Jupiter index", async ({ page, request, importServer }) => {
+  const { base, published } = importServer;
+  await writeFile(published, "live-share-slow-index");
+  const redirect = await request.get(`${base}/compare?live=1`, { maxRedirects: 0 });
+  const market = new URL(redirect.headers().location, base).searchParams.get("market")!;
+  await page.goto(`${base}/compare`);
+  const match = page.getByRole("region", { name: "Matched UTC window" });
+  await expect(match).toContainText("16:15–16:30");
+  const importer = page.getByRole("region", { name: "Import a market pair" });
+  const submit = importer.getByRole("button", { name: "Find matching market" });
+  await importer.getByLabel("Market link").fill(market);
+  await submit.press("Enter");
+  await expect(importer.getByRole("status")).toContainText("Finding the matching market.");
+  await expect(match).toContainText(windowOf(market), { timeout: pairArrival });
+  await expect(page).toHaveURL(`${base}/compare?${new URLSearchParams({ market })}`);
+  await expect(page.getByRole("region", { name: "Jupiter Forecast" })
+    .getByRole("link", { name: "Open market" })).toHaveAttribute("href", liveJupiter);
 });
 
 test("shares a cold live import across requests and retries after a rate limit", async ({ request, importServer }) => {
