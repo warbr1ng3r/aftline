@@ -337,7 +337,7 @@ export default function ReviewDesk({ example, initialMarket, initialAddress }: {
     try {
       const { signature } = await request<{ signature: string | null }>(`/api/markets/${market.address}/receipt`);
       if (signature) router.push(`/receipts/${parseSignature(signature)}`);
-      else setError("No compatible receipt was found in the recent market history. You can still search by transaction signature.");
+      else setError("No compatible receipt was found in the recent market history. You can still open it by transaction signature or devnet Explorer link.");
     } catch (error) {
       setError(message(error));
     } finally {
@@ -349,9 +349,19 @@ export default function ReviewDesk({ example, initialMarket, initialAddress }: {
     event.preventDefault();
     setReceiptError("");
     try {
-      router.push(`/receipts/${parseSignature(lookup.trim())}`);
+      let id = lookup.trim();
+      if (!isSignature(id)) {
+        const link = new URL(id);
+        const match = /^\/tx\/([^/]+)$/.exec(link.pathname);
+        if (!match || link.origin !== "https://explorer.solana.com" || link.username || link.password ||
+            link.searchParams.size !== 1 || link.searchParams.get("cluster") !== "devnet") {
+          throw new Error("Invalid Solana devnet Explorer link.");
+        }
+        id = match[1];
+      }
+      router.push(`/receipts/${parseSignature(id)}`);
     } catch {
-      setReceiptError("Paste a valid Solana transaction signature.");
+      setReceiptError("Paste a valid Solana transaction signature or devnet Explorer link.");
     }
   }
 
@@ -478,11 +488,11 @@ export default function ReviewDesk({ example, initialMarket, initialAddress }: {
       <section className="panel receipt-lookup" id="open-receipt" aria-labelledby="receipt-lookup-heading">
         <div className="section-lead">
           <h2 id="receipt-lookup-heading">Open a public receipt</h2>
-          <p>Anyone with the finalized settlement signature can verify the result.</p>
+          <p>Paste a finalized settlement signature or its Solana Explorer devnet link.</p>
         </div>
         <form className="input-row" onSubmit={openReceipt}>
-          <label htmlFor="receipt-input" className="sr-only">Settlement transaction signature</label>
-          <input id="receipt-input" value={lookup} onChange={event => setLookup(event.target.value)} placeholder="Settlement transaction signature" maxLength={95} required />
+          <label htmlFor="receipt-input" className="sr-only">Settlement transaction signature or devnet Explorer link</label>
+          <input id="receipt-input" value={lookup} onChange={event => setLookup(event.target.value)} placeholder="Signature or devnet Explorer link" maxLength={240} required />
           <button className="secondary" type="submit" disabled={!lookup.trim()}>Open receipt</button>
         </form>
         {latestSignature && <p className="example-link"><a href={`/receipts/${latestSignature}`}>Open my latest receipt ↗</a></p>}

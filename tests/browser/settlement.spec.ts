@@ -995,6 +995,46 @@ test("opens a different Pyth settlement by signature and verifies its YES outcom
   await expect(page.getByText("YES", { exact: true }).first()).toBeVisible();
 });
 
+test("opens one public receipt from a signature or its devnet Explorer link", async ({ page }) => {
+  const signature = "3SVv91fUVVN2Se5MMpuMq5oLYunKaDm1LNqxktmpCuRcr89wPNDZDdSWVE2fbwwanof6GSF4sBLugf9y4ZefXAYE";
+  const receiptPath = `/receipts/${signature}`;
+  const explorer = `https://explorer.solana.com/tx/${signature}`;
+  const opened: string[] = [];
+  await page.route(url => url.pathname.startsWith("/receipts/"), route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === receiptPath || route.request().isNavigationRequest()) opened.push(path);
+    return route.fulfill({ contentType: "text/html", body: "<h1>Local test finalized receipt</h1>" });
+  });
+
+  const lookup = page.getByLabel(/Settlement transaction signature/);
+  const open = page.getByRole("button", { name: "Open receipt", exact: true });
+  await page.goto("/#open-receipt");
+  const lookupUrl = page.url();
+  for (const invalid of [
+    explorer,
+    `${explorer}?cluster=mainnet-beta`,
+    `${explorer}?cluster=devnet&cluster=devnet`,
+    `${explorer.replace("explorer.solana.com", "elsewhere.example")}?cluster=devnet`,
+  ]) {
+    await lookup.fill(invalid);
+    await open.click();
+    await expect(page.getByRole("alert").filter({ hasText: "Paste a valid Solana transaction signature" })).toBeVisible();
+    await expect(page).toHaveURL(lookupUrl);
+  }
+  expect(opened).toEqual([]);
+
+  for (const input of [signature, `${explorer}?cluster=devnet`]) {
+    await page.goto("/#open-receipt");
+    await lookup.fill("");
+    await page.keyboard.insertText(input);
+    await expect(lookup).toHaveValue(input);
+    await open.click();
+    await expect(page).toHaveURL(url => url.pathname === receiptPath);
+    await expect(page.getByRole("heading", { name: "Local test finalized receipt" })).toBeVisible();
+  }
+  expect(new Set(opened)).toEqual(new Set([receiptPath]));
+});
+
 test("finds and shares a public Pyth receipt on a narrow screen", async ({ page }) => {
   test.skip(process.env.SETTLEMENT_E2E_RPC_KIND === "fork", "Run this check against the public devnet endpoint.");
   await page.setViewportSize({ width: 320, height: 640 });
