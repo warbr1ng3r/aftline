@@ -10,8 +10,8 @@ import { fileURLToPath } from "node:url";
 
 const preload = fileURLToPath(new URL("../tests/browser/fixtures/finalized-read-replay.cjs", import.meta.url));
 
-type Scenario = "replay" | "unrecorded" | "shared" | "first" | "second" | "third";
-type Reply = { id: string | number; status: number; retryAfter: string | null; text: string };
+type Scenario = "replay" | "unrecorded" | "shared" | "first" | "second" | "third" | "single";
+type Reply = { id: string | number; status: number; retryAfter: string | null; text: string; thrown?: string };
 type Outcome = Record<string, Reply | Reply[] | string[]>;
 type Count = { total: number; distinct: number; replayed: number; shared: number; live: number };
 type Run = { hits: Record<string, number>; outcome: Outcome; entries: string[]; counts: Record<string, Count> };
@@ -21,8 +21,10 @@ type Run = { hits: Record<string, number>; outcome: Outcome; entries: string[]; 
 // put the id last, Polygon reads carry numeric ids and put it first, like the public endpoints do.
 const child = String.raw`
 const http = require("node:http");
-const { readFileSync, readdirSync } = require("node:fs");
+const { existsSync, readFileSync, readdirSync } = require("node:fs");
 const { join } = require("node:path");
+// A server whose fixture refused every read leaves no count file behind.
+const countsFile = join(process.env.AFTLINE_E2E_RPC_COUNT_DIR, process.pid + ".json");
 const replayDir = process.env.AFTLINE_E2E_RPC_REPLAY_DIR;
 const entries = () => replayDir ? readdirSync(replayDir).sort() : [];
 const hits = new Map();
@@ -106,12 +108,16 @@ const scenarios = {
   async third() {
     return { shared: await post("getTransaction", settled), recovered: await post("getTransaction", throttled) };
   },
+  // A server whose own fixture, loaded after the preload, may refuse the read before the preload sees it.
+  async single() {
+    return { read: await post("getTransaction", settled).catch(error => ({ thrown: error.message })) };
+  },
 };
 server.listen(Number(process.env.AFTLINE_REPLAY_TEST_PORT) || 0, "127.0.0.1", async () => {
   try {
     const outcome = await scenarios[process.argv[1]]();
     console.log(JSON.stringify({ hits: Object.fromEntries(hits), outcome, entries: entries(),
-      counts: JSON.parse(readFileSync(join(process.env.AFTLINE_E2E_RPC_COUNT_DIR, process.pid + ".json"), "utf8")) }));
+      counts: existsSync(countsFile) ? JSON.parse(readFileSync(countsFile, "utf8")) : {} }));
   } catch (error) {
     console.error(error);
     process.exitCode = 1;
@@ -121,12 +127,15 @@ server.listen(Number(process.env.AFTLINE_REPLAY_TEST_PORT) || 0, "127.0.0.1", as
 });
 `;
 
-async function run(t: TestContext, scenario: Scenario, runOf?: { replay: string; port: number }): Promise<Run> {
+async function run(t: TestContext, scenario: Scenario, runOf?: { replay: string; port: number },
+  own?: { fixture: string; marker: string }): Promise<Run> {
   const directory = await mkdtemp(join(tmpdir(), "aftline-replay-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
-  // A server of the run: without a shared directory the preload keeps its answers inside one process.
-  const server = spawn(process.execPath, ["--require", preload, "--eval", child, scenario], {
-    env: { ...process.env, AFTLINE_E2E_RPC_COUNT_DIR: join(directory, "counts"),
+  // A server of the run: without a shared directory the preload keeps its answers inside one process. A server with
+  // a fixture of its own gets the preload first, the way playwright.config.ts hands it to every server of a run.
+  const server = spawn(process.execPath, ["--require", own?.fixture ?? preload, "--eval", child, scenario], {
+    env: { ...process.env, NODE_OPTIONS: own ? `--require=${preload}` : process.env.NODE_OPTIONS,
+      AFTLINE_OUTAGE_MARKER: own?.marker, AFTLINE_E2E_RPC_COUNT_DIR: join(directory, "counts"),
       AFTLINE_E2E_RPC_REPLAY_DIR: runOf?.replay, AFTLINE_REPLAY_TEST_PORT: String(runOf?.port ?? 0) },
   });
   let stdout = "";
@@ -211,13 +220,7 @@ test("the replay fixture answers the next server of the run from one shared dire
   t.after(() => rm(directory, { recursive: true, force: true }));
   const replay = join(directory, "shared");
 
-  // The read is keyed by URL, so the servers of the run must all address the same port, as they do for a public host.
-  const probe = createServer().listen(0, "127.0.0.1");
-  await once(probe, "listening");
-  const port = (probe.address() as AddressInfo).port;
-  probe.close();
-  await once(probe, "close");
-  const servers = { replay, port };
+  const servers = { replay, port: await unusedPort() };
 
   const first = await run(t, "first", servers);
   assert.equal(one(first.outcome, "successful").status, 200);
@@ -246,6 +249,43 @@ test("the replay fixture answers the next server of the run from one shared dire
   const saved = JSON.parse(await readFile(join(replay, entry), "utf8")) as { text: string };
   assert.equal(saved.text, one(third.outcome, "shared").text, "... and the entry is complete again");
 });
+
+test("the replay fixture sits under a server's own fixture when the suite loads it first", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "aftline-replay-run-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const servers = { replay: join(directory, "shared"), port: await unusedPort() };
+  const marker = join(directory, "outage");
+  const fixture = join(directory, "outage-fixture.cjs");
+  await writeFile(fixture, [
+    "const { existsSync } = require(\"node:fs\");",
+    "const fromNetwork = globalThis.fetch;",
+    "globalThis.fetch = async (input, options) => {",
+    "  if (existsSync(process.env.AFTLINE_OUTAGE_MARKER)) throw new TypeError(\"Simulated outage\");",
+    "  return fromNetwork(input, options);",
+    "};",
+    "",
+  ].join("\n"));
+
+  // An earlier server of the run has already read the transaction.
+  assert.deepEqual((await run(t, "single", servers)).hits, { [key("getTransaction", settled)]: 1 });
+  const recovered = await run(t, "single", servers, { fixture, marker });
+  assert.equal(one(recovered.outcome, "read").status, 200);
+  assert.deepEqual(recovered.hits, {}, "with its outage lifted, the fixture passes the read to the replay underneath");
+  await writeFile(marker, "");
+  const outage = await run(t, "single", servers, { fixture, marker });
+  assert.equal(one(outage.outcome, "read").thrown, "Simulated outage");
+  assert.deepEqual(outage.hits, {}, "with its outage on, the fixture refuses the read although an answer is recorded");
+});
+
+// The read is keyed by URL, so the servers of a run must all address the same port, as they do for a public host.
+async function unusedPort() {
+  const probe = createServer().listen(0, "127.0.0.1");
+  await once(probe, "listening");
+  const { port } = probe.address() as AddressInfo;
+  probe.close();
+  await once(probe, "close");
+  return port;
+}
 
 async function findEntry(replay: string, marker: string) {
   for (const entry of await readdir(replay)) {
