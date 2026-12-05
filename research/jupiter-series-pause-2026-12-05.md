@@ -184,6 +184,28 @@ From 2026-07-22T08:30:00Z (opensAt 1784709000) to 2026-12-05T06:30:00Z (opensAt 
 
 An earlier listing of the compacted accounts alone, at 2026-12-05T13:48:59Z with context slot 477799674, gave the same 12,981 with no gap. Every account of the program, read by its first 80 bytes at 2026-12-05T13:47:15Z, has one of four shapes: 61,869 of 35 bytes, 394 of the open market layout, 17 accounts of 74 bytes with the discriminator `3ad2a6f6f302b7c4` and one account of 80 bytes with the discriminator `95089ccaa0fcb0d9`. No other shape holds a newer market.
 
+A second script, `scripts/evidence/cross-check-series-history.mjs`, was written for this count without the lead's probe and imports nothing from `lib/`; it read the series twice on December 5 and confirmed it both times. It takes the two listings in the same order, draws 60 windows of the range with SHA-256 and searches for each one exactly in both layouts, searches for the twelve windows after the last one, and for the last one itself.
+
+```
+fnm exec --using 26.14.0 -- node scripts/evidence/cross-check-series-history.mjs <report.json>
+```
+
+| | First run | Second run |
+|---|---|---|
+| Read, by the machine's clock | 14:21:46.463 – 14:25:14.824 UTC | 14:42:17.158 – 14:45:49.142 UTC |
+| Open listing, asked – answered, context slot | 14:21:48.339 – 14:21:48.416, slot 477808869 | 14:42:18.637 – 14:42:18.720, slot 477814619 |
+| Compacted listing, asked – answered, context slot | 14:21:49.719 – 14:21:51.143, slot 477808875 | 14:42:20.022 – 14:42:21.308, slot 477814625 |
+| Accounts, open layout / compacted layout | 273 / 61,878 | 268 / 61,885 |
+| Windows of the range held | 13,049 of 13,049 (66 open, 12,983 compacted) | 13,049 of 13,049 (65 open, 12,984 compacted) |
+| Missing; held by two accounts; compacted between the two reads | none | none |
+| Opening time on the grid after the last window | none, although 31 later windows had opened | none, although 32 later windows had opened |
+| The 60 drawn windows | each in exactly one account, all in the compacted layout | the same |
+| The twelve windows after the last one | no account in either layout | no account in either layout |
+| Reads, refused | 151, 0 | 151, 0 |
+| Comparisons, exit status | 16 of 16, 0 | 16 of 16, 0 |
+
+The two discriminators are Anchor's own: the first eight bytes of the SHA-256 of `account:Market` and of `account:ClosedMarket`. The script checked the layout instead of trusting the brief it was given, and found the brief eight bytes out: in the open layout bytes 54–62 repeat the opening time in whole seconds, and the closing time lies at bytes 62–70, which is where the application reads it. Three limits of the method stay: a compacted account names neither a feed nor a closing time, so it belongs to the series by its opening time on the grid alone, and no window is held by two accounts; the 60 drawn windows all lay more than a day back, so the exact search of the open layout was exercised only by the last window and the twelve after it; and in the two JSON reports the field `accounts` of a listing holds the account rows, not their number, which the output prints.
+
 ### Jupiter's catalog
 
 One query at 12:05:46 UTC: [`/prediction/v1/events?provider=bisonfi&category=crypto&tag=15m&includeMarkets=true&filter=live&sortBy=beginAt&sortDirection=desc&start=0&end=15`](https://lite-api.jup.ag/prediction/v1/events?provider=bisonfi&category=crypto&tag=15m&includeMarkets=true&filter=live&sortBy=beginAt&sortDirection=desc&start=0&end=15) on `lite-api.jup.ag` answered HTTP 200 with `{"data":[],"pagination":{"start":0,"end":0,"hasNext":false}}`: no live event of the tag, as expected when no round is open.
