@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import windows from "../app/evidence/btc-windows.json";
 import paused from "../app/evidence/btc-windows-2026-12-05.json";
-import { accountsReadAt } from "../app/evidence/jupiter-series-pause";
+import { accountsReadAt, seriesFirstOpensAt, seriesReadAt, seriesWindows } from "../app/evidence/jupiter-series-pause";
 
 const file = (path: string) => readFileSync(new URL(path, import.meta.url));
 const utcTime = (seconds: number) => new Date(seconds * 1_000).toISOString().slice(11, 16);
@@ -66,4 +66,18 @@ test("the research note states the journal's rows and the minute of the read the
   const readAt = Date.parse(accountsReadAt);
   assert.equal(new Date(readAt).toISOString().slice(0, 10), "2026-12-05", "the accounts were read on December 5");
   assert.ok(note.includes(`read at ${utcTime(readAt / 1_000)} UTC on December 5`), "the note states the minute of the listing read");
+});
+
+test("the run before the pause runs from its first window to the last window of the journal without a missing one, and the note states it", () => {
+  const last = paused.at(-1)!.opensAt;
+  assert.equal(new Date(seriesFirstOpensAt * 1_000).toISOString().slice(0, 19), "2026-07-22T08:30:00", "the run's first window");
+  assert.equal((last - seriesFirstOpensAt) / 900 + 1, seriesWindows, "one window every 900 seconds from the first to the last, both counted");
+  const readAt = Date.parse(seriesReadAt);
+  assert.equal(new Date(readAt).toISOString().slice(0, 10), "2026-12-05", "the two listings of the run were read on December 5");
+  assert.ok(readAt > Date.parse(accountsReadAt), "they were read after the listing the first sentence names");
+  const note = file("../research/jupiter-series-pause-2026-12-05.md").toString("utf8");
+  for (const text of [`opensAt ${seriesFirstOpensAt}`, `opensAt ${last}`, `${seriesWindows.toLocaleString("en-US")} windows`,
+    `read at ${utcTime(readAt / 1_000)} UTC on December 5`]) {
+    assert.ok(note.includes(text), `the note states "${text}"`);
+  }
 });

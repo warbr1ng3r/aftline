@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import paused from "../../app/evidence/btc-windows-2026-12-05.json" with { type: "json" };
-import { accountsReadAt } from "../../app/evidence/jupiter-series-pause";
+import { accountsReadAt, seriesFirstOpensAt, seriesReadAt, seriesWindows } from "../../app/evidence/jupiter-series-pause";
 
 type Entry = (typeof paused)[number];
 test.use({ viewport: { width: 320, height: 800 } });
@@ -18,6 +18,11 @@ const lastWindow = `${utcTime(last)}–${utcTime(last + 900)}`;
 const sentence = `${day(first, true)} · ${utcTime(first)}–${utcTime(last + 900)} UTC · ${paused.length} consecutive windows with both payouts verified. ` +
   `Jupiter Forecast's issuer program has created no BTC 15-minute market since the window that opened at ${utcTime(last)} UTC on ${day(last)} ` +
   `(its accounts were read at ${utcTime(readAt)} UTC on ${day(readAt)}).`;
+// The sentence on the run before the pause: its count with a thousands separator, its two dates with the year.
+const seriesRead = Date.parse(seriesReadAt) / 1_000;
+const run = `Until that window the series had no gap: the issuer's accounts hold a BTC 15-minute market for each of the ` +
+  `${seriesWindows.toLocaleString("en-US")} windows that opened from ${utcTime(seriesFirstOpensAt)} UTC on ${day(seriesFirstOpensAt, true)} to ` +
+  `${utcTime(last)} UTC on ${day(last, true)} (read at ${utcTime(seriesRead)} UTC on ${day(seriesRead)}).`;
 const comparison = `/compare?market=${encodeURIComponent(`https://polymarket.com/event/btc-updown-15m-${last}`)}`;
 const journal = "/api/evidence/btc-windows-2026-12-05";
 
@@ -65,6 +70,7 @@ async function expectRow(row: Locator, entry: Entry) {
 async function expectBlock(page: Page) {
   await expect(block(page).getByRole("heading", { level: 2 })).toHaveText(heading);
   expect(await block(page).locator("p").first().textContent()).toBe(sentence);
+  expect(await block(page).locator("p").nth(1).textContent()).toBe(run);
   await expect(block(page).getByRole("link", { name: `Open the ${lastWindow} UTC comparison ↗`, exact: true }))
     .toHaveAttribute("href", comparison);
   await expect(download(page)).toHaveAttribute("href", journal);

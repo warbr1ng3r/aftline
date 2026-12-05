@@ -162,9 +162,33 @@ compacted accounts whose opening time lies in slice 27410 (2026-12-03T23:49:20Z 
 
 The issuer still closes markets about 24 hours and 15 minutes after they open; the four newest of its twelve newest transactions are all of that kind, and the other eight were not decoded. The 49 compacted markets end where the 75 open consecutive ones begin, with the market of 2026-12-04T12:00:00Z in both: 123 fifteen-minute markets in an unbroken run from 2026-12-04T00:00:00Z to 2026-12-05T06:30:00Z, and none after it, open or compacted. A market opened after 06:30 UTC on December 5 could not have been compacted by the read, given that lag; the slice that would hold it holds none.
 
+### The run before the pause
+
+The evidence page's block also says that the series had no gap until the window that opened at 06:30 UTC on December 5. Two listings of the issuer's accounts at finalized commitment back that sentence, and their order makes them one complete picture: a market account only moves from the open layout to the compacted one, so an account open at the first read is in the first list, and an account not open then was already compacted and is still compacted at the second.
+
+| Read | Request at | Context slot | Filters and slice | Accounts | Opening times on the quarter-hour grid |
+|---|---|---|---|---|---|
+| Open accounts | 2026-12-05T13:50:53Z | 477800201 | `dataSize: 676`, the discriminator `dbbed53700e3c69a` at offset 0, the BTC/USD spot feed at bytes 22–54, `dataSlice: { offset: 0, length: 64 }` | 282 | 69 in seconds: one market of 2026-05-31T18:45:00Z, and 68 consecutive windows from 2026-12-04T13:45:00Z to 2026-12-05T06:30:00Z |
+| Compacted accounts | 2026-12-05T13:50:55Z | 477800209 | `dataSize: 35`, the discriminator `631933fea1b49493` at offset 0, `dataSlice: { offset: 8, length: 9 }` | 61,870 | 12,981 in seconds, from 2026-07-22T08:30:00Z to 2026-12-04T13:30:00Z, with no window missing between them |
+
+The other accounts of the first read hold 10 opening times in seconds off the grid, the older markets of 2026-05-28, and 203 in units of 10⁻⁴ s, the newest for 06:35:00.03Z on December 5. The other 48,889 of the second hold units of 10⁻⁴ s or the numbers of other series.
+
+From 2026-07-22T08:30:00Z (opensAt 1784709000) to 2026-12-05T06:30:00Z (opensAt 1796452200) lie 13,049 windows of 900 seconds, both ends counted. The two lists hold all 13,049 and share none: the compacted ones end at 13:30 UTC on December 4 and the open run begins at 13:45. Nothing in either list opened later than 06:30 UTC on December 5 on the grid. The newest market's account is `7JEvK54yYja3PR3QdM2BAJybAJF5kL8CoHtgwh2R5HhL`, and its window had closed 426 minutes before the first read. The page names the later of the two reads: read at 13:50 UTC on December 5.
+
+```
+2026-12-05T13:50:53Z open accounts of the feed: 145 ms, context slot 477800201; on the quarter-hour grid 69
+2026-12-05T13:50:55Z compacted accounts: 941 ms, context slot 477800209; all 61870; on the quarter-hour grid 12981
+ first 1780253100, firstUtc 05-31 18:45 | newest 1796452200, newestUtc 12-05 06:30
+ windows 13049, present 13049, missing 0, gaps 0, overlapOfTheTwoReads 0
+```
+
+An earlier listing of the compacted accounts alone, at 2026-12-05T13:48:59Z with context slot 477799674, gave the same 12,981 with no gap. Every account of the program, read by its first 80 bytes at 2026-12-05T13:47:15Z, has one of four shapes: 61,869 of 35 bytes, 394 of the open market layout, 17 accounts of 74 bytes with the discriminator `3ad2a6f6f302b7c4` and one account of 80 bytes with the discriminator `95089ccaa0fcb0d9`. No other shape holds a newer market.
+
 ### Jupiter's catalog
 
 One query at 12:05:46 UTC: [`/prediction/v1/events?provider=bisonfi&category=crypto&tag=15m&includeMarkets=true&filter=live&sortBy=beginAt&sortDirection=desc&start=0&end=15`](https://lite-api.jup.ag/prediction/v1/events?provider=bisonfi&category=crypto&tag=15m&includeMarkets=true&filter=live&sortBy=beginAt&sortDirection=desc&start=0&end=15) on `lite-api.jup.ag` answered HTTP 200 with `{"data":[],"pagination":{"start":0,"end":0,"hasNext":false}}`: no live event of the tag, as expected when no round is open.
+
+A second read of the catalog at 13:47:15 UTC, over every category: 48 live events, whose 2,916 sports, 28 crypto and 14 esports markets all name `polymarket`; 100 upcoming events, whose 1,497, 116 and 14 markets name `polymarket` too; and for `provider=bisonfi` no live and no upcoming event. The issuer's 40 newest signatures, read at the same second, run from 11:21:05 to 13:45:16 UTC on December 5 (10 in the eleventh hour, 16 in the twelfth and 14 in the thirteenth); these were not decoded.
 
 ### Jupiter's documentation
 
@@ -175,4 +199,5 @@ The Forecast guide, fetched at 12:04:29 UTC as text/markdown, says in its sectio
 - Why the series stopped, and whether it will resume. The reads show an absence of new markets and a closing routine that continues; they do not show a cause.
 - The page's sentence holds up to the minute it names, 12:05 UTC on December 5. The reads of the compacted slices and of the issuer's signatures at 12:23 and 12:24 UTC found none either, but nothing on the page notices a later market by itself.
 - The eleven older open accounts of the 15-minute group and the three compacted accounts of other series are not explained here.
+- The run is counted from the accounts the issuer keeps. A market that it created and later deleted outright would leave no account to count.
 - Five windows in which both venues agreed say nothing about how often outcomes differ; the journal of December 3 holds that sample.

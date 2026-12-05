@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import windows from "./btc-windows.json";
 import paused from "./btc-windows-2026-12-05.json";
-import { accountsReadAt } from "./jupiter-series-pause";
+import { accountsReadAt, seriesFirstOpensAt, seriesReadAt, seriesWindows } from "./jupiter-series-pause";
 
 export const metadata: Metadata = {
   title: "BTC settlement evidence · Aftline",
@@ -27,6 +27,7 @@ const polymarketVenue = "Polymarket · Polygon";
 const pauseFirst = paused[0].opensAt;
 const pauseLast = paused[paused.length - 1].opensAt;
 const pauseReadAt = Date.parse(accountsReadAt) / 1_000;
+const seriesReadMinute = Date.parse(seriesReadAt) / 1_000;
 
 // Every row repeats the same six link texts. An aria-label replaces the text for assistive technology, and one
 // source for both keeps the visible words first in each name, which then names the venue and the window.
@@ -118,6 +119,9 @@ export default async function BtcSettlementEvidence({ searchParams }: {
       <h2>Last windows before Jupiter's series paused</h2>
       <p>{day(pauseFirst, true)} · {utcTime(pauseFirst)}–{utcTime(pauseLast + 900)} UTC · {paused.length} consecutive windows with both payouts verified.
         {" "}Jupiter Forecast's issuer program has created no BTC 15-minute market since the window that opened at {utcTime(pauseLast)} UTC on {day(pauseLast)} (its accounts were read at {utcTime(pauseReadAt)} UTC on {day(pauseReadAt)}).</p>
+      <p>Until that window the series had no gap: the issuer's accounts hold a BTC 15-minute market for each of the
+        {" "}{seriesWindows.toLocaleString("en-US")} windows that opened from {utcTime(seriesFirstOpensAt)} UTC on {day(seriesFirstOpensAt, true)} to
+        {" "}{utcTime(pauseLast)} UTC on {day(pauseLast, true)} (read at {utcTime(seriesReadMinute)} UTC on {day(seriesReadMinute)}).</p>
       <p><Link href={`/compare?market=${encodeURIComponent(`https://polymarket.com/event/btc-updown-15m-${pauseLast}`)}`} prefetch={false}>
           Open the {utcTime(pauseLast)}–{utcTime(pauseLast + 900)} UTC comparison ↗
         </Link>
