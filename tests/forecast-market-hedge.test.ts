@@ -386,5 +386,5 @@ test("still runs the unbudgeted compacted searches of a closed window after cutt
   assert.deepEqual(net.requests, [
     ...cutOff, "alternate index", "primary index compacted", "alternate index compacted", "account market",
   ]);
-  assert.equal(net.budgets(), 2, "only the primary index got a budget");
+  assert.equal(net.budgets(), 2, "the primary index's budget and the account read's hedge timer");
 });

@@ -3,7 +3,9 @@ import test, { type TestContext } from "node:test";
 import { setImmediate, setTimeout as sleep } from "node:timers/promises";
 import { SolanaError, SOLANA_ERROR__RPC__TRANSPORT_HTTP_ERROR } from "@solana/kit";
 import { fromRpc } from "../lib/forecast-market";
+import { replayPolymarket } from "../lib/forecast-receipt";
 import { ReviewError } from "../lib/review-error";
+import capture from "./fixtures/forecast-receipt-concurrency.json" with { type: "json" };
 
 const primary = "primary";
 const reserve = "reserve";
@@ -261,4 +263,74 @@ test("returns the first pending answer, or the same 503 with the strongest hint,
     });
     const offsets = asked(calls);
     assert.ok(offsets[reserve] - offsets[primary] >= 2 * bound - slack, "the second RPC waits for the first to fail");
+  });
+
+// A fresh Polymarket import ends by searching the report log unless the report transaction is supplied. That search
+// is opted out of the hedge because an ambiguous answer must come from the first endpoint asked. It is read through
+// the import itself, with the clock mocked as tests/forecast-archive-fallback.test.ts mocks it; every other read
+// answers at once from the capture.
+test("asks a reserve for the report log only once the first Polygon RPC has failed, and at once when it fails fast",
+  { timeout: 5_000 }, async t => {
+    const { window, polymarket } = capture.receipt;
+    const primary = "polygon.drpc.org";
+    const reserve = "polygon-bor-rpc.publicnode.com";
+    const binary = "0x1000008dd9001b968442c1000017eae6e0da00ba";
+    const [,, report, payout] = new URL(capture.path, "http://localhost").searchParams.get("receipt")!.split(",");
+    const key = (method: string, value: unknown) => JSON.stringify([method, value]);
+    const records = new Map(capture.captured.map(entry => [key(entry.method, entry.param), entry.result]));
+    const logsOf = (id: string) => {
+      const receipt = records.get(key("eth_getTransactionReceipt", id));
+      assert(receipt && typeof receipt === "object" && "logs" in receipt && Array.isArray(receipt.logs));
+      return receipt.logs;
+    };
+    let stall = true;
+    let reached = Promise.withResolvers<void>();
+    let release = Promise.withResolvers<void>();
+    const reportReads: string[] = [];
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    t.mock.method(globalThis, "fetch", async (input: unknown, init?: RequestInit) => {
+      const { hostname } = new URL(String(input));
+      if (hostname === "data-api.polymarket.com") return Response.json({ data: [] });
+      assert(hostname === primary || hostname === reserve, `Unexpected ${hostname}`);
+      const { id, method, params } = JSON.parse(String(init?.body));
+      const reply = (result: unknown) => Response.json({ jsonrpc: "2.0", id, result });
+      const [target] = params;
+      if (method === "eth_getLogs" && target.address === binary) return reply(logsOf(payout));
+      if (method === "eth_getLogs") {
+        // The report log: the first endpoint refuses the request, at once or once released after a stall.
+        reportReads.push(hostname);
+        if (hostname === reserve) return reply(logsOf(report));
+        reached.resolve();
+        if (stall) await release.promise;
+        return new Response(null, { status: 503 });
+      }
+      if (method === "eth_call" && target.to === binary) return reply(`0x${"0".repeat(63)}1`);
+      const record = records.get(key(method, target));
+      assert.notEqual(record, undefined, `Unexpected ${hostname} ${method}`);
+      return reply(record);
+    });
+
+    for (const stalls of [true, false]) {
+      stall = stalls;
+      reportReads.length = 0;
+      reached = Promise.withResolvers<void>();
+      release = Promise.withResolvers<void>();
+      let state = "pending";
+      const importing = replayPolymarket({ ...window, polymarket });
+      importing.then(() => { state = "fulfilled"; }, () => { state = "rejected"; });
+      if (stalls) {
+        await reached.promise;
+        // Well past the bound of a hedged read, the first endpoint is still awaited alone.
+        t.mock.timers.tick(3_000);
+        await setImmediate();
+        assert.deepEqual(reportReads, [primary], "no reserve is asked while the first endpoint has not failed");
+        assert.equal(state, "pending");
+        release.resolve();
+      }
+      const evidence = await importing;
+      assert(evidence, "the import finds the payout");
+      assert.deepEqual(reportReads, [primary, reserve]);
+      assert.deepEqual({ outcome: evidence.outcome, records: evidence.records },
+        { outcome: polymarket.outcome, records: polymarket.proofs });
+    }
   });

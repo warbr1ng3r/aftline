@@ -927,9 +927,12 @@ async function replayPolymarketReceipt(pair: PolymarketPair, { reportTransaction
   if (reportTransaction !== undefined) {
     requireProof(/^0x[0-9a-f]{64}$/i.test(reportTransaction), "Enter a valid Polygon report transaction hash.");
   }
+  // Unhedged, as for the payout search: an ambiguity is a 422 from whichever endpoint answers, so the first endpoint asked decides.
+  const orderedPolygonRpc = <T>(method: string, params: unknown[], isPending?: (result: T) => boolean) =>
+    fromRpc(polygonRpcs, url => polygonRequest<T>(url, method, params), "Polygon", isPending, { hedge: false });
   const [reportId] = await Promise.all([
     pinned?.report.transactionHash ?? reportTransaction?.toLowerCase() ??
-      findPolygonEvent(polygonReporter, reportTopic, condition, payoutBlock - 128n, payoutBlock),
+      findPolygonEvent(polygonReporter, reportTopic, condition, payoutBlock - 128n, payoutBlock, orderedPolygonRpc),
     verifyPolymarketWindow(pair),
   ]);
   const report = pinned?.report ?? await (reportRead ?? polygonReceipt(reportId));
