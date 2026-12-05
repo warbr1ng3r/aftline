@@ -373,7 +373,7 @@ test("imports both links for a verified journal window with market and history i
     await expect(matchedWindow).toContainText("11:30–11:45");
     await expect(matchedWindow).toContainText("Payouts verified");
     await expect(page.getByText("Matches the payout recorded on-chain", { exact: true })).toHaveCount(2);
-    await expect(page.getByTestId("combined-payout")).toContainText("Jupiter UP + Polymarket DOWN, which would both pay $0");
+    await expect(page.getByTestId("combined-payout")).toContainText("Jupiter UP + Polymarket DOWN would both pay:");
     await expect(page.getByRole("link", { name: /Closing price and outcome transaction/ })).toHaveAttribute("href",
       `https://explorer.solana.com/tx/${archived.jupiter.settlementTransaction}`);
     await expect(page.getByRole("link", { name: /Payout transaction/ })).toHaveAttribute("href",
@@ -410,7 +410,7 @@ test("rechecks a journal window through finalized records while market and histo
   await page.goto(`${base}/evidence`);
   await page.getByRole("rowheader").filter({ hasText: "11:30–11:45" }).getByRole("link", { name: "Recheck" }).click();
   await expect(page.getByText("Matches the payout recorded on-chain")).toHaveCount(2);
-  await expect(page.getByTestId("combined-payout")).toContainText("Jupiter UP + Polymarket DOWN, which would both pay $0");
+  await expect(page.getByTestId("combined-payout")).toContainText("Your choice, Jupiter UP + Polymarket DOWN, would both pay:");
 
   const jupiter = page.getByRole("region", { name: "Jupiter Forecast" });
   const polymarket = page.getByRole("region", { name: "Polymarket" });

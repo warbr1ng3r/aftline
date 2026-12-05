@@ -276,7 +276,7 @@ test("publishes the transaction journal for all 48 consecutive BTC windows", asy
 
   await divergent.filter({ hasText: "11:30–11:45" }).getByRole("link", { name: "Recheck" }).click();
   await expect(page.getByText("Matches the payout recorded on-chain")).toHaveCount(2);
-  await expect(page.getByTestId("combined-payout")).toContainText("for Jupiter UP + Polymarket DOWN");
+  await expect(page.getByTestId("combined-payout")).toContainText("Your choice, Jupiter UP + Polymarket DOWN, would both pay:");
 });
 
 test("keeps the reverse example bound to its own window through a recheck and a rejected proof", async ({ page }) => {
@@ -304,5 +304,5 @@ test("keeps the reverse example bound to its own window through a recheck and a 
   await expect(polymarket.getByRole("alert")).toContainText("This transaction belongs to a different Polymarket condition.");
   await expect(page.getByTestId("combined-payout")).toHaveCount(0);
   await page.getByRole("link", { name: "Restore the reference transactions" }).click();
-  await expect(page.getByTestId("combined-payout")).toContainText("for Jupiter UP + Polymarket DOWN");
+  await expect(page.getByTestId("combined-payout")).toContainText("Jupiter UP + Polymarket DOWN would both pay:");
 });

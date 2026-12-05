@@ -194,8 +194,10 @@ for (const javaScriptEnabled of [true, false]) {
         await expect(sentence).toHaveText("Jupiter Forecast settled UP and Polymarket settled DOWN.");
         await expect(sentence).toBeInViewport({ ratio: 1 });
         const caption = page.getByTestId("payout-caption");
-        // The link selects Jupiter UP, so the zero pair is the choice the reader did not make.
-        await expect(caption).toHaveText("The other choice, Jupiter DOWN + Polymarket UP, would both pay $0");
+        // The link selects Jupiter UP, so the zero pair is the choice the reader did not make; the pair is named
+        // above its amount.
+        await expect(caption).toHaveText("The other choice, Jupiter DOWN + Polymarket UP, would both pay:");
+        expect((await caption.boundingBox())!.y).toBeLessThan((await page.getByTestId("combined-payout").locator(".combined-amount").boundingBox())!.y);
         // The first screen keeps a way to another market: the link jumps to the import form below the evidence.
         const another = page.getByTestId("link-guide").getByRole("link", { name: "Compare another market" });
         await expect(another).toHaveAttribute("href", "#import-market");

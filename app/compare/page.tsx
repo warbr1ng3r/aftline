@@ -405,13 +405,13 @@ export default async function ComparePage({ searchParams }: {
       Jupiter Forecast settled {outcomes.jupiter} and Polymarket settled {outcomes.polymarket}.
     </p>
     {different ? <div className="combined-payout" data-testid="combined-payout">
-      <strong className="combined-amount">$0 + $0</strong>
+      {/* The pair is named before its amount, so that the number is not read as the payout of the rows beside it.
+          A shared link with a side knows the reader's choice and says whether the zero pair is that choice. */}
       <p className="payout-caption forecast-note" data-testid="payout-caption">
-        {/* A shared link with a side knows the reader's choice: it says whether the zero pair is that choice. */}
-        {side !== undefined && side !== outcomes.polymarket ? "The other choice, " : side === undefined ? "for " : "for your "}
-        Jupiter {outcomes.polymarket} + Polymarket {outcomes.jupiter},
-        {side !== undefined && side !== outcomes.polymarket ? " would" : " which would"} both pay $0
+        {side !== undefined && side !== outcomes.polymarket ? "The other choice, " : side === outcomes.polymarket ? "Your choice, " : ""}
+        Jupiter {outcomes.polymarket} + Polymarket {outcomes.jupiter}{side !== undefined ? "," : ""} would both pay:
       </p>
+      <strong className="combined-amount">$0 + $0</strong>
     </div> : null}
     {/* What "verified" checked, named in the first words; a narrow screen drops the detail in between. */}
     <p className="strip-note forecast-note" data-testid="verified-gloss">{!different && "The outcomes agree in this window. The price inputs differ. "}
