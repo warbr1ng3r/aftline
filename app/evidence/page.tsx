@@ -8,14 +8,22 @@ export const metadata: Metadata = {
 };
 
 const utcTime = (seconds: number) => new Date(seconds * 1_000).toISOString().slice(11, 16);
+const utcDate = (seconds: number) => new Date(seconds * 1_000).toISOString().slice(0, 10);
 const first = windows[0].opensAt;
 const end = windows[windows.length - 1].opensAt + 900;
-const date = new Date(first * 1_000).toISOString().slice(0, 10);
+const date = utcDate(first);
 const divergent = windows.filter(({ jupiter, polymarket }) => jupiter.outcome !== polymarket.outcome);
 const jupiterUp = divergent.filter(({ jupiter }) => jupiter.outcome === "UP").length;
 const retried = windows.filter(window => window.retried).length;
 const jupiterVenue = "Jupiter · Solana";
 const polymarketVenue = "Polymarket · Polygon";
+
+// Every row repeats the same six link texts. An aria-label replaces the text for assistive technology, and one
+// source for both keeps the visible words first in each name, which then names the venue and the window.
+const journalLink = (text: string, opensAt: number, venue?: string) => ({
+  "aria-label": `${text}, ${venue ? `${venue}, ` : ""}${utcDate(opensAt)} ${utcTime(opensAt)}–${utcTime(opensAt + 900)} UTC`,
+  children: `${text} ↗`,
+});
 
 export default async function BtcSettlementEvidence({ searchParams }: {
   searchParams: Promise<{ view?: string | string[] }>;
@@ -66,20 +74,20 @@ export default async function BtcSettlementEvidence({ searchParams }: {
             <th scope="row" role="rowheader">
               <span className="evidence-time">{utcTime(opensAt)}–{utcTime(opensAt + 900)}</span>
               {different && <span className="evidence-divergence">Outcomes differ</span>}
-              <Link href={`/compare?${recheck}`} prefetch={false}>Recheck ↗</Link>
+              <Link href={`/compare?${recheck}`} prefetch={false} {...journalLink("Recheck", opensAt)} />
             </th>
             <td role="cell">
               <span className="evidence-venue" aria-hidden="true">{jupiterVenue}</span>
               <span className={`outcome outcome-${jupiter.outcome.toLowerCase()}`}>{jupiter.outcome}</span>
-              <a href={`https://explorer.solana.com/tx/${jupiter.openingTransaction}`}>Opening tx ↗</a>
-              <a href={`https://explorer.solana.com/tx/${jupiter.settlementTransaction}`}>Settlement tx ↗</a>
-              <a href={`https://explorer.solana.com/address/${jupiter.market}`}>Market account ↗</a>
+              <a href={`https://explorer.solana.com/tx/${jupiter.openingTransaction}`} {...journalLink("Opening tx", opensAt, "Jupiter Forecast")} />
+              <a href={`https://explorer.solana.com/tx/${jupiter.settlementTransaction}`} {...journalLink("Settlement tx", opensAt, "Jupiter Forecast")} />
+              <a href={`https://explorer.solana.com/address/${jupiter.market}`} {...journalLink("Market account", opensAt, "Jupiter Forecast")} />
             </td>
             <td role="cell">
               <span className="evidence-venue" aria-hidden="true">{polymarketVenue}</span>
               <span className={`outcome outcome-${polymarket.outcome.toLowerCase()}`}>{polymarket.outcome}</span>
-              <a href={`https://polygonscan.com/tx/${polymarket.reportTransaction}`}>Price report tx ↗</a>
-              <a href={`https://polygonscan.com/tx/${polymarket.settlementTransaction}`}>Payout tx ↗</a>
+              <a href={`https://polygonscan.com/tx/${polymarket.reportTransaction}`} {...journalLink("Price report tx", opensAt, "Polymarket")} />
+              <a href={`https://polygonscan.com/tx/${polymarket.settlementTransaction}`} {...journalLink("Payout tx", opensAt, "Polymarket")} />
             </td>
           </tr>;
         })}

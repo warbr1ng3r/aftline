@@ -130,6 +130,22 @@ test.describe("interactive walkthrough replay", () => {
   });
 });
 
+test("writes the three verification steps as one real ordered list", async ({ page }) => {
+  await page.goto("/walkthrough");
+  const section = page.getByRole("region", { name: "How Aftline verifies Jupiter on Solana" });
+  const list = section.locator("ol");
+  await expect(list).toHaveCount(1);
+  // No attribute moves the numbering off its default of 1, 2, 3; the digits themselves come from a list-style.
+  expect(await list.evaluate(element =>
+    ["start", "reversed", "type"].map(name => element.getAttribute(name)))).toEqual([null, null, null]);
+  await expect(list.locator(":scope > li")).toHaveText([
+    "Read the finalized opening and closing transactions and match the Jupiter instructions to the market account.",
+    "Check the successful Chainlink verifier call, the BTC/USD feed, and the time boundary in both reports.",
+    "Recalculate the outcome and check the recorded payout in the finalized market account or the issuer’s settlement event after the account is compacted.",
+  ]);
+  await expect(list.locator("li")).toHaveCount(3);
+});
+
 test("opens the exact two walkthrough receipts by keyboard without JavaScript", async ({ page }) => {
   const jsonPath = "/api/forecast/receipt";
   await page.route(url => url.pathname === jsonPath, route => route.fulfill({ json: { fixture: true } }));

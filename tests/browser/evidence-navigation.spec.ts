@@ -15,6 +15,20 @@ function expectedRecheck({ jupiter, polymarket }: typeof windows[number]) {
   return `/compare?${query}`;
 }
 
+const utcTime = (seconds: number) => new Date(seconds * 1_000).toISOString().slice(11, 16);
+const utcDate = (seconds: number) => new Date(seconds * 1_000).toISOString().slice(0, 10);
+const journalLinks = [
+  { text: "Recheck", venue: undefined },
+  { text: "Opening tx", venue: "Jupiter Forecast" },
+  { text: "Settlement tx", venue: "Jupiter Forecast" },
+  { text: "Market account", venue: "Jupiter Forecast" },
+  { text: "Price report tx", venue: "Polymarket" },
+  { text: "Payout tx", venue: "Polymarket" },
+];
+// Links that belong to no window keep the names they show.
+const pageLinks = ["Aftline", "Compare", "PREDICT", "Audit", "Receipts", "Download journal JSON",
+  "Jupiter DOWN + Polymarket UP", "Jupiter UP + Polymarket DOWN", "All 48 windows", "6 opposite outcomes"];
+
 test("keeps all venue proofs within the journal at 200% browser text size", async ({ browserName, context, page }) => {
   test.skip(browserName !== "chromium", "Uses Chromium's native text-size setting.");
   const cdp = await context.newCDPSession(page);
@@ -110,6 +124,42 @@ test("finds all six opposing outcomes and returns to the full journal by keyboar
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/\/evidence$/);
   await expect(table.getByRole("row")).toHaveCount(49);
+});
+
+test("names the window of every journal link for assistive technology", async ({ page }) => {
+  const table = page.getByRole("table", { name: "Verified BTC settlement windows" });
+  const opposite = windows.filter(window => window.jupiter.outcome !== window.polymarket.outcome);
+  for (const [path, entries] of [["/evidence?view=opposite", opposite], ["/evidence", windows]] as const) {
+    await page.goto(path);
+    await expect(table.getByRole("row")).toHaveCount(entries.length + 1);
+    for (const name of pageLinks) await expect(page.getByRole("link", { name, exact: true })).toHaveCount(1);
+    const names = new Set<string>();
+    for (const [index, entry] of entries.entries()) {
+      const row = table.getByRole("row").nth(index + 1);
+      const date = utcDate(entry.opensAt);
+      const time = `${utcTime(entry.opensAt)}–${utcTime(entry.opensAt + 900)}`;
+      await expect(row.locator(".evidence-time")).toHaveText(time);
+      const links = await row.getByRole("link").all();
+      // One read per link, from the isolated world: evaluateAll() and allTextContents() on a role locator run in the
+      // page's world, which crashes Firefox 157–159 on a page with aria-labelledby (Bugzilla 2090055).
+      const visible = [];
+      for (const link of links) visible.push((await link.textContent())!.trim());
+      const named = [...(await row.ariaSnapshot()).matchAll(/\blink "((?:[^"\\]|\\.)*)"/g)].map(([, name]) => name);
+      expect(named).toHaveLength(6);
+      expect(visible).toEqual(journalLinks.map(({ text }) => `${text} ↗`));
+      for (const [position, name] of named.entries()) {
+        // The arrow is decoration; the words before it are what a sighted reader matches to the name.
+        const label = visible[position].slice(0, -" ↗".length);
+        expect(name.startsWith(label), `${label} of ${time} starts its accessible name`).toBe(true);
+        expect(name, `${label} of ${time} names its row's window`).toContain(`${date} ${time} UTC`);
+      }
+      expect(new Set(named).size, `Link names are distinct in the ${time} row`).toBe(named.length);
+      expect(named).toEqual(journalLinks.map(({ text, venue }) =>
+        [text, venue, `${date} ${time} UTC`].filter(Boolean).join(", ")));
+      for (const name of named) names.add(name);
+    }
+    expect(names.size, `Link names are distinct across ${entries.length} rows`).toBe(6 * entries.length);
+  }
 });
 
 const featuredCases = [
