@@ -35,7 +35,7 @@ function expectedRecheck({ jupiter, polymarket }: Entry) {
 const block = (page: Page) => page.getByRole("region", { name: heading });
 const table = (page: Page) => block(page).getByRole("table", { name: "BTC settlement windows before Jupiter's series paused" });
 const firstJournal = (page: Page) => page.getByRole("table", { name: "Verified BTC settlement windows" });
-const download = (page: Page) => block(page).getByRole("link", { name: "Download journal JSON (December 5) ↗", exact: true });
+const download = (page: Page) => block(page).getByRole("link", { name: "Download journal JSON (December 5)", exact: true });
 
 // Each row shows its window and both outcomes and carries six links: the recheck, Jupiter's two transactions and
 // market account, and Polymarket's two transactions. Texts and attributes are read one locator at a time, which also
@@ -149,7 +149,7 @@ test("keeps the view of the opposite outcomes as it was, without the block and i
   await expect(page.getByRole("heading", { level: 2 })).toHaveText(["$0 payouts on both positions"]);
   // The name of the first journal's download matches the block's as well, so there the block has to be absent.
   await expect(page.getByRole("link", { name: "Download journal JSON" })).toHaveCount(1);
-  await expect(page.getByRole("link", { name: "Download journal JSON (December 5) ↗", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Download journal JSON (December 5)", exact: true })).toHaveCount(0);
 });
 
 test.describe("the block without JavaScript", () => {

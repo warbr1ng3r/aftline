@@ -122,7 +122,7 @@ export default async function BtcSettlementEvidence({ searchParams }: {
       <p><Link href={`/compare?market=${encodeURIComponent(`https://polymarket.com/event/btc-updown-15m-${pauseLast}`)}`} prefetch={false}>
           Open the {utcTime(pauseLast)}–{utcTime(pauseLast + 900)} UTC comparison ↗
         </Link>
-        {" · "}<a href="/api/evidence/btc-windows-2026-12-05" download="aftline-btc-windows-2026-12-05.json">Download journal JSON (December 5) ↗</a>
+        {" · "}<a href="/api/evidence/btc-windows-2026-12-05" download="aftline-btc-windows-2026-12-05.json">Download journal JSON (December 5)</a>
       </p>
       <JournalTable label="BTC settlement windows before Jupiter's series paused" rows={paused} />
     </section>}
