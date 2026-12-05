@@ -10,6 +10,7 @@ import { readSharedReceipt } from "@/lib/forecast-share";
 import { retryMessage } from "@/lib/retry-after";
 import { ReviewError } from "@/lib/review-error";
 import journal from "../evidence/btc-windows.json";
+import { seriesFirstOpensAt, seriesLastOpensAt, seriesWindows } from "../evidence/jupiter-series-pause";
 import { CopyLink } from "../receipts/_components/copy-link";
 import { PositionCheck, type PositionProof, PositionProofForm, PositionProofLink } from "./position-check";
 import { MarketImportForm } from "./market-import-form";
@@ -228,6 +229,9 @@ const time = (seconds: number) => new Date(seconds * 1_000).toISOString().slice(
 // The day as the sentence of a paused series writes it ("December 5"), for the link that stands beside that sentence.
 const day = (seconds: number) => new Date(seconds * 1_000)
   .toLocaleDateString("en-US", { timeZone: "UTC", month: "long", day: "numeric" });
+// The day with its year, for the run of a series that began months before.
+const dayWithYear = (seconds: number) => new Date(seconds * 1_000)
+  .toLocaleDateString("en-US", { timeZone: "UTC", month: "long", day: "numeric", year: "numeric" });
 
 // What each share link contains, in one line that reads the same with and without JavaScript.
 function linkGuide(subject: "receipt" | "proof" | "market", comparison: "none" | "comparison" | "recheck") {
@@ -531,6 +535,18 @@ export default async function ComparePage({ searchParams }: {
         </>}<Link href="/compare">Open verified example ↗</Link>
       </div>}
     </MarketImportForm>
+    {/* Under the alert of a paused series: why there is no comparison, and, for the pause the evidence page records, where
+        the series stopped and a recorded window to follow. The alert's links stay the first thing on the screen. */}
+    {latestOpensAt !== undefined && <div className="notice subtle" data-testid="series-pause-note">
+      <strong>A comparison needs a market from both venues for the same window.</strong>
+      {latestOpensAt === seriesLastOpensAt && <>
+        {` Jupiter Forecast's BTC 15-minute series ran without a gap from ${dayWithYear(seriesFirstOpensAt)} to ` +
+          `${dayWithYear(seriesLastOpensAt)}, ${seriesWindows.toLocaleString("en-US")} windows, and the window named above is ` +
+          `where it stopped. `}
+        <Link prefetch={false} href="/evidence#last-windows-before-the-pause">Where the series stopped ↗</Link>
+        {" · "}<Link prefetch={false} href="/walkthrough">Watch a recorded window from close to verified payouts ↗</Link>
+      </>}
+    </div>}
   </section>;
 
   return <main className="shell terminal compare-shell">

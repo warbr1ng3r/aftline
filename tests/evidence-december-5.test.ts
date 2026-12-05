@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import windows from "../app/evidence/btc-windows.json";
 import paused from "../app/evidence/btc-windows-2026-12-05.json";
-import { accountsReadAt, seriesFirstOpensAt, seriesReadAt, seriesWindows } from "../app/evidence/jupiter-series-pause";
+import { accountsReadAt, seriesFirstOpensAt, seriesLastOpensAt, seriesReadAt, seriesWindows } from "../app/evidence/jupiter-series-pause";
 
 const file = (path: string) => readFileSync(new URL(path, import.meta.url));
 const utcTime = (seconds: number) => new Date(seconds * 1_000).toISOString().slice(11, 16);
@@ -69,7 +69,8 @@ test("the research note states the journal's rows and the minute of the read the
 });
 
 test("the run before the pause runs from its first window to the last window of the journal without a missing one, and the note states it", () => {
-  const last = paused.at(-1)!.opensAt;
+  const last = seriesLastOpensAt;
+  assert.equal(last, paused.at(-1)!.opensAt, "the run stops at the last window of the journal");
   assert.equal(new Date(seriesFirstOpensAt * 1_000).toISOString().slice(0, 19), "2026-07-22T08:30:00", "the run's first window");
   assert.equal((last - seriesFirstOpensAt) / 900 + 1, seriesWindows, "one window every 900 seconds from the first to the last, both counted");
   const readAt = Date.parse(seriesReadAt);

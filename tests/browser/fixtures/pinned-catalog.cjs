@@ -14,17 +14,25 @@ const payout = "0x08a31067eb64de205fefdbae9069c64c1112bf405ec69edf9daf17692d2149
 const polygonHosts = new Set(["polygon.drpc.org", "polygon-bor-rpc.publicnode.com"]);
 const primaryRpcs = new Set(["solana-rpc.publicnode.com", "polygon.drpc.org"]);
 const alternateRpcs = new Set(["api.mainnet-beta.solana.com", "polygon-bor-rpc.publicnode.com"]);
-// The jupiter-gap modes: Jupiter Forecast has published nothing for the requested window, and the clock is one
-// minute after that window opened, on 2026-12-03. The issuer's listing carries the 11:30–11:45 UTC market of that
-// day, which the evidence journal lists, so the page shows that comparison from the journal and finalized records.
-const gapLatest = 1796297400;
-const gapRequested = gapLatest + 1_800;
-const gapMarket = require("../../../app/evidence/btc-windows.json").find(entry => entry.opensAt === gapLatest).jupiter.market;
-// Bytes 8–70 of that market's 676-byte account: the layout version, the opening time and the closing time.
-const gapRow = Buffer.alloc(62);
-gapRow[0] = 1;
-gapRow.writeBigUInt64LE(BigInt(gapLatest), 1);
-gapRow.writeBigUInt64LE(BigInt(gapLatest + 900), 54);
+// The jupiter-gap modes: Jupiter Forecast has published nothing for the requested window, and the clock is one minute after that
+// window opened. The issuer's listing carries the latest market published before it. "jupiter-gap" is on 2026-12-03: the
+// 11:30–11:45 UTC market of that day, which the evidence journal lists, so the page shows that comparison from the journal and
+// finalized records. "jupiter-gap-december-5" is the recorded pause: the market of 06:30–06:45 UTC on 2026-12-05, the last window
+// of the December 5 journal, for which the comparison page adds where the series stopped.
+const gaps = {
+  "jupiter-gap": require("../../../app/evidence/btc-windows.json").find(entry => entry.opensAt === 1796297400),
+  "jupiter-gap-december-5": require("../../../app/evidence/btc-windows-2026-12-05.json").at(-1),
+};
+function gap(mode) {
+  const entry = gaps[mode];
+  const latest = entry.opensAt;
+  // Bytes 8–70 of that market's 676-byte account: the layout version, the opening time and the closing time.
+  const row = Buffer.alloc(62);
+  row[0] = 1;
+  row.writeBigUInt64LE(BigInt(latest), 1);
+  row.writeBigUInt64LE(BigInt(latest + 900), 54);
+  return { latest, requested: latest + 1_800, market: entry.jupiter.market, row };
+}
 // Finalized reporter response for the recorded 04:30–04:45 UTC condition.
 const reporterWindow = [
   "0x4254435f5553445f545741505f36300000000000000000000000000000000000",
@@ -118,8 +126,9 @@ async function capturedProofReply(mode, url, options) {
 }
 
 // No exact search, from either index, lists a market; the listings of what the issuer published last are recorded in
-// <mode file>.listing and, by "jupiter-gap" alone, the open one carries the earlier market. A Polymarket link of any
-// window has a valid listing, so that Jupiter's missing market is the error shown. Everything else goes to the chain.
+// <mode file>.listing and, by "jupiter-gap" and "jupiter-gap-december-5" alone, the open one carries the earlier market. A
+// Polymarket link of any window has a valid listing, so that Jupiter's missing market is the error shown. Everything else
+// goes to the chain.
 function jupiterGapReply(mode, url, options) {
   const { hostname, pathname } = url;
   if (hostname === "lite-api.jup.ag") return Response.json({ data: [] });
@@ -142,14 +151,15 @@ function jupiterGapReply(mode, url, options) {
   if (filters.some(filter => filter.memcmp?.offset === 9)) return Response.json({ jsonrpc: "2.0", id, result: [] });
   if (params[1].dataSlice.offset !== 8) return undefined;
   appendFileSync(`${modeFile}.listing`, `${filters[0].dataSize}\n`);
-  return Response.json({ jsonrpc: "2.0", id, result: filters[0].dataSize === 676 && mode === "jupiter-gap"
-    ? [{ pubkey: gapMarket, account: { data: [gapRow.toString("base64"), "base64"] } }] : [] });
+  const listed = mode === "jupiter-gap" || mode === "jupiter-gap-december-5";
+  return Response.json({ jsonrpc: "2.0", id, result: filters[0].dataSize === 676 && listed
+    ? [{ pubkey: gap(mode).market, account: { data: [gap(mode).row.toString("base64"), "base64"] } }] : [] });
 }
 
 let crossedClose = false;
 Date.now = () => {
   const mode = readMode();
-  if (mode.startsWith("jupiter-gap")) return (gapRequested + 60) * 1_000;
+  if (mode.startsWith("jupiter-gap")) return (gap(gaps[mode] ? mode : "jupiter-gap").requested + 60) * 1_000;
   if (mode === "captured-proof-manual-live") return (captured.receipt.window.closesAt - 1) * 1_000;
   if (mode === "closing-during-import" || mode.startsWith("reporter-")) {
     return (closesAt + (crossedClose ? 1 : -1)) * 1_000;

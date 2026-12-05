@@ -8,3 +8,6 @@ export const accountsReadAt = "2026-12-05T12:05:46Z";
 export const seriesReadAt = "2026-12-05T13:50:55Z";
 export const seriesFirstOpensAt = 1_784_709_000;
 export const seriesWindows = 13_049;
+// The window where the run stopped: the last window of the December 5 journal. While it is still the latest market the issuer
+// has published, a window without a market belongs to this pause, and the comparison page says so under its alert.
+export const seriesLastOpensAt = 1_796_452_200;
