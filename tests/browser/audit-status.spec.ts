@@ -132,6 +132,11 @@ test("keeps audit results independent and lets readers recheck only when evidenc
     const openReceipt = page.getByRole("button", { name: "Open receipt", exact: true });
     const nativeLookup = async (value: string) => {
       await field.fill(value);
+      // A few milliseconds after a navigation to "#open-receipt" the browser may still move the focus once, to the
+      // body. A key pressed on the button before that reaches the body and submits nothing. Wait for the page to
+      // render first (the stability check spans two frames), then give the button the focus.
+      await openReceipt.scrollIntoViewIfNeeded();
+      await openReceipt.focus();
       const submitted = page.waitForResponse(response => {
         const requested = new URL(response.url());
         return requested.pathname === "/receipts" && requested.searchParams.get("transaction") === value;
