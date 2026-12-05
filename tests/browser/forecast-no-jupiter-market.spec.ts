@@ -17,7 +17,7 @@ const polymarket = (opensAt: number) => `https://polymarket.com/event/btc-updown
 const sentence = "Jupiter Forecast has published no BTC 15-minute market since the window that opened at " +
   "11:30 UTC on December 3 (checked at 12:01 UTC).";
 const old = "Jupiter Forecast has no finalized BTC 15-minute market for this window yet.";
-const comparison = "Open the 11:30–11:45 UTC comparison ↗";
+const comparison = "Open the latest comparison, 11:30–11:45 UTC on December 3 ↗";
 const comparisonPath = `/compare?market=${encodeURIComponent(polymarket(latest))}`;
 expect(windows.some(window => window.opensAt === latest)).toBe(true);
 
@@ -121,7 +121,7 @@ test("keeps the old sentence when the issuer's listings carry no valid market", 
   const { base, mode, listings } = pinnedServer;
   const alert = await openMissingWindow(page, base, mode, { listed: false });
   await expect(alert).toHaveText(`${old} Retry market import · Open verified example ↗`);
-  await expect(alert.getByRole("link", { name: /UTC comparison/ })).toHaveCount(0);
+  await expect(alert.getByRole("link", { name: /latest comparison/ })).toHaveCount(0);
   // The open listing, then the walk over eight slices of the compacted accounts, none of which lists anything here.
   expect((await readFile(listings, "utf8")).trim().split("\n")).toEqual(["676", ...Array<string>(8).fill("35")]);
 });

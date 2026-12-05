@@ -225,6 +225,9 @@ function pinVerifiedReceipt(jupiter: Evidence, polymarket: Evidence) {
 }
 
 const time = (seconds: number) => new Date(seconds * 1_000).toISOString().slice(11, 16);
+// The day as the sentence of a paused series writes it ("December 5"), for the link that stands beside that sentence.
+const day = (seconds: number) => new Date(seconds * 1_000)
+  .toLocaleDateString("en-US", { timeZone: "UTC", month: "long", day: "numeric" });
 
 // What each share link contains, in one line that reads the same with and without JavaScript.
 function linkGuide(subject: "receipt" | "proof" | "market", comparison: "none" | "comparison" | "recheck") {
@@ -517,13 +520,15 @@ export default async function ComparePage({ searchParams }: {
   const importSection = <section id="import-market" className="panel terminal-import" aria-label="Import a market pair">
     <MarketImportForm link={link} hasComparison={Boolean(scope)} comparisonAbove={resultFirst}>
       {error && <div className="notice error" role="alert">
-        {retryMessage(error, importRetryAfter)}{" "}{canRetry && <>
+        {retryMessage(error, importRetryAfter)}{" "}
+        {latestOpensAt !== undefined && <>
+          <Link prefetch={false} href={shareUrl(canonicalImportUrl({ opensAt: latestOpensAt }))}>
+            Open the latest comparison, {time(latestOpensAt)}–{time(latestOpensAt + 900)} UTC on {day(latestOpensAt)} ↗</Link>{" · "}
+        </>}{canRetry && <>
           <RetryImport href={retryImportAction} retryAfter={importRetryAfter} />{" · "}
         </>}{receiptRecoveryMarket && <>
           <PositionProofLink href={shareUrl(receiptRecoveryMarket)}>Open this market ↗</PositionProofLink>{" · "}
         </>}<Link href="/compare">Open verified example ↗</Link>
-        {latestOpensAt !== undefined && <>{" · "}<Link prefetch={false} href={shareUrl(canonicalImportUrl({ opensAt: latestOpensAt }))}>
-          Open the {time(latestOpensAt)}–{time(latestOpensAt + 900)} UTC comparison ↗</Link></>}
       </div>}
     </MarketImportForm>
   </section>;
