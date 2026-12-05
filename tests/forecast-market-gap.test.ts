@@ -238,6 +238,20 @@ test("keeps the old sentence while only the requested window has no compacted ma
   assert.deepEqual(net.requests, [...search, "published listing", slice(first)]);
 });
 
+test("finds nothing valid in the open listing among other series, other layouts and other times", async t => {
+  const net = network(t, { now: checked, published: listed(
+    fiveMinutes(stray, latest),                                    // the BTC 5-minute series on a quarter hour
+    open(before, { opens: latest, closes: latest + 60 }),          // a minute market on a quarter hour
+    open(last, { version: 2, opens: latest }),                     // another layout version
+    open(market, { opens: latest, closes: latest + 800 }),         // not a 15-minute window
+    open(other, { opens: latest + 60 }),                           // not on a quarter hour
+    open(third, { opens: checked + 900 }),                         // after now
+    shortRow(stray, 8),                                            // a slice shorter than the layout
+  ) });
+  await assert.rejects(start(linkFor(opensAt)).importing, { status: 503, ...noFinding });
+  assert.deepEqual(net.requests, [...search, "published listing", ...slicesRead(first, 8)], "no valid open market, then eight slices without one");
+});
+
 test("names the newest compacted market, in the slice of the check or in a later one", async t => {
   // What the chain held at 10:06 UTC on 2026-12-05: the slice of the check carries three rows of the BTC 5-minute
   // series and no quarter hour; the slice before it carries the 40 quarter hours of 2026-12-04 up to 09:45 UTC.
