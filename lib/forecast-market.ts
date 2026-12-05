@@ -344,6 +344,20 @@ async function catalogCandidates(opensAt: number, upcoming: boolean, signal?: Ab
     typeof market.marketPda === "string" && isAddress(market.marketPda) ? [market.marketPda] : []);
 }
 
+// What the issuer published last, for a window that has none, is read at most once per process in thirty seconds:
+// the public index refuses a burst of identical reads, and every load of such a window repeats this lookup otherwise.
+// Only a completed read is kept, a finding or a completed "nothing", with the time of that read; one that failed or
+// was cut is not, so the next load reads again at once, and callers that arrive while a read runs share it. So for at
+// most thirty seconds after Jupiter publishes a new market, a window that has none may still be told the previous
+// "since" window; a window that has a market is found by the exact search, whatever is kept here. Kept on globalThis,
+// like the in-flight account reads above, so that bundles loaded separately in one process share it.
+const publishedMemoMs = 30_000;
+type Published = { at: number; latest: number | undefined };
+const globalPublished = globalThis as typeof globalThis & {
+  aftlinePublishedJupiterMarkets?: { kept?: Published; reading?: Promise<Published> };
+};
+const publishedMarkets = globalPublished.aftlinePublishedJupiterMarkets ??= {};
+
 async function findJupiterMarket(opensAt: number): Promise<ForecastPair["jupiter"]> {
   const time = Buffer.alloc(8);
   time.writeBigUInt64LE(BigInt(opensAt));
@@ -460,7 +474,8 @@ async function findJupiterMarket(opensAt: number): Promise<ForecastPair["jupiter
   const publishedBudgetMs = 3_000;
   const publishedWalkMs = 5_000;
   const publishedSlices = 8;
-  async function latestPublishedOpensAt(at: number): Promise<number | undefined> {
+  // One read of the listings; it fails when one of its reads fails or is cut off.
+  async function readPublishedOpensAt(at: number): Promise<number | undefined> {
     // The valid opening times among the accounts of one read: the open accounts of the feed, or the compacted accounts
     // of one slice of the opening time.
     const times = async (compacted: boolean, slice: number | undefined, signal?: AbortSignal) => {
@@ -484,35 +499,48 @@ async function findJupiterMarket(opensAt: number): Promise<ForecastPair["jupiter
           ? [time] : [];
       });
     };
+    const open = await withinBudget(publishedBudgetMs, signal => times(false, undefined, signal));
+    const latestOpen = open.length ? Math.max(...open) : undefined;
+    if (latestOpen !== undefined && at - latestOpen <= 86_400) return latestOpen;
+    // One budget for the whole walk, so no page waits eight times a single read's budget.
+    const latestClosed = await withinBudget(publishedWalkMs, async signal => {
+      for (let slice = at >> 16, read = 0; read < publishedSlices; read++, slice--) {
+        const closed = await times(true, slice, signal);
+        if (closed.length) return Math.max(...closed);
+      }
+      return undefined;
+    });
+    return latestClosed === undefined ? undefined : Math.max(latestOpen ?? 0, latestClosed);
+  }
+  // The result kept from the last thirty seconds, or else one read that every caller arriving meanwhile shares.
+  async function latestPublishedOpensAt(at: number): Promise<Published | undefined> {
+    if (publishedMarkets.kept && Date.now() - publishedMarkets.kept.at < publishedMemoMs) return publishedMarkets.kept;
+    if (!publishedMarkets.reading) {
+      const readAt = Date.now();
+      publishedMarkets.reading = readPublishedOpensAt(at)
+        .then(latest => (publishedMarkets.kept = { at: readAt, latest }))
+        .finally(() => { publishedMarkets.reading = undefined; });
+    }
     try {
-      const open = await withinBudget(publishedBudgetMs, signal => times(false, undefined, signal));
-      const latestOpen = open.length ? Math.max(...open) : undefined;
-      if (latestOpen !== undefined && at - latestOpen <= 86_400) return latestOpen;
-      // One budget for the whole walk, so no page waits eight times a single read's budget.
-      const latestClosed = await withinBudget(publishedWalkMs, async signal => {
-        for (let slice = at >> 16, read = 0; read < publishedSlices; read++, slice--) {
-          const closed = await times(true, slice, signal);
-          if (closed.length) return Math.max(...closed);
-        }
-        return undefined;
-      });
-      return latestClosed === undefined ? undefined : Math.max(latestOpen ?? 0, latestClosed);
+      return await publishedMarkets.reading;
     } catch {
       return undefined;
     }
   }
   const checkedAt = Math.floor(Date.now() / 1_000);
-  const latest = checkedAt < opensAt ? undefined : await latestPublishedOpensAt(checkedAt);
+  const published = checkedAt < opensAt ? undefined : await latestPublishedOpensAt(checkedAt);
   // A market can arrive a little after its window opens, and one window without a market is no pause yet: the
   // requested window and the one before it must both have none. A later market means the series publishes again.
-  if (latest === undefined || latest > opensAt - 1_800) {
+  if (published === undefined || published.latest === undefined || published.latest > opensAt - 1_800) {
     throw new ReviewError(missingMarketStatus(opensAt), "Jupiter Forecast has no finalized BTC 15-minute market for this window yet.");
   }
+  const latest = published.latest;
   const clock = (seconds: number) => new Date(seconds * 1_000).toISOString().slice(11, 16);
   const day = (seconds: number) => new Date(seconds * 1_000)
     .toLocaleDateString("en-US", { timeZone: "UTC", month: "long", day: "numeric" });
+  // The check is the read that produced the finding, never a later moment.
   throw new ReviewError(missingMarketStatus(opensAt), `Jupiter Forecast has published no BTC 15-minute market since the ` +
-    `window that opened at ${clock(latest)} UTC on ${day(latest)} (checked at ${clock(Math.floor(Date.now() / 1_000))} UTC).`,
+    `window that opened at ${clock(latest)} UTC on ${day(latest)} (checked at ${clock(Math.floor(published.at / 1_000))} UTC).`,
   undefined, latest);
 }
 

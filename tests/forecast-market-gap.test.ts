@@ -98,7 +98,18 @@ type Script = {
   accounts?: Record<string, Answer>;
 };
 
+// The lookup keeps what the issuer published last for thirty seconds per process; a test's network starts without it.
+const publishedMarkets = (globalThis as typeof globalThis & {
+  aftlinePublishedJupiterMarkets?: { kept?: unknown; reading?: unknown };
+}).aftlinePublishedJupiterMarkets!;
+const forget = () => { publishedMarkets.kept = undefined; publishedMarkets.reading = undefined; };
+const reads = (net: { requests: string[] }, label: string) => net.requests.filter(request => request === label).length;
+const sliceReads = (net: { requests: string[] }) => net.requests.filter(request => request.startsWith("slice ") && !request.endsWith(" aborted")).length;
+// A later lookup moves the clock: `script.now` is what Date.now answers, in seconds.
+const later = (script: Script, seconds: number) => { script.now += seconds; };
+
 function network(t: TestContext, script: Script) {
+  forget();
   const requests: string[] = [];
   const index: { label: string; host: string; params: unknown }[] = [];
   const signals = new Map<string, AbortSignal | undefined>();
@@ -379,6 +390,99 @@ test("cuts a later slice read off at the end of the same budget", async t => {
   assert.deepEqual(net.requests, [...search, "published listing", slice(first), slice(first - 1), `${slice(first - 1)} aborted`]);
   assert.equal(net.budgets(), 4);
   assert.equal(net.armed.size, 0);
+});
+
+// The public index refuses a burst of identical reads, so a completed lookup is kept for thirty seconds per process.
+// The first read below runs at 07:46:50; the lookups that follow move the clock through the next minute.
+const readAt = opensAt + 110;
+
+test("keeps a completed lookup for thirty seconds and names the minute of the read that produced the finding", async t => {
+  const script: Script = { now: readAt, published: listed(quarter(last, latest)) };
+  const net = network(t, script);
+  await assert.rejects(start(linkFor(opensAt)).importing, finding(503, latest, since("06:30", "December 5", "07:46")));
+  later(script, 20);
+  await assert.rejects(start(linkFor(opensAt)).importing, finding(503, latest, since("06:30", "December 5", "07:46")));
+  assert.equal(reads(net, "published listing"), 1, "a lookup twenty seconds later reads nothing and keeps the read's minute");
+  later(script, 10);
+  await assert.rejects(start(linkFor(opensAt)).importing, finding(503, latest, since("06:30", "December 5", "07:47")));
+  assert.equal(reads(net, "published listing"), 2, "thirty seconds after the read, the lookup reads again");
+});
+
+test("keeps a completed nothing for thirty seconds as well", async t => {
+  const script: Script = { now: checked, published: listed(fiveMinutes(stray, latest)) };
+  const net = network(t, script);
+  await assert.rejects(start(linkFor(opensAt)).importing, { status: 503, ...noFinding });
+  assert.equal(sliceReads(net), 8);
+  later(script, 29);
+  await assert.rejects(start(linkFor(opensAt)).importing, { status: 503, ...noFinding });
+  assert.equal(sliceReads(net), 8, "no slice is read again within thirty seconds");
+  later(script, 1);
+  await assert.rejects(start(linkFor(opensAt)).importing, { status: 503, ...noFinding });
+  assert.equal(sliceReads(net), 16, "the walk runs again thirty seconds after the read");
+});
+
+test("does not keep a read that failed or was cut off, so that the next lookup reads at once", async t => {
+  await t.test("the open listing refused", async t => {
+    const script: Script = { now: checked, published: failure(429, "10") };
+    const net = network(t, script);
+    await assert.rejects(start(linkFor(opensAt)).importing, { status: 503, ...noFinding });
+    later(script, 1);
+    script.published = listed(quarter(last, latest));
+    await assert.rejects(start(linkFor(opensAt)).importing, finding(503, latest, since("06:30", "December 5", "07:46")));
+    assert.equal(reads(net, "published listing"), 2);
+  });
+
+  await t.test("a slice refused", async t => {
+    const script: Script = { now: checked, published: listed(fiveMinutes(stray, latest)), slices: { [first]: failure(503) } };
+    const net = network(t, script);
+    await assert.rejects(start(linkFor(opensAt)).importing, { status: 503, ...noFinding });
+    later(script, 1);
+    script.slices = { [first]: listed(compactedRow(last, latest)) };
+    await assert.rejects(start(linkFor(opensAt)).importing, finding(503, latest, since("06:30", "December 5", "07:46")));
+    assert.equal(reads(net, slice(first)), 2);
+  });
+
+  await t.test("the open listing cut off at its budget, the same second", async t => {
+    const script: Script = { now: checked, published: silent };
+    const net = network(t, script);
+    const lookup = start(linkFor(opensAt));
+    await net.advance(3_000);
+    await assert.rejects(lookup.importing, { status: 503, ...noFinding });
+    assert.equal(reads(net, "published listing"), 1);
+    script.published = listed(quarter(last, latest));
+    await assert.rejects(start(linkFor(opensAt)).importing, finding(503, latest, since("06:30", "December 5", "07:46")));
+    assert.equal(reads(net, "published listing"), 2);
+  });
+});
+
+test("shares one running read between lookups that arrive while it runs", async t => {
+  const script: Script = { now: checked };
+  const net = network(t, script);
+  // The listing answers 200 ms after its request.
+  script.published = net.after(200, id => json({ jsonrpc: "2.0", id, result: [quarter(last, latest)] }));
+  const lookups = [start(linkFor(opensAt)), start(linkFor(opensAt))];
+  await net.advance(0);
+  assert.equal(reads(net, "published listing"), 1, "one read of the listing reaches the index while both lookups wait");
+  assert.ok(publishedMarkets.reading instanceof Promise, "the read is the lookup's shared one");
+  await net.advance(200);
+  await Promise.all(lookups.map(lookup => assert.rejects(lookup.importing, finding(503, latest, since("06:30", "December 5", "07:46")))));
+  assert.equal(publishedMarkets.reading, undefined, "nothing is left running");
+  assert.equal(reads(net, "published listing"), 1);
+});
+
+test("finds a window that has a market by its search, whatever the lookup kept", async t => {
+  const script: Script = { now: checked, published: listed(quarter(last, latest)) };
+  const net = network(t, script);
+  await assert.rejects(start(linkFor(opensAt)).importing, finding(503, latest, since("06:30", "December 5", "07:46")));
+  // Ten seconds later the window's own market is published: the search finds it and the kept lookup is not consulted.
+  later(script, 10);
+  script.exact = { "primary exact": indexed(market) };
+  script.accounts = { [market]: account(opensAt) };
+  assert.deepEqual(await start(linkFor(opensAt)).importing, {
+    opensAt, closesAt: opensAt + 900, jupiter: { market }, polymarket: { condition, slug: `btc-updown-15m-${opensAt}` },
+  });
+  assert.deepEqual(net.requests.slice(-3), ["primary exact", "Polymarket", "account market"]);
+  assert.equal(reads(net, "published listing"), 1);
 });
 
 test("reads nothing for a window that has not opened", async t => {

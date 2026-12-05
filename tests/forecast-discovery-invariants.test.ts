@@ -95,7 +95,14 @@ const shorten = (data: Buffer, value: Value) => {
 // Consecutive reads of one account answer in turn; the last reply repeats.
 const again = (...replies: Reply[]): Reply => id => (replies.length > 1 ? replies.shift() ?? replies[0] : replies[0])(id);
 
+// The lookup keeps what it read of the issuer's listings for thirty seconds per process; a test starts without it.
+const publishedMarkets = (globalThis as typeof globalThis & {
+  aftlinePublishedJupiterMarkets?: { kept?: unknown; reading?: unknown };
+}).aftlinePublishedJupiterMarkets!;
+const forgetPublished = () => { publishedMarkets.kept = undefined; publishedMarkets.reading = undefined; };
+
 function setup(t: TestContext, now: number): World {
+  forgetPublished();
   const world: World = { now, sources: {}, accounts: {}, reads: [], requests: [], catalogs: [], faults: [] };
   t.mock.method(Date, "now", () => world.now);
   t.mock.method(globalThis, "fetch", async (input: unknown, init?: RequestInit) => {
@@ -437,6 +444,7 @@ test("reports a missing market only after every source answered, using the sourc
     [1_200, [...closed, ...published], 404],
   ] as const) {
     world.now = (opensAt + offset) * 1_000;
+    forgetPublished();
     await t.test(`opensAt ${offset < 0 ? "-" : "+"}${Math.abs(offset)}`, () => check(world, [...reads],
       { error: { status, message: missing, retryAfter: undefined } }));
   }
