@@ -91,15 +91,15 @@ test("shares verified transactions outside the journal when indexes and historic
     const foreign = new URL(shared.href);
     const foreignSettlement = "2ocDJbT2cEWkTUPHEtk5pdguY6yPF3zM3mHXeXXKBMg7uxuyEiaQuBFA47fvbHcXFAaxR9b3aaE9TjZNPrExtj2R";
     foreign.searchParams.set("receipt", [hashes[0], foreignSettlement, hashes[2], hashes[3]].join(","));
+    // The market's account is compacted, so a shared receipt with a foreign settlement proves nothing: the page
+    // names the transaction, shows no result and offers no share control.
     await recipient.goto(foreign.href);
     const jupiter = recipient.getByRole("region", { name: "Jupiter Forecast" });
-    await expect(jupiter.getByRole("alert")).toContainText("This transaction belongs to a different Jupiter Forecast market.");
+    await expect(recipient.getByRole("region", { name: "Import a market pair" }).getByRole("alert"))
+      .toContainText("This transaction belongs to a different Jupiter Forecast market.");
+    await expect(strip).toHaveCount(0);
     await expect(recipient.getByText(/of your 2 positions pay out/)).toHaveCount(0);
-    await expect(strip.getByRole("button", { name: "Copy receipt link" })).toHaveCount(0);
-    await strip.getByRole("button", { name: "Copy market link" }).click();
-    await expect(strip.getByRole("button", { name: "Link copied" })).toBeVisible();
-    const rejectedMarket = new URL(await recipient.evaluate(() => navigator.clipboard.readText()));
-    expect(rejectedMarket.href).toBe(pendingMarket.href);
+    await expect(recipient.getByRole("button", { name: /Copy (receipt|market) link/ })).toHaveCount(0);
     expect(await recipient.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 
     const manual = new URL(clean.href);

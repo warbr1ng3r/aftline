@@ -1,6 +1,7 @@
 const { appendFileSync, existsSync, readFileSync, writeFileSync } = require("node:fs");
 const { setTimeout: delay } = require("node:timers/promises");
 const captured = require("../../fixtures/forecast-receipt-concurrency.json");
+const compactedMarket = require("../../fixtures/jupiter-compacted-market.json");
 
 const modeFile = process.env.AFTLINE_TEST_PINNED_CATALOG_MODE_FILE;
 const checkout = globalThis.fetch;
@@ -151,7 +152,16 @@ globalThis.fetch = async (input, options) => {
     return new Response(null, { status: 503 });
   }
   if (hostname === "data-api.polymarket.com") return new Response(null, { status: 503 });
-  if (!polygonHosts.has(hostname)) return checkout(input, options);
+  if (!polygonHosts.has(hostname)) {
+    // The market of the plain modes closed on 2026-12-04 at 04:45 UTC and its account was compacted about a day
+    // later. That live change altered the suite's result once, so every plain mode reads the recorded account.
+    const call = String(options?.body ?? "");
+    const request = call.startsWith("{") ? JSON.parse(call) : undefined;
+    if (request?.method === "getAccountInfo" && request.params?.[0] === compactedMarket.market) {
+      return Response.json({ jsonrpc: "2.0", id: request.id, result: compactedMarket.result });
+    }
+    return checkout(input, options);
+  }
   const { id, method, params } = JSON.parse(String(options?.body));
   if (mode.startsWith("reporter-") && !crossedClose) {
     appendFileSync(`${modeFile}.before-close-rpc`, `${hostname} ${method}\n`);

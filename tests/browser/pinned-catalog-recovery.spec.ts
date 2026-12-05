@@ -844,10 +844,12 @@ test("verifies a closed pinned settlement after the catalog removes its listing"
   await expect(page.getByText("This transaction belongs to a different Polymarket condition.")).toBeVisible();
   await expect(window).toHaveCount(0);
 
+  // The market's account is compacted, so a shared receipt with a foreign settlement proves nothing: the page
+  // names the transaction and shows no result and no share control.
   await page.goto(link({ market, receipt: [opening, foreignClosing, report, payout].join(",") }));
   await expect(page.getByText("This transaction belongs to a different Jupiter Forecast market.")).toBeVisible();
-  await expect(window).toContainText("Proof rejected");
-  await expect(page.getByRole("button", { name: "Copy receipt link" })).toHaveCount(0);
+  await expect(window).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /Copy (receipt|market) link/ })).toHaveCount(0);
 
   await writeFile(mode, "missing-before-close");
   await page.goto(link({ market, receipt }));

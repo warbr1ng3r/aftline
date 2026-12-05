@@ -1,0 +1,22 @@
+{
+  "market": "7VcbRw6Mcovd5vMsK1NChu2jeDXqX125uMQGe5u1TwY8",
+  "capturedAt": "2026-12-05T05:17:56Z",
+  "source": "solana-rpc.publicnode.com getAccountInfo, commitment finalized, encoding base64",
+  "result": {
+    "context": {
+      "apiVersion": "4.5.0-rc.1",
+      "slot": 477656275
+    },
+    "value": {
+      "data": [
+        "Yxkz/qG0lJMByEESawAAAACaUXgcAAAAAPyWE2sAAAAA//0=",
+        "base64"
+      ],
+      "executable": false,
+      "lamports": 828040,
+      "owner": "2sVcg2dBSUzXkmdZ8M5cp1LbnzDrWJmr6hktkHwB8nY3",
+      "rentEpoch": 18446744073709552000,
+      "space": 35
+    }
+  }
+}
