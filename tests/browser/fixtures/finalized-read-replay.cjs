@@ -1,16 +1,22 @@
-// The default e2e server reads live public RPCs, and a public endpoint answers a burst of identical reads with
-// HTTP 429. A finalized transaction or receipt and a finalized account cannot change, so one server process reads
-// each of them once and answers identical repeats from the recorded successful response. The first read still goes
-// to the network, so the suite keeps running against real chain data. Nothing else is recorded: catalogues, index
-// and block-number reads, lower commitments, missing results, HTTP errors and JSON-RPC errors always go to the
-// network. Set AFTLINE_E2E_RPC_COUNT_FILE to write the calls per host and method to that file.
-const { writeFileSync } = require("node:fs");
+// The browser suite reads live public RPCs, and a public endpoint answers a burst of identical reads with HTTP 429.
+// A finalized transaction or receipt and a finalized account cannot change, so identical reads are answered from the
+// first successful reply: always inside one server process, and across every server of one run when
+// AFTLINE_E2E_RPC_REPLAY_DIR names a directory they share. The first read still goes to the network, so the suite keeps
+// running against real chain data. Nothing else is recorded: catalogues, index and block-number reads, lower
+// commitments, missing results, HTTP errors and JSON-RPC errors always go to the network. Set AFTLINE_E2E_RPC_COUNT_DIR
+// to write the calls per host and JSON-RPC method of each server process there, one file per process.
+const { createHash } = require("node:crypto");
+const { mkdirSync, readFileSync, renameSync, writeFileSync } = require("node:fs");
+const { join } = require("node:path");
 
-const countFile = process.env.AFTLINE_E2E_RPC_COUNT_FILE;
+const cacheDir = process.env.AFTLINE_E2E_RPC_REPLAY_DIR;
+const countDir = process.env.AFTLINE_E2E_RPC_COUNT_DIR;
 const fromNetwork = globalThis.fetch;
 const recorded = new Map();  // read → { text, contentType, id: [start, end) }
 const inFlight = new Map();  // read → Promise<record | undefined>
 const counts = new Map();    // "host method" → { total, distinct, replayed, shared, live, reads }
+if (cacheDir) mkdirSync(cacheDir, { recursive: true });
+if (countDir) mkdirSync(countDir, { recursive: true });
 
 // The Solana client numbers every request, so ids never repeat and stay out of the key.
 function describe(input, options) {
@@ -36,7 +42,7 @@ function tally(call, outcome) {
   row[outcome]++;
   row.reads.add(call.key);
   row.distinct = row.reads.size;
-  if (countFile) writeFileSync(countFile, `${JSON.stringify(Object.fromEntries(
+  if (countDir) writeFileSync(join(countDir, `${process.pid}.json`), `${JSON.stringify(Object.fromEntries(
     [...counts].sort(([a], [b]) => a.localeCompare(b)).map(([name, { reads, ...count }]) => [name, count])), null, 2)}\n`);
 }
 
@@ -66,19 +72,52 @@ function idRange(text) {
   return undefined;
 }
 
+// Only a successful read of something that exists is an answer worth keeping.
+function accept(text, contentType) {
+  try {
+    const { result, error } = JSON.parse(text);
+    const id = idRange(text);
+    if (result !== undefined && result !== null && !error && id) return { text, contentType, id };
+  } catch { /* A reply that cannot be read is not an answer. */ }
+  return undefined;
+}
+
+const entry = key => join(cacheDir, `${createHash("sha256").update(key).digest("hex")}.json`);
+
+// Another server of the same run may already hold the answer. A missing, partial or unreadable entry is no answer.
+function recall(key) {
+  const record = recorded.get(key);
+  if (record || cacheDir === undefined) return record;
+  try {
+    const saved = JSON.parse(readFileSync(entry(key), "utf8"));
+    const shared = accept(saved.text, saved.contentType);
+    if (shared) recorded.set(key, shared);
+    return shared;
+  } catch { return undefined; }
+}
+
+// The entry appears under its final name only once it is complete; a crash leaves a temp file that nobody reads.
+function share(key, record) {
+  if (cacheDir === undefined) return;
+  const temporary = `${entry(key)}.${process.pid}.tmp`;
+  try {
+    writeFileSync(temporary, JSON.stringify({ text: record.text, contentType: record.contentType }));
+    renameSync(temporary, entry(key));
+  } catch { /* Without the shared directory, each server still replays inside its own process. */ }
+}
+
 async function capture(key, response) {
   try {
     const copy = response.clone();  // Before the caller reads the original.
     const text = await copy.text();
-    const { result, error } = JSON.parse(text);
-    const id = idRange(text);
-    if (copy.status === 200 && result !== undefined && result !== null && !error && id) {
-      const record = { text, contentType: copy.headers.get("content-type"), id };
+    if (copy.status !== 200) return undefined;
+    const record = accept(text, copy.headers.get("content-type"));
+    if (record) {
       recorded.set(key, record);
-      return record;
+      share(key, record);
     }
-  } catch { /* A reply that cannot be read is not recorded. */ }
-  return undefined;
+    return record;
+  } catch { return undefined; }
 }
 
 function answer(record, id) {
@@ -93,7 +132,7 @@ const aborted = signal => new Promise((_, reject) =>
 globalThis.fetch = async function finalizedOnce(input, options) {
   const call = describe(input, options);
   if (!call) return fromNetwork(input, options);
-  const record = call.immutable && !options?.signal?.aborted ? recorded.get(call.key) : undefined;
+  const record = call.immutable && !options?.signal?.aborted ? recall(call.key) : undefined;
   if (record) {
     tally(call, "replayed");
     return answer(record, call.id);

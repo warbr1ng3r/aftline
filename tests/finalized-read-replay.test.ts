@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { once } from "node:events";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
@@ -8,16 +10,21 @@ import { fileURLToPath } from "node:url";
 
 const preload = fileURLToPath(new URL("../tests/browser/fixtures/finalized-read-replay.cjs", import.meta.url));
 
+type Scenario = "replay" | "unrecorded" | "shared" | "first" | "second" | "third";
 type Reply = { id: string | number; status: number; retryAfter: string | null; text: string };
-type Outcome = Record<string, Reply | Reply[]>;
-type Counts = Record<string, { total: number; distinct: number; replayed: number; shared: number; live: number }>;
+type Outcome = Record<string, Reply | Reply[] | string[]>;
+type Count = { total: number; distinct: number; replayed: number; shared: number; live: number };
+type Run = { hits: Record<string, number>; outcome: Outcome; entries: string[]; counts: Record<string, Count> };
 
-// Runs in a child process that loads the preload the way the default e2e server does. The local RPC answers from
-// the first parameter of each read, so every case has its own server-side behaviour. Solana reads carry string ids
-// and put the id last, Polygon reads carry numeric ids and put it first, like the public endpoints do.
+// Runs in a child process that loads the preload the way every server of a run does. The local RPC answers from the
+// first parameter of each read, so every case has its own server-side behaviour. Solana reads carry string ids and
+// put the id last, Polygon reads carry numeric ids and put it first, like the public endpoints do.
 const child = String.raw`
 const http = require("node:http");
-const { readFileSync } = require("node:fs");
+const { readFileSync, readdirSync } = require("node:fs");
+const { join } = require("node:path");
+const replayDir = process.env.AFTLINE_E2E_RPC_REPLAY_DIR;
+const entries = () => replayDir ? readdirSync(replayDir).sort() : [];
 const hits = new Map();
 const server = http.createServer((request, response) => {
   let body = "";
@@ -56,6 +63,7 @@ const post = async (method, params, provider = "primary") => {
 const settled = ["settled", { encoding: "jsonParsed", maxSupportedTransactionVersion: 0 }];
 const finalizedAccount = ["account", { commitment: "finalized", encoding: "base64" }];
 const confirmed = ["confirmed", { commitment: "confirmed" }];
+const throttled = ["throttled"];
 const scenarios = {
   async replay() {
     return {
@@ -66,7 +74,7 @@ const scenarios = {
   },
   async unrecorded() {
     return {
-      throttled: [await post("getTransaction", ["throttled"]), await post("getTransaction", ["throttled"]), await post("getTransaction", ["throttled"])],
+      throttled: [await post("getTransaction", throttled), await post("getTransaction", throttled), await post("getTransaction", throttled)],
       rpcError: [await post("getTransaction", ["rpc-error"]), await post("getTransaction", ["rpc-error"])],
       missing: [await post("getTransaction", ["missing"]), await post("getTransaction", ["missing"])],
       unavailable: [await post("getTransaction", ["unavailable"]), await post("getTransaction", ["unavailable"])],
@@ -80,17 +88,30 @@ const scenarios = {
     return {
       slow: await Promise.all([post("getTransaction", ["slow"]), post("getTransaction", ["slow"])]),
       later: await post("getTransaction", ["slow"]),
-      throttled: await Promise.all([post("getTransaction", ["throttled"]), post("getTransaction", ["throttled"])]),
-      recovered: await post("getTransaction", ["throttled"]),
+      throttled: await Promise.all([post("getTransaction", throttled), post("getTransaction", throttled)]),
+      recovered: await post("getTransaction", throttled),
       receipt: await post("eth_getTransactionReceipt", ["0x9"]),
     };
   },
+  // Three servers of one run, started one after another as the specs start them.
+  async first() {
+    const successful = await post("getTransaction", settled);
+    const limited = await post("getTransaction", throttled);
+    return { successful, limited, entriesWhileLimited: entries(), recovered: await post("getTransaction", throttled) };
+  },
+  async second() {
+    return { shared: await post("getTransaction", settled), recovered: await post("getTransaction", throttled),
+      unread: await post("getTransaction", ["another"]) };
+  },
+  async third() {
+    return { shared: await post("getTransaction", settled), recovered: await post("getTransaction", throttled) };
+  },
 };
-server.listen(0, "127.0.0.1", async () => {
+server.listen(Number(process.env.AFTLINE_REPLAY_TEST_PORT) || 0, "127.0.0.1", async () => {
   try {
     const outcome = await scenarios[process.argv[1]]();
-    console.log(JSON.stringify({ hits: Object.fromEntries(hits), outcome,
-      counts: JSON.parse(readFileSync(process.env.AFTLINE_E2E_RPC_COUNT_FILE, "utf8")) }));
+    console.log(JSON.stringify({ hits: Object.fromEntries(hits), outcome, entries: entries(),
+      counts: JSON.parse(readFileSync(join(process.env.AFTLINE_E2E_RPC_COUNT_DIR, process.pid + ".json"), "utf8")) }));
   } catch (error) {
     console.error(error);
     process.exitCode = 1;
@@ -100,11 +121,13 @@ server.listen(0, "127.0.0.1", async () => {
 });
 `;
 
-async function run(t: TestContext, scenario: "replay" | "unrecorded" | "shared") {
+async function run(t: TestContext, scenario: Scenario, runOf?: { replay: string; port: number }): Promise<Run> {
   const directory = await mkdtemp(join(tmpdir(), "aftline-replay-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
+  // A server of the run: without a shared directory the preload keeps its answers inside one process.
   const server = spawn(process.execPath, ["--require", preload, "--eval", child, scenario], {
-    env: { ...process.env, AFTLINE_E2E_RPC_COUNT_FILE: join(directory, "counts.json") },
+    env: { ...process.env, AFTLINE_E2E_RPC_COUNT_DIR: join(directory, "counts"),
+      AFTLINE_E2E_RPC_REPLAY_DIR: runOf?.replay, AFTLINE_REPLAY_TEST_PORT: String(runOf?.port ?? 0) },
   });
   let stdout = "";
   let stderr = "";
@@ -112,18 +135,20 @@ async function run(t: TestContext, scenario: "replay" | "unrecorded" | "shared")
   server.stderr?.on("data", chunk => { stderr += chunk; });
   const code = await new Promise<number | null>(resolve => server.on("close", resolve));
   assert.equal(code, 0, stderr);
-  return JSON.parse(stdout) as { hits: Record<string, number>; outcome: Outcome; counts: Counts };
+  return JSON.parse(stdout) as Run;
 }
 
 const settled = ["settled", { encoding: "jsonParsed", maxSupportedTransactionVersion: 0 }];
 const finalizedAccount = ["account", { commitment: "finalized", encoding: "base64" }];
 const confirmed = ["confirmed", { commitment: "confirmed" }];
+const throttled = ["throttled"];
 // The child names each read by provider, method and parameters.
 const key = (method: string, params: unknown[], provider = "primary") => `/${provider} ${method} ${JSON.stringify(params)}`;
 const body = (reply: Reply) => JSON.parse(reply.text) as {
   id: string | number; result: { tag?: string; nested?: { id: string; text: string } } | null; error?: { code: number };
 };
 const idMember = (reply: Reply) => `"id":${JSON.stringify(reply.id)}`;
+const one = (outcome: Outcome, name: string) => outcome[name] as Reply;
 
 test("the replay fixture answers an identical finalized read once, with the caller's own id and the exact bytes", async t => {
   const { hits, outcome } = await run(t, "replay");
@@ -152,7 +177,7 @@ test("the replay fixture never records throttling, errors, missing results, lowe
     throttled: [429, 200, 200], rpcError: [200, 200], missing: [200, 200], unavailable: [503, 503],
     confirmed: [200, 200], block: [200, 200], otherReads: [200, 200, 200, 200],
   });
-  assert.equal(hits[key("getTransaction", ["throttled"])], 2, "the 429 is not an answer; the success after it is");
+  assert.equal(hits[key("getTransaction", throttled)], 2, "the 429 is not an answer; the success after it is");
   assert.equal(hits[key("getTransaction", ["rpc-error"])], 2);
   assert.equal(hits[key("getTransaction", ["missing"])], 2);
   assert.equal(hits[key("getTransaction", ["unavailable"])], 2);
@@ -161,9 +186,9 @@ test("the replay fixture never records throttling, errors, missing results, lowe
   assert.equal(hits[key("getTransaction", settled)], 1);
   assert.equal(hits[key("getTransaction", ["another"])], 1, "another transaction is another read");
   assert.equal(hits[key("getTransaction", settled, "reserve")], 1, "another provider is another read");
-  const throttled = (outcome.throttled as Reply[])[0];
-  assert.equal(throttled.retryAfter, "10");
-  assert.equal(body(throttled).error?.code, 429);
+  const limited = (outcome.throttled as Reply[])[0];
+  assert.equal(limited.retryAfter, "10");
+  assert.equal(body(limited).error?.code, 429);
   assert.deepEqual((outcome.missing as Reply[]).map(reply => body(reply).result), [null, null]);
 });
 
@@ -171,12 +196,62 @@ test("the replay fixture shares a running read, repeats a failed one live, and c
   const { hits, outcome, counts } = await run(t, "shared");
   assert.equal(hits[key("getTransaction", ["slow"])], 1);
   assert.deepEqual((outcome.slow as Reply[]).map(reply => [body(reply).id, body(reply).result?.tag]), [["1", "slow"], ["2", "slow"]]);
-  assert.equal(body(outcome.later as Reply).id, "3");
+  assert.equal(body(one(outcome, "later")).id, "3");
   assert.deepEqual((outcome.throttled as Reply[]).map(reply => reply.status), [429, 200], "a failed first read is not shared");
-  assert.equal(hits[key("getTransaction", ["throttled"])], 2);
-  assert.equal(body(outcome.recovered as Reply).id, "6");
+  assert.equal(hits[key("getTransaction", throttled)], 2);
+  assert.equal(body(one(outcome, "recovered")).id, "6");
   assert.deepEqual(counts, {
     "127.0.0.1 eth_getTransactionReceipt": { total: 1, distinct: 1, replayed: 0, shared: 0, live: 1 },
     "127.0.0.1 getTransaction": { total: 6, distinct: 2, replayed: 2, shared: 1, live: 3 },
   });
 });
+
+test("the replay fixture answers the next server of the run from one shared directory, and only from a complete entry", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "aftline-replay-run-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const replay = join(directory, "shared");
+
+  // The read is keyed by URL, so the servers of the run must all address the same port, as they do for a public host.
+  const probe = createServer().listen(0, "127.0.0.1");
+  await once(probe, "listening");
+  const port = (probe.address() as AddressInfo).port;
+  probe.close();
+  await once(probe, "close");
+  const servers = { replay, port };
+
+  const first = await run(t, "first", servers);
+  assert.equal(one(first.outcome, "successful").status, 200);
+  assert.equal(one(first.outcome, "limited").status, 429);
+  const whileLimited = first.outcome.entriesWhileLimited as string[];
+  assert.equal(whileLimited.length, 1, "the throttled read has no entry until it succeeds");
+  assert.equal(one(first.outcome, "recovered").status, 200);
+  assert.equal(first.entries.length, 2, "... and one once it has succeeded");
+  assert.ok(first.entries.every(entry => entry.endsWith(".json")), "no temporary file is left behind");
+  assert.deepEqual(first.counts["127.0.0.1 getTransaction"], { total: 3, distinct: 2, replayed: 0, shared: 0, live: 3 });
+
+  const second = await run(t, "second", servers);
+  assert.deepEqual(["shared", "recovered", "unread"].map(name => [one(second.outcome, name).status, body(one(second.outcome, name)).id]),
+    [[200, "1"], [200, "2"], [200, "3"]], "each reply names the request that asked for it");
+  assert.deepEqual(second.hits, { [key("getTransaction", ["another"])]: 1 }, "a read the run already answered is not sent again");
+  assert.deepEqual(second.counts["127.0.0.1 getTransaction"], { total: 3, distinct: 3, replayed: 2, shared: 0, live: 1 });
+  assert.equal(second.entries.length, 3);
+
+  const entry = await findEntry(replay, '"tag":"settled"');
+  await writeFile(join(replay, entry), '{"text":"{"jsonrpc":"2.0","res');
+  const third = await run(t, "third", servers);
+  assert.deepEqual(third.hits, { [key("getTransaction", settled)]: 1 }, "a partial entry is no answer: the read goes live once more");
+  assert.equal(body(one(third.outcome, "shared")).id, "1");
+  assert.deepEqual(third.counts["127.0.0.1 getTransaction"], { total: 2, distinct: 2, replayed: 1, shared: 0, live: 1 });
+  assert.equal(third.entries.length, 3);
+  const saved = JSON.parse(await readFile(join(replay, entry), "utf8")) as { text: string };
+  assert.equal(saved.text, one(third.outcome, "shared").text, "... and the entry is complete again");
+});
+
+async function findEntry(replay: string, marker: string) {
+  for (const entry of await readdir(replay)) {
+    if (!entry.endsWith(".json")) continue;
+    const saved = JSON.parse(await readFile(join(replay, entry), "utf8")) as { text?: string };
+    if (saved.text?.includes(marker)) return entry;
+  }
+  return assert.fail(`no entry contains ${marker}`);
+}
