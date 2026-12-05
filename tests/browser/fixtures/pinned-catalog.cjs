@@ -14,6 +14,17 @@ const payout = "0x08a31067eb64de205fefdbae9069c64c1112bf405ec69edf9daf17692d2149
 const polygonHosts = new Set(["polygon.drpc.org", "polygon-bor-rpc.publicnode.com"]);
 const primaryRpcs = new Set(["solana-rpc.publicnode.com", "polygon.drpc.org"]);
 const alternateRpcs = new Set(["api.mainnet-beta.solana.com", "polygon-bor-rpc.publicnode.com"]);
+// The jupiter-gap modes: Jupiter Forecast has published nothing for the requested window, and the clock is one
+// minute after that window opened, on 2026-12-03. The issuer's listing carries the 11:30–11:45 UTC market of that
+// day, which the evidence journal lists, so the page shows that comparison from the journal and finalized records.
+const gapLatest = 1796297400;
+const gapRequested = gapLatest + 1_800;
+const gapMarket = require("../../../app/evidence/btc-windows.json").find(entry => entry.opensAt === gapLatest).jupiter.market;
+// Bytes 8–70 of that market's 676-byte account: the layout version, the opening time and the closing time.
+const gapRow = Buffer.alloc(62);
+gapRow[0] = 1;
+gapRow.writeBigUInt64LE(BigInt(gapLatest), 1);
+gapRow.writeBigUInt64LE(BigInt(gapLatest + 900), 54);
 // Finalized reporter response for the recorded 04:30–04:45 UTC condition.
 const reporterWindow = [
   "0x4254435f5553445f545741505f36300000000000000000000000000000000000",
@@ -106,9 +117,39 @@ async function capturedProofReply(mode, url, options) {
   return reply(result);
 }
 
+// No exact search, from either index, lists a market; the listings of what the issuer published last are recorded in
+// <mode file>.listing and, by "jupiter-gap" alone, the open one carries the earlier market. A Polymarket link of any
+// window has a valid listing, so that Jupiter's missing market is the error shown. Everything else goes to the chain.
+function jupiterGapReply(mode, url, options) {
+  const { hostname, pathname } = url;
+  if (hostname === "lite-api.jup.ag") return Response.json({ data: [] });
+  const listing = /^\/markets\/slug\/btc-updown-15m-(\d+)$/.exec(pathname);
+  if (hostname === "gamma-api.polymarket.com" && listing) {
+    const opensAt = Number(listing[1]);
+    return Response.json({
+      slug: `btc-updown-15m-${opensAt}`, conditionId: `0x02${"0".repeat(62)}`,
+      eventStartTime: new Date(opensAt * 1_000).toISOString(), endDate: new Date((opensAt + 900) * 1_000).toISOString(),
+      resolutionSource: "https://data.chain.link/streams/btc-usd-twap-60s-streams", outcomes: ["Up", "Down"],
+    });
+  }
+  const call = String(options?.body ?? "");
+  const request = call.startsWith("{") ? JSON.parse(call) : undefined;
+  if (!["api.mainnet-beta.solana.com", "api.mainnet.solana.com"].includes(hostname) || request?.method !== "getProgramAccounts") {
+    return undefined;
+  }
+  const { id, params } = request;
+  const filters = params[1].filters;
+  if (filters.some(filter => filter.memcmp?.offset === 9)) return Response.json({ jsonrpc: "2.0", id, result: [] });
+  if (params[1].dataSlice.offset !== 8) return undefined;
+  appendFileSync(`${modeFile}.listing`, `${filters[0].dataSize}\n`);
+  return Response.json({ jsonrpc: "2.0", id, result: filters[0].dataSize === 676 && mode === "jupiter-gap"
+    ? [{ pubkey: gapMarket, account: { data: [gapRow.toString("base64"), "base64"] } }] : [] });
+}
+
 let crossedClose = false;
 Date.now = () => {
   const mode = readMode();
+  if (mode.startsWith("jupiter-gap")) return (gapRequested + 60) * 1_000;
   if (mode === "captured-proof-manual-live") return (captured.receipt.window.closesAt - 1) * 1_000;
   if (mode === "closing-during-import" || mode.startsWith("reporter-")) {
     return (closesAt + (crossedClose ? 1 : -1)) * 1_000;
@@ -125,6 +166,10 @@ globalThis.fetch = async (input, options) => {
   if ((mode === "rpc-primary" && primaryRpcs.has(hostname)) ||
       (mode === "rpc-offline" && (primaryRpcs.has(hostname) || alternateRpcs.has(hostname)))) {
     return new Response(null, { status: 503 });
+  }
+  if (mode.startsWith("jupiter-gap")) {
+    const reply = jupiterGapReply(mode, url, options);
+    if (reply) return reply;
   }
   if (hostname === "gamma-api.polymarket.com") {
     if (mode === "healthy") return checkout(input, options);
