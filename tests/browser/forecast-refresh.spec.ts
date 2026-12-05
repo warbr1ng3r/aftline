@@ -118,7 +118,12 @@ test("shows the independently verified position and keeps its selection through 
   await expect(up).toBeFocused();
   await expect(payouts.locator("dd")).toHaveText(["Would pay out", "Payout proof unavailable"]);
   await expect(payouts).toBeInViewport();
-  expect(await payouts.locator("dt").evaluateAll(labels => labels.every(label => label.scrollWidth <= label.clientWidth))).toBe(true);
+  // locator.evaluateAll() runs its selector engines in the page's JS world. Reading an ARIA element
+  // reflection property there, after the role and label engines above read it in the isolated world,
+  // kills the content process on Firefox 157-159 (Bugzilla 2090055). Measure the same dt descendants of
+  // the same accessible-name locator from the isolated world instead.
+  expect(await payouts.evaluate(list => [...list.querySelectorAll("dt")]
+    .every(label => label.scrollWidth <= label.clientWidth))).toBe(true);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 
   await rm(`${outage}.polygon`);
