@@ -194,14 +194,16 @@ test("asks every index and the catalog for exactly this window before trusting a
   assert.deepEqual(world.catalogs.at(-1), { cache: "no-store", url: `${events}&filter=upcoming&sortDirection=asc&start=0&end=15` });
 
   world.now = opensAt * 1_000;
-  // A catalog listing is only a hint: the listed address is read at finalized commitment before it counts.
+  // The listed address is read at finalized commitment and confirmed by the exact reserve index.
   world.sources.catalog = catalog(leg(first));
+  world.sources.alternate = index(first);
   world.accounts = { first: exact() };
   world.requests.length = 0;
-  await check(world, ["primary", "catalog:live", "first@node"], { pair: pairFor({ market: first }) });
+  await check(world, ["primary", "catalog:live", "first@node", "alternate"], { pair: pairFor({ market: first }) });
   assert.deepEqual(world.requests, [
     lookup(primary),
     { host: node, method: "getAccountInfo", params: [first, { encoding: "base64" }] },
+    lookup(alternate),
   ]);
 });
 
@@ -210,8 +212,10 @@ test("treats the Jupiter catalog as hints and verifies each distinct listed mark
 
   // Mirrored legs of one event and a repeated event name one market, read once.
   world.sources.catalog = () => Response.json({ data: [{ markets: [leg(first), leg(first)] }, { markets: [leg(first)] }] });
+  world.sources.alternate = index(first);
   world.accounts = { first: exact() };
-  await check(world, ["primary", "catalog:live", "first@node"], { pair: pairFor({ market: first }) });
+  await check(world, ["primary", "catalog:live", "first@node", "alternate"], { pair: pairFor({ market: first }) });
+  world.sources.alternate = undefined;
 
   // Two distinct listed markets that both verify for this window are a conflict, read no further.
   world.sources.catalog = catalog(leg(first), leg(second));
@@ -236,8 +240,9 @@ test("treats the Jupiter catalog as hints and verifies each distinct listed mark
 
   // A listing that matches by time but whose finalized account is for another window is not a conflict.
   world.sources.catalog = catalog(leg(second), leg(first));
+  world.sources.alternate = index(first);
   world.accounts = { first: exact(), second: stale() };
-  await check(world, ["primary", "catalog:live", "second@node", "first@node"], { pair: pairFor({ market: first }) });
+  await check(world, ["primary", "catalog:live", "second@node", "first@node", "alternate"], { pair: pairFor({ market: first }) });
   world.sources.catalog = catalog(leg(second));
   world.sources.alternate = index(first);
   await check(world, ["primary", "catalog:live", "second@node", "alternate", "first@node"], { pair: pairFor({ market: first }) });

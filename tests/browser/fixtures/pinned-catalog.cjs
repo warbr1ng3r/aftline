@@ -159,7 +159,11 @@ function jupiterGapReply(mode, url, options) {
 let crossedClose = false;
 Date.now = () => {
   const mode = readMode();
-  if (mode.startsWith("jupiter-gap")) return (gap(gaps[mode] ? mode : "jupiter-gap").requested + 60) * 1_000;
+  if (mode.startsWith("jupiter-gap")) {
+    const clockFile = `${modeFile}.clock`;
+    return existsSync(clockFile) ? Number(readFileSync(clockFile, "utf8"))
+      : (gap(gaps[mode] ? mode : "jupiter-gap").requested + 60) * 1_000;
+  }
   if (mode === "captured-proof-manual-live") return (captured.receipt.window.closesAt - 1) * 1_000;
   if (mode === "closing-during-import" || mode.startsWith("reporter-")) {
     return (closesAt + (crossedClose ? 1 : -1)) * 1_000;
@@ -173,6 +177,11 @@ globalThis.fetch = async (input, options) => {
   const { hostname, pathname } = url;
   const mode = readMode();
   if (mode.startsWith("captured-proof-")) return capturedProofReply(mode, url, options);
+  if (mode === "journal-proof-only" && (hostname === "gamma-api.polymarket.com" ||
+      JSON.parse(String(options?.body ?? "null"))?.method === "getProgramAccounts")) {
+    appendFileSync(`${modeFile}.listing`, "discovery request\n");
+    return new Response(null, { status: 503 });
+  }
   if ((mode === "rpc-primary" && primaryRpcs.has(hostname)) ||
       (mode === "rpc-offline" && (primaryRpcs.has(hostname) || alternateRpcs.has(hostname)))) {
     return new Response(null, { status: 503 });

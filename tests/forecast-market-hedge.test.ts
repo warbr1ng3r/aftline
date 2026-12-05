@@ -138,7 +138,7 @@ const live = (t: TestContext) => t.mock.method(Date, "now", () => (opensAt + 60)
 const started = ["primary index", "Polymarket"];
 const cutOff = [...started, "primary index aborted"];
 
-test("cuts a primary index silent past its budget off and matches from the catalog", async t => {
+test("cuts a silent primary off and asks the exact reserve to confirm the catalog match", async t => {
   live(t);
   const net = network(t, {
     primary: silent, catalog: catalogListing(market), alternate: listed(market), accounts: { [market]: account(opensAt) },
@@ -148,9 +148,9 @@ test("cuts a primary index silent past its budget off and matches from the catal
   assert.deepEqual(net.requests, started);
   assert.equal(net.signal("primary index")?.aborted, false);
   await net.advance(1);
-  assert.equal(lookup.state(), "fulfilled", "the lookup is still pending after the primary index's 500 ms budget expired");
+  assert.equal(lookup.state(), "fulfilled");
   assert.equal(net.signal("primary index")?.aborted, true, "the primary index request is aborted at its budget");
-  assert.deepEqual(net.requests, [...cutOff, "Jupiter catalog", "account market"]);
+  assert.deepEqual(net.requests, [...cutOff, "Jupiter catalog", "account market", "alternate index"]);
   assert.deepEqual(await lookup.importing, pair({ market }));
   // Every count of budgets includes the hedge timer of the account read.
   assert.equal(net.budgets(), 3, "one budget each for the primary index and the catalog, none for the alternate");
@@ -296,7 +296,7 @@ test("takes a source answering before its budget and cuts it off at the budget i
   assert.equal(second.state(), "fulfilled");
   assert.equal(net.signal("primary index")?.aborted, true);
   assert.deepEqual(await second.importing, pair({ market: otherMarket }));
-  assert.deepEqual(net.requests, [...cutOff, "Jupiter catalog", "account other"]);
+  assert.deepEqual(net.requests, [...cutOff, "Jupiter catalog", "account other", "alternate index"]);
 });
 
 test("never budgets the last source", async t => {
@@ -328,7 +328,7 @@ test("leaves no timer behind once the lookup has settled", async t => {
     primary: after(300, listed()), catalog: after(1_500, catalogListing(market)), alternate: listed(market),
     accounts: { [market]: account(opensAt) },
   });
-  const requests = [...started, "Jupiter catalog", "account market"];
+  const requests = [...started, "Jupiter catalog", "account market", "alternate index"];
   const lookup = start();
   // The catalog begins at 300 ms and answers 1 500 ms later, inside its own 2 000 ms budget.
   await net.advance(300);
@@ -346,22 +346,39 @@ test("leaves no timer behind once the lookup has settled", async t => {
   assert.equal(net.signal("Jupiter catalog")?.aborted, false);
 });
 
-test("does no work on behalf of a source already cut off", async t => {
+test("rejects two exact matches even when the catalog lists only one after the primary times out", async t => {
   live(t);
   const net = network(t, {
-    primary: after(3_000, listed(market, otherMarket)), catalog: catalogListing(market), alternate: silent,
+    primary: after(3_000, listed(market, otherMarket)), catalog: catalogListing(market), alternate: listed(market, otherMarket),
     accounts: { [market]: account(opensAt), [otherMarket]: account(opensAt) },
   });
-  const requests = [...cutOff, "Jupiter catalog", "account market"];
+  const requests = [...cutOff, "Jupiter catalog", "account market", "alternate index", "account other"];
   const lookup = start();
   await net.advance(500);
-  assert.equal(lookup.state(), "fulfilled");
-  assert.deepEqual(await lookup.importing, pair({ market }));
+  assert.equal(lookup.state(), "rejected");
+  await assert.rejects(lookup.importing, { status: 422, message: ambiguous, retryAfter: undefined });
   assert.deepEqual(net.requests, requests);
   await net.advance(2_500);
   await net.advance(60_000);
   assert.deepEqual(net.requests, requests, "the cut-off primary index answers late and reads no account");
   assert.equal(net.armed.size, 0);
+});
+
+test("keeps a catalog match pending when the exact reserve is empty or unavailable", async t => {
+  live(t);
+  const script: Script = {
+    primary: silent, catalog: catalogListing(market), alternate: listed(),
+    accounts: { [market]: account(opensAt) },
+  };
+  const net = network(t, script);
+  for (const [alternate, retryAfter] of [[listed(), undefined], [failure(429, "37"), 37]] as const) {
+    script.alternate = alternate;
+    net.requests.length = 0;
+    const lookup = start();
+    await net.advance(500);
+    await assert.rejects(lookup.importing, { status: 503, message: unavailable, retryAfter });
+    assert.deepEqual(net.requests, [...cutOff, "Jupiter catalog", "account market", "alternate index"]);
+  }
 });
 
 test("counts a cut-off source as failed for the rest of the lookup", async t => {

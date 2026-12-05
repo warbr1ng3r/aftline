@@ -9,7 +9,9 @@ import { forecastReference, reverseForecastReference } from "@/lib/forecast-refe
 import { readSharedReceipt } from "@/lib/forecast-share";
 import { retryMessage } from "@/lib/retry-after";
 import { ReviewError } from "@/lib/review-error";
-import journal from "../evidence/btc-windows.json";
+import december3 from "../evidence/btc-windows.json";
+import december5 from "../evidence/btc-windows-2026-12-05.json";
+import { journalReceiptHref, journalReceiptToken } from "../evidence/journal-receipt";
 import { seriesFirstOpensAt, seriesLastOpensAt, seriesWindows } from "../evidence/jupiter-series-pause";
 import { CopyLink } from "../receipts/_components/copy-link";
 import { PositionCheck, type PositionProof, PositionProofForm, PositionProofLink } from "./position-check";
@@ -18,6 +20,7 @@ import { RetryImport } from "./retry-import";
 import { AfterHydration, payoutPollingSeconds, WindowClock } from "./window-clock";
 
 type CompareQuery = Awaited<Parameters<typeof ComparePage>[0]["searchParams"]>;
+const journal = [...december3, ...december5];
 
 function previewOpensAt(query: CompareQuery) {
   if (query.live !== undefined || query.jupiter !== undefined || query.polymarket !== undefined) return;
@@ -36,10 +39,7 @@ function previewOpensAt(query: CompareQuery) {
   }
   const entry = journal.find(row => "market" in input ? row.jupiter.market === input.market : row.opensAt === input.opensAt);
   if (!entry) return;
-  if (query.receipt !== undefined && query.receipt !== [
-    entry.jupiter.openingTransaction, entry.jupiter.settlementTransaction,
-    entry.polymarket.reportTransaction, entry.polymarket.settlementTransaction,
-  ].join(",")) return;
+  if (query.receipt !== undefined && query.receipt !== journalReceiptToken(entry)) return;
   return entry.opensAt;
 }
 
@@ -58,8 +58,8 @@ function positionProof(status: Status): PositionProof {
   return status.evidence?.outcome ?? (status.rejected ? "rejected" : status.message ? "unavailable" : "pending");
 }
 
-// Keep a verified match across refreshes. Prices and payouts still come from live chain reads.
-const cachedForecastPair = unstable_cache(importForecastPair, ["forecast-pair-v1"], { revalidate: 3_600 });
+// Keep a verified match across refreshes. Version 2 discards matches that could have come from the catalog alone.
+const cachedForecastPair = unstable_cache(importForecastPair, ["forecast-pair-v2"], { revalidate: 3_600 });
 const pendingForecastPairs = new Map<string, Promise<ForecastPair>>();
 const liveRuleRetrySeconds = 60;
 
@@ -232,8 +232,6 @@ const day = (seconds: number) => new Date(seconds * 1_000)
 // The day with its year, for the run of a series that began months before.
 const dayWithYear = (seconds: number) => new Date(seconds * 1_000)
   .toLocaleDateString("en-US", { timeZone: "UTC", month: "long", day: "numeric", year: "numeric" });
-// A paused series is no failed import: the link that looks again is named for what it does.
-const pausedSeriesRetry = { label: "Check for a new market", pendingLabel: "Checking for a new market…" };
 
 // What each share link contains, in one line that reads the same with and without JavaScript.
 function linkGuide(subject: "receipt" | "proof" | "market", comparison: "none" | "comparison" | "recheck") {
@@ -523,16 +521,17 @@ export default async function ComparePage({ searchParams }: {
       </div>
     </section>;
 
+  const latestJournalEntry = latestOpensAt === undefined ? undefined : journal.find(row => row.opensAt === latestOpensAt);
   const importSection = <section id="import-market" className="panel terminal-import" aria-label="Import a market pair">
     <MarketImportForm link={link} hasComparison={Boolean(scope)} comparisonAbove={resultFirst}>
       {error && <div className="notice error" role="alert">
         {retryMessage(error, importRetryAfter)}{" "}
         {latestOpensAt !== undefined && <>
-          <Link prefetch={false} href={shareUrl(canonicalImportUrl({ opensAt: latestOpensAt }))}>
+          <Link prefetch={false} href={latestJournalEntry ? journalReceiptHref(latestJournalEntry) : shareUrl(canonicalImportUrl({ opensAt: latestOpensAt }))}>
             Open the latest comparison, {time(latestOpensAt)}–{time(latestOpensAt + 900)} UTC on {day(latestOpensAt)} ↗</Link>{" · "}
-        </>}{canRetry && <>
-          <RetryImport href={retryImportAction} retryAfter={importRetryAfter}
-            {...(latestOpensAt === undefined ? {} : pausedSeriesRetry)} />{" · "}
+          <a className="text-button" href="/compare?live=1">Check for a new market</a>{" · "}
+        </>}{canRetry && latestOpensAt === undefined && <>
+          <RetryImport href={retryImportAction} retryAfter={importRetryAfter} />{" · "}
         </>}{receiptRecoveryMarket && <>
           <PositionProofLink href={shareUrl(receiptRecoveryMarket)}>Open this market ↗</PositionProofLink>{" · "}
         </>}<Link href="/compare">Open verified example ↗</Link>
@@ -553,7 +552,7 @@ export default async function ComparePage({ searchParams }: {
         <Link prefetch={false} href="/evidence#last-windows-before-the-pause">Where the series stopped, on the evidence page ↗</Link>
         {" · "}<Link prefetch={false} href="/walkthrough">Watch the video: a recorded window from close to verified payouts ↗</Link>{" "}
       </>}
-      When Jupiter Forecast publishes a market again, the live window shows its comparison again.
+      The live comparison is available when both venues list a market for the current window.
     </div>}
   </section>;
 

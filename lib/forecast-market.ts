@@ -376,28 +376,31 @@ async function findJupiterMarket(opensAt: number): Promise<ForecastPair["jupiter
 
   const now = Math.floor(Date.now() / 1_000);
   const closed = now >= opensAt + 900;
-  const sources: [findCandidates: (signal?: AbortSignal) => Promise<Address[]>, budgetMs?: number][] = [
-    [signal => search(mainnetRpc, false, signal), indexBudgetMs],
+  const sources: { read: (signal?: AbortSignal) => Promise<Address[]>; budgetMs?: number; catalog?: true }[] = [
+    { read: signal => search(mainnetRpc, false, signal), budgetMs: indexBudgetMs },
   ];
   if (now >= opensAt - 300 && !closed) {
-    sources.push([signal => catalogCandidates(opensAt, now < opensAt, signal), catalogBudgetMs]);
+    sources.push({ read: signal => catalogCandidates(opensAt, now < opensAt, signal), budgetMs: catalogBudgetMs, catalog: true });
   }
   // Nothing is left to fall back to, so the last source is never cut off.
-  sources.push([() => search(alternateIndex)]);
+  sources.push({ read: () => search(alternateIndex) });
   let completed = 0;
   let retryAfter: number | undefined;
   let observedMarket: Address | undefined;
+  let catalogHint: Address | undefined;
   const eligibleCompacted = new Set<Address>();
   const ambiguous = "Several Jupiter markets match this window. Import the intended Jupiter market link.";
   function observeMarket(market: Address) {
     requireProof(observedMarket === undefined || observedMarket === market, ambiguous);
     observedMarket = market;
   }
-  for (const [findCandidates, budgetMs] of sources) {
+  for (const { read, budgetMs, catalog } of sources) {
     try {
-      const addresses = [...new Set(await withinBudget(budgetMs, findCandidates))];
+      const addresses = [...new Set(await withinBudget(budgetMs, read))];
       let incomplete = false;
-      const candidates = await Promise.all(addresses.map(market => readJupiterMarket(market)
+      // Reuse the validated account only if the exact index also lists it.
+      let market = catalogHint && addresses.includes(catalogHint) ? catalogHint : undefined;
+      const candidates = await Promise.all(addresses.filter(address => address !== catalogHint).map(market => readJupiterMarket(market)
         .then(account => account.opensAt === opensAt ? account : null)
         .catch(error => {
           if (error instanceof ReviewError && error.status === 422) return null;
@@ -406,8 +409,7 @@ async function findJupiterMarket(opensAt: number): Promise<ForecastPair["jupiter
           retryAfter = strongestRpcRetryAfter(retryAfter, error);
           return null;
         })));
-      let market: Address | undefined;
-      // A partial source can establish a conflict, while accepting a match requires a complete source.
+      // Each validated account can establish a conflict. Only a complete exact lookup can confirm a match.
       for (const account of candidates) {
         if (!account) continue;
         if ("compactedSlot" in account) {
@@ -419,14 +421,15 @@ async function findJupiterMarket(opensAt: number): Promise<ForecastPair["jupiter
         observeMarket(account.market);
       }
       if (incomplete) continue;
-      if (market !== undefined && !eligibleCompacted.has(market)) return { market };
+      if (catalog) catalogHint = market;
+      else if (market !== undefined && !eligibleCompacted.has(market)) return { market };
       completed++;
     } catch (error) {
       if (error instanceof ReviewError && error.status < 500) throw error;
       retryAfter = strongestRpcRetryAfter(retryAfter, error);
     }
   }
-  let unavailable = completed < sources.length;
+  let unavailable = completed < sources.length || catalogHint !== undefined;
   if (closed) {
     const results = await Promise.allSettled([search(mainnetRpc, true), search(alternateIndex, true)]);
     const compactedCandidates = new Set(eligibleCompacted);

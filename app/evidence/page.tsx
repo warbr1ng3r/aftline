@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import windows from "./btc-windows.json";
 import paused from "./btc-windows-2026-12-05.json";
+import { journalReceiptHref, type JournalRow } from "./journal-receipt";
 import { accountsReadAt, seriesFirstOpensAt, seriesWindows } from "./jupiter-series-pause";
 
 export const metadata: Metadata = {
@@ -9,7 +10,6 @@ export const metadata: Metadata = {
   description: "Original Solana and Polygon transactions for 48 consecutive BTC 15-minute windows and for the last five before Jupiter's series paused on December 5.",
 };
 
-type JournalRow = (typeof windows)[number];
 const utcTime = (seconds: number) => new Date(seconds * 1_000).toISOString().slice(11, 16);
 const utcDate = (seconds: number) => new Date(seconds * 1_000).toISOString().slice(0, 10);
 const day = (seconds: number, withYear = false) => new Date(seconds * 1_000)
@@ -25,7 +25,8 @@ const polymarketVenue = "Polymarket · Polygon";
 
 // The pause of Jupiter's series: the windows of the second journal, the latest of them, and the minute its accounts were read.
 const pauseFirst = paused[0].opensAt;
-const pauseLast = paused[paused.length - 1].opensAt;
+const lastPausedWindow = paused[paused.length - 1];
+const pauseLast = lastPausedWindow.opensAt;
 const pauseReadAt = Date.parse(accountsReadAt) / 1_000;
 
 // Every row repeats the same six link texts. An aria-label replaces the text for assistive technology, and one
@@ -45,20 +46,14 @@ function JournalTable({ label, rows }: { label: string; rows: JournalRow[] }) {
       </tr>
     </thead>
     <tbody role="rowgroup">
-      {rows.map(({ opensAt, jupiter, polymarket }) => {
+      {rows.map(row => {
+        const { opensAt, jupiter, polymarket } = row;
         const different = jupiter.outcome !== polymarket.outcome;
-        const recheck = new URLSearchParams({
-          market: `https://jup.ag/prediction/BISON-${jupiter.market}`,
-          recheck: "1",
-          receipt: [jupiter.openingTransaction, jupiter.settlementTransaction,
-            polymarket.reportTransaction, polymarket.settlementTransaction].join(","),
-        });
-        if (different) recheck.set("side", polymarket.outcome);
         return <tr key={opensAt} role="row" className={different ? "different-outcomes" : undefined}>
           <th scope="row" role="rowheader">
             <span className="evidence-time">{utcTime(opensAt)}–{utcTime(opensAt + 900)}</span>
             {different && <span className="evidence-divergence">Outcomes differ</span>}
-            <Link href={`/compare?${recheck}`} prefetch={false} {...journalLink("Recheck", opensAt)} />
+            <Link href={journalReceiptHref(row)} prefetch={false} {...journalLink("Recheck", opensAt)} />
           </th>
           <td role="cell">
             <span className="evidence-venue" aria-hidden="true">{jupiterVenue}</span>
@@ -122,7 +117,7 @@ export default async function BtcSettlementEvidence({ searchParams }: {
       <p>Until that window the series had no gap: the same read holds a BTC 15-minute market for each of the
         {" "}{seriesWindows.toLocaleString("en-US")} windows that opened from {utcTime(seriesFirstOpensAt)} UTC on {day(seriesFirstOpensAt, true)} to
         {" "}{utcTime(pauseLast)} UTC on {day(pauseLast, true)}.</p>
-      <p><Link href={`/compare?market=${encodeURIComponent(`https://polymarket.com/event/btc-updown-15m-${pauseLast}`)}`} prefetch={false}>
+      <p><Link href={journalReceiptHref(lastPausedWindow)} prefetch={false}>
           Open the {utcTime(pauseLast)}–{utcTime(pauseLast + 900)} UTC comparison ↗
         </Link>
         {" · "}<a href="/api/evidence/btc-windows-2026-12-05" download="aftline-btc-windows-2026-12-05.json">Download the December 5 journal JSON</a>

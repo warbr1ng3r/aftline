@@ -23,7 +23,7 @@ const sentence = `${day(first, true)} · ${utcTime(first)}–${utcTime(last + 90
 const run = `Until that window the series had no gap: the same read holds a BTC 15-minute market for each of the ` +
   `${seriesWindows.toLocaleString("en-US")} windows that opened from ${utcTime(seriesFirstOpensAt)} UTC on ${day(seriesFirstOpensAt, true)} to ` +
   `${utcTime(last)} UTC on ${day(last, true)}.`;
-const comparison = `/compare?market=${encodeURIComponent(`https://polymarket.com/event/btc-updown-15m-${last}`)}`;
+const comparison = expectedRecheck(paused.at(-1)!);
 const journal = "/api/evidence/btc-windows-2026-12-05";
 
 function expectedRecheck({ jupiter, polymarket }: Entry) {

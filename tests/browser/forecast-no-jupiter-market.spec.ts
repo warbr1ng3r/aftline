@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, test as browserTest, type Locator, type Page } from "@playwright/test";
 import windows from "../../app/evidence/btc-windows.json" with { type: "json" };
+import december5 from "../../app/evidence/btc-windows-2026-12-05.json" with { type: "json" };
 
 // Jupiter Forecast has published nothing for the requested window. The fixture's clock is one minute after that
 // window opened, on 2026-12-03, and its listing of the issuer's accounts carries the 11:30–11:45 UTC market of that
@@ -18,14 +19,25 @@ const sentence = "Jupiter Forecast has published no BTC 15-minute market since t
   "11:30 UTC on December 3 (checked at 12:01 UTC on December 3).";
 const old = "Jupiter Forecast has no finalized BTC 15-minute market for this window yet.";
 const comparison = "Open the latest comparison, 11:30–11:45 UTC on December 3 ↗";
-const comparisonPath = `/compare?market=${encodeURIComponent(polymarket(latest))}`;
-expect(windows.some(window => window.opensAt === latest)).toBe(true);
+
+function pinnedComparison({ jupiter, polymarket }: (typeof windows)[number]) {
+  const query = new URLSearchParams({
+    market: `https://jup.ag/prediction/BISON-${jupiter.market}`,
+    recheck: "1",
+    receipt: [jupiter.openingTransaction, jupiter.settlementTransaction,
+      polymarket.reportTransaction, polymarket.settlementTransaction].join(","),
+  });
+  if (jupiter.outcome !== polymarket.outcome) query.set("side", polymarket.outcome);
+  return `/compare?${query}`;
+}
+
+const comparisonPath = pinnedComparison(windows.find(window => window.opensAt === latest)!);
 
 // Under the alert of a paused series the page says why there is no comparison, how it knows and what happens when the venue
 // publishes again. For the recorded pause of the series, 2026-12-05, it also says where the series stopped and links to it and to
 // the recorded video.
 const recorded = 1_796_452_200;      // 06:30–06:45 UTC on 2026-12-05, the last window of the December 5 journal
-const again = " When Jupiter Forecast publishes a market again, the live window shows its comparison again.";
+const again = " The live comparison is available when both venues list a market for the current window.";
 const why = "A comparison needs a market from both venues, Jupiter Forecast and Polymarket, for the same window. Aftline read " +
   "Jupiter Forecast's issuer program on Solana: its latest BTC 15-minute market is the window named above." + again;
 const recordedNote = "A comparison needs a market from both venues, Jupiter Forecast and Polymarket, for the same window. Aftline " +
@@ -97,7 +109,7 @@ async function openRecordedPause(page: Page, base: string, mode: string) {
 async function expectTheFinding(alert: Locator) {
   await expect(alert).toContainText(sentence);
   await expect(alert.getByRole("link", { name: "Check for a new market" }))
-    .toHaveAttribute("href", `/compare?${new URLSearchParams({ market: polymarket(requested) })}`);
+    .toHaveAttribute("href", "/compare?live=1");
   await expect(alert.getByRole("link", { name: "Open verified example ↗" })).toHaveAttribute("href", "/compare");
   const comparisonLink = alert.getByRole("link", { name: comparison });
   await expect(comparisonLink).toHaveAttribute("href", comparisonPath);
@@ -155,17 +167,37 @@ test("keeps the old sentence when the issuer's listings carry no valid market", 
 });
 
 for (const script of [true, false]) {
-  test(`for the recorded pause of December 5, says why there is no comparison and where the series stopped${script ? "" : " without JavaScript"}`,
+  test(`checks the current window after the clock rolls over${script ? "" : " without JavaScript"}`,
     async ({ browser, pinnedServer }) => {
       const { base, mode } = pinnedServer;
+      const context = await browser.newContext({ javaScriptEnabled: script });
+      try {
+        const page = await context.newPage();
+        await page.goto(`${base}/compare?live=1`);
+        await expect(page).toHaveURL(new URL(`/compare?${new URLSearchParams({ market: polymarket(requested) })}`, base).href);
+        const check = page.getByRole("link", { name: "Check for a new market" });
+        await expect(check).toBeVisible();
+        await writeFile(`${mode}.clock`, String((requested + 960) * 1_000));
+        await check.click();
+        await expect(page).toHaveURL(new URL(`/compare?${new URLSearchParams({ market: polymarket(requested + 900) })}`, base).href);
+        await expect(page.getByRole("alert")).toContainText("checked at 12:16 UTC on December 3");
+      } finally {
+        await context.close();
+      }
+    });
+
+  test(`for the recorded pause of December 5, says why there is no comparison and where the series stopped${script ? "" : " without JavaScript"}`,
+    async ({ browser, pinnedServer }) => {
+      const { base, mode, listings } = pinnedServer;
       const context = await browser.newContext({ javaScriptEnabled: script, viewport: { width: 1280, height: 900 } });
       try {
         const page = await context.newPage();
         const alert = await openRecordedPause(page, base, mode);
         await expect(alert).toContainText("Jupiter Forecast has published no BTC 15-minute market since the window that opened at " +
           "06:30 UTC on December 5 (checked at 07:01 UTC on December 5).");
-        await expect(alert.getByRole("link", { name: "Open the latest comparison, 06:30–06:45 UTC on December 5 ↗" }))
-          .toHaveAttribute("href", `/compare?${new URLSearchParams({ market: polymarket(recorded) })}`);
+        const comparisonLink = alert.getByRole("link", { name: "Open the latest comparison, 06:30–06:45 UTC on December 5 ↗" });
+        const path = pinnedComparison(december5.at(-1)!);
+        await expect(comparisonLink).toHaveAttribute("href", path);
         await expect(note(page)).toHaveText(recordedNote);
         const links = note(page).getByRole("link");
         await expect(links).toHaveCount(2);
@@ -174,12 +206,24 @@ for (const script of [true, false]) {
         // The note begins below the alert, whose links stay the first thing on the screen.
         const [alertBox, noteBox] = [await alert.boundingBox(), await note(page).boundingBox()];
         expect(noteBox!.y).toBeGreaterThanOrEqual(alertBox!.y + alertBox!.height);
-        if (!script) return;
-        await links.nth(0).click();
-        await expect(page).toHaveURL(new URL("/evidence#last-windows-before-the-pause", base).href);
-        await expect(page.getByRole("heading", { level: 2, name: "Last windows before Jupiter's series paused" }))
-          .toBeInViewport({ ratio: 0.99 });
-        await expect(page.getByRole("table", { name: "BTC settlement windows before Jupiter's series paused" }).getByRole("row")).toHaveCount(6);
+        let openComparison = comparisonLink;
+        if (script) {
+          await links.nth(0).click();
+          await expect(page).toHaveURL(new URL("/evidence#last-windows-before-the-pause", base).href);
+          await expect(page.getByRole("heading", { level: 2, name: "Last windows before Jupiter's series paused" }))
+            .toBeInViewport({ ratio: 0.99 });
+          await expect(page.getByRole("table", { name: "BTC settlement windows before Jupiter's series paused" }).getByRole("row")).toHaveCount(6);
+          openComparison = page.getByRole("link", { name: "Open the 06:30–06:45 UTC comparison ↗" });
+          await expect(openComparison).toHaveAttribute("href", path);
+        }
+        await writeFile(listings, "");
+        await writeFile(mode, "journal-proof-only");
+        await openComparison.click();
+        await expect(page).toHaveURL(new URL(path, base).href);
+        const window = page.getByRole("region", { name: "Matched UTC window" });
+        await expect(window).toContainText("06:30–06:45");
+        await expect(window).toContainText("Payouts verified", { timeout: 60_000 });
+        expect(await readFile(listings, "utf8")).toBe("");
       } finally {
         await context.close();
       }

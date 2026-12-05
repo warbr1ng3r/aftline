@@ -1013,7 +1013,7 @@ test("finds a compacted candidate only for an exact closed Polymarket window", a
   await assert.rejects(importForecastPair(link), { status: 503, retryAfter: 97 });
 });
 
-test("uses the live or upcoming Jupiter catalog for hints when the primary index is empty", async t => {
+test("checks live and upcoming catalog hints with the reserve index when the primary has no match", async t => {
   let now = opensAt * 1_000;
   let catalogMarket = market;
   let indexLimited = false;
@@ -1049,15 +1049,18 @@ test("uses the live or upcoming Jupiter catalog for hints when the primary index
     return Response.json({ jsonrpc: "2.0", id, result: { context: { slot: 1 }, value } });
   });
 
+  await assert.rejects(importForecastPair(link), { status: 503, message: /lookup is temporarily unavailable/ });
+  alternateAvailable = true;
   assert.equal((await importForecastPair(link)).jupiter.market, market);
   indexLimited = true;
   now -= 60_000;
   assert.equal((await importForecastPair(link)).jupiter.market, market);
-  assert.deepEqual(filters, ["live", "upcoming"]);
+  assert.deepEqual(filters, ["live", "live", "upcoming"]);
 
   now = (opensAt + 60) * 1_000;
   filters.length = 0;
   indexReads.length = 0;
+  alternateAvailable = false;
   catalogFailure = { status: 429, hint: "61" };
   await assert.rejects(importForecastPair(link), { status: 503, retryAfter: 61 });
   assert.deepEqual(filters, ["live"]);
