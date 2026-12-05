@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import windows from "./btc-windows.json";
 import paused from "./btc-windows-2026-12-05.json";
-import { accountsReadAt, seriesFirstOpensAt, seriesReadAt, seriesWindows } from "./jupiter-series-pause";
+import { accountsReadAt, seriesFirstOpensAt, seriesWindows } from "./jupiter-series-pause";
 
 export const metadata: Metadata = {
   title: "BTC settlement evidence · Aftline",
@@ -27,7 +27,6 @@ const polymarketVenue = "Polymarket · Polygon";
 const pauseFirst = paused[0].opensAt;
 const pauseLast = paused[paused.length - 1].opensAt;
 const pauseReadAt = Date.parse(accountsReadAt) / 1_000;
-const seriesReadMinute = Date.parse(seriesReadAt) / 1_000;
 
 // Every row repeats the same six link texts. An aria-label replaces the text for assistive technology, and one
 // source for both keeps the visible words first in each name, which then names the venue and the window.
@@ -93,16 +92,16 @@ export default async function BtcSettlementEvidence({ searchParams }: {
     <div className="evidence-journal">
       <header className="intro">
         <h1>BTC settlement evidence</h1>
-        <p>{date} · {utcTime(first)}–{utcTime(end)} UTC · Jupiter Forecast and Polymarket</p>
+        <p>{date} · {utcTime(first)}–{utcTime(end)} UTC · Jupiter Forecast and Polymarket
+          {" · "}<a href="/api/evidence/btc-windows" download="aftline-btc-windows.json">Download journal JSON</a></p>
       </header>
       <p>{windows.length} consecutive windows with both payouts verified. {divergent.length} had opposite outcomes.
         {" "}{jupiterUp} settled Jupiter UP and Polymarket DOWN. {divergent.length - jupiterUp} settled Jupiter DOWN and Polymarket UP.</p>
       <p>Each row links to the original records from this fixed twelve-hour sample: on Solana the market&apos;s account and the
         transactions that opened and settled it; on Polygon the price report and the payout.
         {" "}In {retried} windows a Solana RPC read failed during Aftline&apos;s verification and the window was verified after a retry.</p>
-      <p className="evidence-links"><a href="/api/evidence/btc-windows" download="aftline-btc-windows.json">Download journal JSON</a>
-        {" · "}<a href="#last-windows-before-the-pause">A second block below holds the last five windows before Jupiter's series paused on December 5.</a></p>
-      <h2>Open a window where both positions would pay $0</h2>
+      <p><a href="#last-windows-before-the-pause">A second block below holds the last five windows before Jupiter's series paused on December 5.</a></p>
+      <h2>Open a window with one of these pairs of positions selected, where both would pay $0</h2>
       <div className="home-actions">
         <Link className="secondary action-link" href="/compare?side=DOWN#opposing-positions" prefetch={false}>Jupiter DOWN + Polymarket UP</Link>
         <Link className="secondary action-link" href="/compare?example=reverse&side=UP#opposing-positions" prefetch={false}>Jupiter UP + Polymarket DOWN</Link>
@@ -119,10 +118,10 @@ export default async function BtcSettlementEvidence({ searchParams }: {
     <section id="last-windows-before-the-pause" className="evidence-pause" aria-label="Last windows before Jupiter's series paused">
       <h2>Last windows before Jupiter's series paused</h2>
       <p>{day(pauseFirst, true)} · {utcTime(pauseFirst)}–{utcTime(pauseLast + 900)} UTC · {paused.length} consecutive windows with both payouts verified.
-        {" "}Jupiter Forecast's issuer program has created no BTC 15-minute market since the window that opened at {utcTime(pauseLast)} UTC on {day(pauseLast)} (its accounts were read at {utcTime(pauseReadAt)} UTC on {day(pauseReadAt)}).</p>
-      <p>Until that window the series had no gap: the issuer's accounts hold a BTC 15-minute market for each of the
+        {" "}Jupiter Forecast's issuer program has created no BTC 15-minute market since the window that opened at {utcTime(pauseLast)} UTC on {day(pauseLast)} (the issuer&apos;s accounts were read at {utcTime(pauseReadAt)} UTC on {day(pauseReadAt, true)}).</p>
+      <p>Until that window the series had no gap: the same read holds a BTC 15-minute market for each of the
         {" "}{seriesWindows.toLocaleString("en-US")} windows that opened from {utcTime(seriesFirstOpensAt)} UTC on {day(seriesFirstOpensAt, true)} to
-        {" "}{utcTime(pauseLast)} UTC on {day(pauseLast, true)} (read at {utcTime(seriesReadMinute)} UTC on {day(seriesReadMinute)}).</p>
+        {" "}{utcTime(pauseLast)} UTC on {day(pauseLast, true)}.</p>
       <p><Link href={`/compare?market=${encodeURIComponent(`https://polymarket.com/event/btc-updown-15m-${pauseLast}`)}`} prefetch={false}>
           Open the {utcTime(pauseLast)}–{utcTime(pauseLast + 900)} UTC comparison ↗
         </Link>

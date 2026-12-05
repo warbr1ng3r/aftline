@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import paused from "../../app/evidence/btc-windows-2026-12-05.json" with { type: "json" };
-import { accountsReadAt, seriesFirstOpensAt, seriesReadAt, seriesWindows } from "../../app/evidence/jupiter-series-pause";
+import { accountsReadAt, seriesFirstOpensAt, seriesWindows } from "../../app/evidence/jupiter-series-pause";
 
 type Entry = (typeof paused)[number];
 test.use({ viewport: { width: 320, height: 800 } });
@@ -17,12 +17,12 @@ const readAt = Date.parse(accountsReadAt) / 1_000;
 const lastWindow = `${utcTime(last)}–${utcTime(last + 900)}`;
 const sentence = `${day(first, true)} · ${utcTime(first)}–${utcTime(last + 900)} UTC · ${paused.length} consecutive windows with both payouts verified. ` +
   `Jupiter Forecast's issuer program has created no BTC 15-minute market since the window that opened at ${utcTime(last)} UTC on ${day(last)} ` +
-  `(its accounts were read at ${utcTime(readAt)} UTC on ${day(readAt)}).`;
-// The sentence on the run before the pause: its count with a thousands separator, its two dates with the year.
-const seriesRead = Date.parse(seriesReadAt) / 1_000;
-const run = `Until that window the series had no gap: the issuer's accounts hold a BTC 15-minute market for each of the ` +
+  `(the issuer's accounts were read at ${utcTime(readAt)} UTC on ${day(readAt, true)}).`;
+// The sentence on the run before the pause names the same read and no time of its own: its count with a thousands separator,
+// its two dates with the year.
+const run = `Until that window the series had no gap: the same read holds a BTC 15-minute market for each of the ` +
   `${seriesWindows.toLocaleString("en-US")} windows that opened from ${utcTime(seriesFirstOpensAt)} UTC on ${day(seriesFirstOpensAt, true)} to ` +
-  `${utcTime(last)} UTC on ${day(last, true)} (read at ${utcTime(seriesRead)} UTC on ${day(seriesRead)}).`;
+  `${utcTime(last)} UTC on ${day(last, true)}.`;
 const comparison = `/compare?market=${encodeURIComponent(`https://polymarket.com/event/btc-updown-15m-${last}`)}`;
 const journal = "/api/evidence/btc-windows-2026-12-05";
 
@@ -153,11 +153,12 @@ test("shows the block below the view of the opposite outcomes, with a download w
   await expect(firstJournal(page).getByRole("row")).toHaveCount(7);
   await expect(block(page)).toHaveCount(1);
   await expect(block(page).getByRole("row")).toHaveCount(6);
-  await expect(page.getByRole("heading", { level: 2 })).toHaveText(["Open a window where both positions would pay $0", "Last windows before Jupiter's series paused"]);
-  // The two links of the intro stand on a line of their own, apart from the sentence before them (a cold reader read
-  // "Download journal JSON A second block below holds …" as one sentence).
-  const links = page.getByText("Download journal JSON", { exact: true }).locator("..");
-  await expect(links).toHaveText(/Download journal JSON · A second block below holds the last five windows before Jupiter's series paused on December 5\./);
+  await expect(page.getByRole("heading", { level: 2 })).toHaveText(["Open a window with one of these pairs of positions selected, where both would pay $0", "Last windows before Jupiter's series paused"]);
+  // The link to the block stands alone on the last line of the intro, and the download stands in the line of the journal's
+  // date (two cold readers read "Download journal JSON · A second block below holds …" as one sentence).
+  const jumpLine = page.getByRole("link", { name: "A second block below holds the last five windows before Jupiter's series paused on December 5." }).locator("..");
+  await expect(jumpLine).toHaveText("A second block below holds the last five windows before Jupiter's series paused on December 5.");
+  await expect(page.locator(".intro").getByRole("link", { name: "Download journal JSON", exact: true })).toHaveCount(1);
   await expect(page.getByText("the window was verified after a retry.", { exact: false })).not.toContainText("Download journal JSON");
   // The first journal's download is still the only link whose name contains these words.
   await expect(page.getByRole("link", { name: "Download journal JSON" })).toHaveCount(1);
