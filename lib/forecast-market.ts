@@ -72,18 +72,70 @@ function strongestRpcRetryAfter(current: number | undefined, error: unknown) {
   return hint === undefined ? current : Math.max(current ?? 0, hint);
 }
 
+// Healthy reads seen on 2026-12-05 from one development machine: Solana 77–397 ms, Polygon 81–210 ms. A public
+// endpoint that accepts a connection and never answers would otherwise hold every read for its whole timeout, so a
+// read still unanswered after this bound (over six times the largest healthy sample) starts the next RPC while the
+// first keeps running. Solana reads are shared between callers, so the abandoned read is never aborted: its later
+// answer or failure is ignored.
+const rpcHedgeMs = 2_500;
+
+// `hedgeMs` is that bound. `hedge: false` keeps the former order for one read: the next RPC is asked only once the
+// previous one has answered or failed, so the first RPC still decides between two providers that disagree.
 export async function fromRpc<Rpc, Result>(rpcs: Rpc[], read: (rpc: Rpc) => Promise<Result>, network: string,
-  isPending?: (result: Result) => boolean): Promise<Result> {
-  let pending: { result: Result } | undefined;
+  isPending?: (result: Result) => boolean, { hedgeMs = rpcHedgeMs, hedge = true }: {
+    hedgeMs?: number; hedge?: boolean;
+  } = {}): Promise<Result> {
+  type Answer = { rpc: number } & ({ result: Result } | { pending: Result } | { error: unknown });
+  const answers: Answer[] = [];
+  let running = 0;
+  let next = 0;
+  let latestAnswered = true;
+  let expired = false;
+  let startedAt = 0;
+  let pending: { rpc: number; result: Result } | undefined;
   let retryAfter: number | undefined;
-  for (const rpc of rpcs) {
+  let wake = Promise.withResolvers<void>();
+  const start = () => {
+    const rpc = next++;
+    running++;
+    startedAt = performance.now();
+    latestAnswered = false;
+    const outcome = (async (): Promise<Answer> => {
+      const result = await read(rpcs[rpc]);
+      return isPending?.(result) ? { rpc, pending: result } : { rpc, result };
+    })().catch((error: unknown): Answer => ({ rpc, error }));
+    void outcome.then(answer => { answers.push(answer); wake.resolve(); });
+  };
+  for (;;) {
+    // A pending or failed answer moves to the next RPC at once, as before the hedge...
+    if (next < rpcs.length && (latestAnswered || expired)) {
+      expired = false;
+      start();
+    }
+    const answer = answers.shift();
+    if (answer) {
+      running--;
+      if (answer.rpc === next - 1) latestAnswered = true;
+      if ("error" in answer) {
+        if (answer.error instanceof ReviewError && answer.error.status < 500) throw answer.error;
+        retryAfter = strongestRpcRetryAfter(retryAfter, answer.error);
+      } else if ("pending" in answer) {
+        if (!pending || answer.rpc < pending.rpc) pending = { rpc: answer.rpc, result: answer.pending };
+      } else return answer.result;
+      continue;
+    }
+    if (running === 0) break;
+    wake = Promise.withResolvers<void>();
+    // ...or once the latest RPC has neither answered nor failed within the bound.
+    if (latestAnswered || next === rpcs.length || !hedge) {
+      await wake.promise;
+      continue;
+    }
+    const timer = setTimeout(() => { expired = true; wake.resolve(); }, startedAt + hedgeMs - performance.now());
     try {
-      const result = await read(rpc);
-      if (!isPending?.(result)) return result;
-      pending ??= { result };
-    } catch (error) {
-      if (error instanceof ReviewError && error.status < 500) throw error;
-      retryAfter = strongestRpcRetryAfter(retryAfter, error);
+      await wake.promise;
+    } finally {
+      clearTimeout(timer);
     }
   }
   if (pending) return pending.result;

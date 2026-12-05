@@ -708,6 +708,7 @@ async function findPolygonPayout(condition: string, head: bigint, index: Polygon
         return { url, value: await polygonRequest<T>(url, method, params, readSignal) };
       }
       const failover = async (read: (url: string) => Promise<ProviderResult>) => {
+        // Unhedged: the search prestarts its own reserve after 1 s inside a 5 s budget and keeps the primary's decision order.
         const { url, value } = await fromRpc(providers, async url => {
           try {
             return await read(url);
@@ -717,7 +718,7 @@ async function findPolygonPayout(condition: string, head: bigint, index: Polygon
             }
             throw error;
           }
-        }, "Polygon", isPending && (result => isPending(result.value)));
+        }, "Polygon", isPending && (result => isPending(result.value)), { hedge: false });
         if (historicalState && isPolygonResultState(value)) preferHistoricalReserve = url === polygonHistoricalStateReserve;
         return value;
       };

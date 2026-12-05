@@ -152,7 +152,8 @@ test("cuts a primary index silent past its budget off and matches from the catal
   assert.equal(net.signal("primary index")?.aborted, true, "the primary index request is aborted at its budget");
   assert.deepEqual(net.requests, [...cutOff, "Jupiter catalog", "account market"]);
   assert.deepEqual(await lookup.importing, pair({ market }));
-  assert.equal(net.budgets(), 2, "one budget each for the primary index and the catalog, none for the alternate");
+  // Every count of budgets includes the hedge timer of the account read.
+  assert.equal(net.budgets(), 3, "one budget each for the primary index and the catalog, none for the alternate");
   assert.equal(net.armed.size, 0, "no timer is pending once the lookup returned");
 });
 
@@ -337,7 +338,7 @@ test("leaves no timer behind once the lookup has settled", async t => {
   assert.equal(lookup.state(), "fulfilled");
   assert.deepEqual(await lookup.importing, pair({ market }));
   assert.deepEqual(net.requests, requests);
-  assert.equal(net.budgets(), 2);
+  assert.equal(net.budgets(), 3);
   assert.equal(net.armed.size, 0);
   await net.advance(60_000);
   assert.deepEqual(net.requests, requests, "nothing is aborted and nothing is requested after the lookup settled");
@@ -385,5 +386,5 @@ test("still runs the unbudgeted compacted searches of a closed window after cutt
   assert.deepEqual(net.requests, [
     ...cutOff, "alternate index", "primary index compacted", "alternate index compacted", "account market",
   ]);
-  assert.equal(net.budgets(), 1, "only the primary index got a budget");
+  assert.equal(net.budgets(), 2, "only the primary index got a budget");
 });
