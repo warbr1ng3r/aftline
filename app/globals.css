@@ -144,6 +144,10 @@ input::placeholder { color: var(--muted); }
 .walkthrough-proof li + li { margin-top: .45rem; }
 .evidence-journal, .evidence-pause { container: journal / inline-size; }
 .evidence-pause { margin-top: 3rem; }
+/* The heading of the position control is set off from the paragraph above it, and the two views of the table carry a word
+   that says what they change. */
+.evidence-journal > h2 { margin-top: 1.15rem; }
+.evidence-views { align-self: center; color: var(--muted); font-size: .875rem; }
 .evidence-table {
   width: 100%;
   table-layout: fixed;

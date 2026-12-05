@@ -97,17 +97,18 @@ export default async function BtcSettlementEvidence({ searchParams }: {
       </header>
       <p>{windows.length} consecutive windows with both payouts verified. {divergent.length} had opposite outcomes.
         {" "}{jupiterUp} settled Jupiter UP and Polymarket DOWN. {divergent.length - jupiterUp} settled Jupiter DOWN and Polymarket UP.</p>
-      <p>Each row links to original price and settlement transactions from this fixed twelve-hour sample.
-        {" "}{retried} windows completed after a retry following a Solana RPC read failure.
-        {" "}<a href="/api/evidence/btc-windows" download="aftline-btc-windows.json">Download journal JSON</a>
-        {" "}<a href="#last-windows-before-the-pause">A second block below holds the last five windows before Jupiter's series paused on December 5.</a>
-      </p>
-      <h2>$0 payouts on both positions</h2>
+      <p>Each row links to the original records from this fixed twelve-hour sample: on Solana the market&apos;s account and the
+        transactions that opened and settled it; on Polygon the price report and the payout.
+        {" "}In {retried} windows a Solana RPC read failed during Aftline&apos;s verification and the window was verified after a retry.</p>
+      <p className="evidence-links"><a href="/api/evidence/btc-windows" download="aftline-btc-windows.json">Download journal JSON</a>
+        {" · "}<a href="#last-windows-before-the-pause">A second block below holds the last five windows before Jupiter's series paused on December 5.</a></p>
+      <h2>Open a window where both positions would pay $0</h2>
       <div className="home-actions">
         <Link className="secondary action-link" href="/compare?side=DOWN#opposing-positions" prefetch={false}>Jupiter DOWN + Polymarket UP</Link>
         <Link className="secondary action-link" href="/compare?example=reverse&side=UP#opposing-positions" prefetch={false}>Jupiter UP + Polymarket DOWN</Link>
       </div>
       <nav className="home-actions" aria-label="Journal views">
+        <span className="evidence-views">Show</span>
         <Link href="/evidence" className={`${oppositeOnly ? "secondary" : "primary"} action-link`}
           aria-current={oppositeOnly ? undefined : "page"}>All {windows.length} windows</Link>
         <Link href="/evidence?view=opposite" className={`${oppositeOnly ? "primary" : "secondary"} action-link`}

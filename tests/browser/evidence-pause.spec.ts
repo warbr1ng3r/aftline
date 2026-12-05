@@ -153,7 +153,12 @@ test("shows the block below the view of the opposite outcomes, with a download w
   await expect(firstJournal(page).getByRole("row")).toHaveCount(7);
   await expect(block(page)).toHaveCount(1);
   await expect(block(page).getByRole("row")).toHaveCount(6);
-  await expect(page.getByRole("heading", { level: 2 })).toHaveText(["$0 payouts on both positions", "Last windows before Jupiter's series paused"]);
+  await expect(page.getByRole("heading", { level: 2 })).toHaveText(["Open a window where both positions would pay $0", "Last windows before Jupiter's series paused"]);
+  // The two links of the intro stand on a line of their own, apart from the sentence before them (a cold reader read
+  // "Download journal JSON A second block below holds …" as one sentence).
+  const links = page.getByText("Download journal JSON", { exact: true }).locator("..");
+  await expect(links).toHaveText(/Download journal JSON · A second block below holds the last five windows before Jupiter's series paused on December 5\./);
+  await expect(page.getByText("the window was verified after a retry.", { exact: false })).not.toContainText("Download journal JSON");
   // The first journal's download is still the only link whose name contains these words.
   await expect(page.getByRole("link", { name: "Download journal JSON" })).toHaveCount(1);
   await expect(download(page)).toHaveCount(1);
