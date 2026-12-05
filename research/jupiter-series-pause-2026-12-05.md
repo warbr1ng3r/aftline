@@ -184,27 +184,53 @@ From 2026-07-22T08:30:00Z (opensAt 1784709000) to 2026-12-05T06:30:00Z (opensAt 
 
 An earlier listing of the compacted accounts alone, at 2026-12-05T13:48:59Z with context slot 477799674, gave the same 12,981 with no gap. Every account of the program, read by its first 80 bytes at 2026-12-05T13:47:15Z, has one of four shapes: 61,869 of 35 bytes, 394 of the open market layout, 17 accounts of 74 bytes with the discriminator `3ad2a6f6f302b7c4` and one account of 80 bytes with the discriminator `95089ccaa0fcb0d9`. No other shape holds a newer market.
 
-A second script, `scripts/evidence/cross-check-series-history.mjs`, was written for this count without the lead's probe and imports nothing from `lib/`; it read the series twice on December 5 and confirmed it both times. It takes the two listings in the same order, draws 60 windows of the range with SHA-256 and searches for each one exactly in both layouts, searches for the twelve windows after the last one, and for the last one itself.
+A second script, `scripts/evidence/cross-check-series-history.mjs`, was written for this count without the lead's probe and imports nothing from `lib/`; it read the series three times on December 5 and confirmed it each time. It takes the two listings in the same order, draws 60 windows of the range with SHA-256 and searches for each one exactly in both layouts, searches for the twelve windows after the last one, and for the last one itself.
 
 ```
 fnm exec --using 26.14.0 -- node scripts/evidence/cross-check-series-history.mjs <report.json>
 ```
 
-| | First run | Second run |
+| | First run | Second run | Third run |
 |---|---|---|
-| Read, by the machine's clock | 14:21:46.463 – 14:25:14.824 UTC | 14:42:17.158 – 14:45:49.142 UTC |
-| Open listing, asked – answered, context slot | 14:21:48.339 – 14:21:48.416, slot 477808869 | 14:42:18.637 – 14:42:18.720, slot 477814619 |
-| Compacted listing, asked – answered, context slot | 14:21:49.719 – 14:21:51.143, slot 477808875 | 14:42:20.022 – 14:42:21.308, slot 477814625 |
-| Accounts, open layout / compacted layout | 273 / 61,878 | 268 / 61,885 |
-| Windows of the range held | 13,049 of 13,049 (66 open, 12,983 compacted) | 13,049 of 13,049 (65 open, 12,984 compacted) |
-| Missing; held by two accounts; compacted between the two reads | none | none |
-| Opening time on the grid after the last window | none, although 31 later windows had opened | none, although 32 later windows had opened |
-| The 60 drawn windows | each in exactly one account, all in the compacted layout | the same |
-| The twelve windows after the last one | no account in either layout | no account in either layout |
-| Reads, refused | 151, 0 | 151, 0 |
-| Comparisons, exit status | 16 of 16, 0 | 16 of 16, 0 |
+| Read, by the machine's clock | 14:21:46.463 – 14:25:14.824 UTC | 14:42:17.158 – 14:45:49.142 UTC | 16:45:25.010 – 16:48:54.996 UTC |
+| Open listing, asked – answered, context slot | 14:21:48.339 – 14:21:48.416, slot 477808869 | 14:42:18.637 – 14:42:18.720, slot 477814619 | 16:45:26.460 – 16:45:26.539, slot 477849212 |
+| Compacted listing, asked – answered, context slot | 14:21:49.719 – 14:21:51.143, slot 477808875 | 14:42:20.022 – 14:42:21.308, slot 477814625 | 16:45:27.841 – 16:45:29.100, slot 477849219 |
+| Accounts, open layout / compacted layout | 273 / 61,878 | 268 / 61,885 | 234 / 61,953 |
+| Windows of the range held | 13,049 of 13,049 (66 open, 12,983 compacted) | 13,049 of 13,049 (65 open, 12,984 compacted) | 13,049 of 13,049 (56 open, 12,993 compacted) |
+| Missing; held by two accounts; compacted between the two reads | none | none | none |
+| Opening time on the grid after the last window | none, although 31 later windows had opened | none, although 32 later windows had opened | none, although 41 later windows had opened |
+| The 60 drawn windows | each in exactly one account, all in the compacted layout | the same | the same |
+| The twelve windows after the last one | no account in either layout | no account in either layout | no account in either layout |
+| Reads, refused | 151, 0 | 151, 0 | 151, 0 |
+| Comparisons, exit status | 16 of 16, 0 | 16 of 16, 0 | 16 of 16, 0 |
 
 The two discriminators are Anchor's own: the first eight bytes of the SHA-256 of `account:Market` and of `account:ClosedMarket`. The script checked the layout instead of trusting the brief it was given, and found the brief eight bytes out: in the open layout bytes 54–62 repeat the opening time in whole seconds, and the closing time lies at bytes 62–70, which is where the application reads it. Three limits of the method stay: a compacted account names neither a feed nor a closing time, so it belongs to the series by its opening time on the grid alone, and no window is held by two accounts; the 60 drawn windows all lay more than a day back, so the exact search of the open layout was exercised only by the last window and the twelve after it; and in the two JSON reports the field `accounts` of a listing holds the account rows, not their number, which the output prints.
+
+### When the last market leaves the open listing
+
+The comparison page names the window of the newest market from the open listing only while that market opened at most a day before the check. From 06:30:01 UTC on December 6 the market of 06:30 UTC on December 5 is older than that, so the page then reads the compacted accounts slice by slice. That path had run against fixtures only, so it was taken on the real chain on December 5, before it is needed, with the application's own lookup (`lib/forecast-market.ts`, unmodified) and the answer to one request replaced: the open listing was returned once with no account and once with its real rows minus the fifteen-minute markets of the last two days, as it will be once the issuer has compacted them. Every other request had the real answer.
+
+| Run, by the machine's clock | 16:38:15 UTC | 16:38:30 UTC |
+|---|---|---|
+| The open listing, as returned to the application | no account | its 237 real rows minus the 57 fifteen-minute markets of 2026-12-04T16:30:00Z to 2026-12-05T06:30:00Z: 180 rows |
+| Slice 27412, rows / on the grid | 1 / 0 | 1 / 0 |
+| Slice 27411, rows / on the grid | 3 / 0 | 3 / 0 |
+| Slice 27410, rows / on the grid, newest | 66 / 66, 2026-12-04T16:15:00Z | 66 / 66, 2026-12-04T16:15:00Z |
+| Time of the three reads | 73, 73 and 78 ms | 72, 73 and 79 ms |
+| Whole import, of which the walk | 884 ms, about 220 ms | 890 ms, about 220 ms |
+| Sentence | no BTC 15-minute market since the window that opened at 16:15 UTC on December 4 (checked at 16:38 UTC on December 5) | the same |
+
+The whole compacted listing, read at 16:33:29 UTC, holds 12,992 accounts on the grid from 2026-07-22T08:30:00Z to 2026-12-04T16:15:00Z, and with the 57 open ones they are the 13,049 windows; the script's third run, begun at 16:45:25 UTC, counted them again as the market of 16:30 UTC was compacted. The walk's result is that market, and the two slices it read before hold nothing of the grid.
+
+The rows off the grid are accounts of other series whose stored number has the same bits 16–31 as the slice. A slice is named by two bytes of the stored number, whatever its unit, so such a row is met in most slices; the application keeps a row only when its number is a quarter hour in seconds. Eight slices, 27412 down to 27405, were read in the whole listing and one by one, twice, at 16:36:16 to 16:36:36 UTC and at 16:44:03 to 16:44:20 UTC: each slice read held exactly the accounts of that slice in the whole listing, with the same numbers, none to 73 of them, in 120 to 137 ms and 274 to 17,961 bytes, and six of the eight also one to three rows off the grid, ten in all. Six of the ten are five-minute markets, their numbers seconds times 10,000 plus 300, as 17928990000300 for 2026-10-25T03:30:00Z; four are numbers of the other feed's series, as 317872326000300, compacted between 2026-07-22 and 2026-08-21.
+
+How long a closed market stays open was measured on the accounts that hold the slot and time of their compaction at bytes 17–33. The boundary was fixed before the rows were read: every account of the grid that opened in the three days before the read. That is the 191 windows from 2026-12-02T16:45:00Z to 2026-12-04T16:15:00Z; all 191 are compacted, each 87,302 to 87,425 seconds after it opened, 87,343 in the median: 24 hours and 15 minutes, within about two minutes. The newest, opened at 16:15:00Z, was compacted at 16:30:23Z. So the market of 06:30 UTC on December 5 should leave the open listing between 06:45:02 and 06:47:05 UTC on December 6, and lie in slice 27411, the third that the walk reads: a forecast from three days of that lag, to be compared with the page on December 6.
+
+The lead's check reads the chain its own way and takes a second path from the same minute: when the open listing holds nothing of the last day, it reads the whole compacted listing. Called with its clock a day ahead at 16:38:46 UTC it answered from both listings in 1,479 ms: 58 open and 12,992 compacted accounts on the grid, the newest the market of 06:30 UTC on December 5, the same as from the open listing alone in 144 ms.
+
+The eleven older open accounts named under limits are now read: one is a fifteen-minute market of 2026-05-31T18:45:00Z that the issuer has not compacted, and ten are one-minute markets opened from 09:35:00Z to 09:44:00Z on 2026-05-28, each closed sixty seconds after it opened. None of the eleven opened within a day of a check made now, so the page names none of them.
+
+Three limits of these reads stay: the two runs replaced one answer of the application, and the application's walk from the deployment's own address is first seen on December 6; the time of compaction is a lag measured over three days, not a rule the issuer published; and the unit of the other feed's four numbers is not known.
 
 ### Jupiter's catalog
 
@@ -220,6 +246,6 @@ The Forecast guide, fetched at 12:04:29 UTC as text/markdown, says in its sectio
 
 - Why the series stopped, and whether it will resume. The reads show an absence of new markets and a closing routine that continues; they do not show a cause.
 - The page's sentence holds up to the minute it names, 12:05 UTC on December 5. The reads of the compacted slices and of the issuer's signatures at 12:23 and 12:24 UTC found none either, but nothing on the page notices a later market by itself.
-- The eleven older open accounts of the 15-minute group and the three compacted accounts of other series are not explained here.
+- The four compacted accounts of the other feed's series that a slice read meets are known by their numbers only (see "When the last market leaves the open listing", which also reads the eleven older open accounts).
 - The run is counted from the accounts the issuer keeps. A market that it created and later deleted outright would leave no account to count.
 - Five windows in which both venues agreed say nothing about how often outcomes differ; the journal of December 3 holds that sample.
