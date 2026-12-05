@@ -1,0 +1,82 @@
+[
+  {
+    "opensAt": 1796448600,
+    "retried": false,
+    "jupiter": {
+      "outcome": "DOWN",
+      "market": "FpaXvqEM5NKJiF1TunYxnuk2iA9vsXL5dpAkfa4QAayR",
+      "openingTransaction": "5zSB5LCMy7xG6R9GphdKCjv2pN1yW2LWNgETLyUYpaHWQQvS4KfQbvNsahhkq5ZwhebSopssdV1Ep8RDy8zHjWEB",
+      "settlementTransaction": "3wPAoAKbZEaMMgpbMkev8r2eBQ5TkcKqN7hZzUV3jdg4zQxrVRh8rs56RVW6QpPijDinvVa3abiCTRq1Gs3oPswn"
+    },
+    "polymarket": {
+      "condition": "0x01a251748586caf6c0346ad02d37ee4b20000000000000000000000000000000",
+      "outcome": "DOWN",
+      "reportTransaction": "0xc2a900c270558d98b42cad90e118f00f3c52fb1fa6d32105f2e1339f12d1663f",
+      "settlementTransaction": "0x9fef2f5dfe6666d16247a20dd3af9bd5eff7888b8ab10c8fb31518fa4bd2bea0"
+    }
+  },
+  {
+    "opensAt": 1796449500,
+    "retried": false,
+    "jupiter": {
+      "outcome": "DOWN",
+      "market": "6pgH1nz71AE8W2DTsCYmFfbuyicQ63NdAFfNbhzzYwAQ",
+      "openingTransaction": "3KnjRe2WbX9hHp6ocWbvoVtyA5WGwWrVajiNaDhJZsGpvzSdKhcfYzb3qcDa7uZzjjNp85vmLcr6xgm9d4nPqRuY",
+      "settlementTransaction": "44X35WZ5RUFueFa2ZE8MdNtmpJhJ5pHY4w6hQ2rmaCqifksrkKFAnm5aWfRarLuyKKanNCVQYoxoJQgJip8r1F6x"
+    },
+    "polymarket": {
+      "condition": "0x01ea8e7d69257a0442aad1e36c5f304a89000000000000000000000000000000",
+      "outcome": "DOWN",
+      "reportTransaction": "0xfcbd027a9bc5942893dbf299edfc792376700e4666b56998fc89fc144c6298be",
+      "settlementTransaction": "0xb2a9f3e24fdf3b5e53e3e83061b004c5f6b401715b0c5c59847ce261cc14fde6"
+    }
+  },
+  {
+    "opensAt": 1796450400,
+    "retried": false,
+    "jupiter": {
+      "outcome": "UP",
+      "market": "7qtVcxUVT8zFu9aHhqBB6gPncR4B5gW63AwiBNmVff3a",
+      "openingTransaction": "3VNBcwmWKfZfg5obSkHkdx2CNAcS3XaJboE98wDZCGktmUV2DczhjMjE19kbKUBCpRHVkQnywDniZj6LpDdQb9KK",
+      "settlementTransaction": "5hbeheCNi83an5rEMAfsn8Khw2SnvVSNyBdqwy3zNnpJVUxTV4emuYyhq5f7mpVxagk9BNUN8tBuG5C7yWBy3yfx"
+    },
+    "polymarket": {
+      "condition": "0x01e34ec7a2891943d3731a704c42069863000000000000000000000000000000",
+      "outcome": "UP",
+      "reportTransaction": "0xcf5b8afa94f2eec6ab0de3f120460f086b26df5cd6271a4c0309aa5294202c50",
+      "settlementTransaction": "0x9f11c60bd5aa732facf45b1aee040257eee8c4d9ec97cb8a04a29cb53f23a8f6"
+    }
+  },
+  {
+    "opensAt": 1796451300,
+    "retried": false,
+    "jupiter": {
+      "outcome": "UP",
+      "market": "AYdvtVKqVzfdxTsJrZSA37LTQZU6Tz6jLatNPQkvuANR",
+      "openingTransaction": "3MwhMwec6Ytcw7b61pAjtYLuPLizeDb9yGn2JZhWGZ8isWvjUapu9bHJ3Lc9sf74fXhcyLv86b6rYafXXsLhHZAS",
+      "settlementTransaction": "3W1aHWQV3rvE77xfATwW4tv7Bf29mM7nbvGpHNaeCg4c6iFoBtwktxtc6qsWaTgrVpnrMQxrkFmGWFuDRWFUWfx5"
+    },
+    "polymarket": {
+      "condition": "0x010c17a19d2c50a08e712fa5b6d6894bfd000000000000000000000000000000",
+      "outcome": "UP",
+      "reportTransaction": "0x22f8ca82d0f04cb54c71f1790ab5c19491002d24dcbb08a8334a2f52ee3db8fa",
+      "settlementTransaction": "0x2a1a0a8e61670bd97ce06a1fb4c0791f2429245f904f9932ae176de1ef2336cb"
+    }
+  },
+  {
+    "opensAt": 1796452200,
+    "retried": false,
+    "jupiter": {
+      "outcome": "DOWN",
+      "market": "7JEvK54yYja3PR3QdM2BAJybAJF5kL8CoHtgwh2R5HhL",
+      "openingTransaction": "48XShHedyULHKGuCkUaCULmopLpfnYd5SFe5xKVv2xBH4EQtm8s7hRgGcbxo7gVk7hqfFFY7aZ5bS2trN4t7eFSb",
+      "settlementTransaction": "5mHGmLwkwPMFuXsuHvvz1L12iA6ZCsg1qoazs6oE19TC6bZHp9jQLSkV7d8uUeVqrKpHBEaShF9cgZQo9ACFuMqs"
+    },
+    "polymarket": {
+      "condition": "0x01d5a181bb2ba152d0b0021c631b8da4ff000000000000000000000000000000",
+      "outcome": "DOWN",
+      "reportTransaction": "0x7a53261458491559b8b309ec7d3f3b45b21c52496f5efefebada79b9e8ec8b2c",
+      "settlementTransaction": "0x94f995b0cf2b0ee2e02f475e2de4db1872c8bbe9ddc3332d6fa012d616cd8860"
+    }
+  }
+]
