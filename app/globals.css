@@ -504,5 +504,11 @@ legend { font-size: .875rem; font-weight: 650; margin-bottom: .45rem; }
   .shell.compare-shell { padding-top: 1rem; }
   .terminal-intro.compare-intro { gap: .75rem; margin-bottom: .75rem; }
   .terminal-intro.compare-intro h1 { font-size: clamp(1.5rem, 9.4vw - 2.26px, 2rem); }
+  /* The title says what the page is; the label above it costs a line of the phone's first screen. */
+  .compare-intro .eyebrow { display: none; }
+}
+@media (max-width: 480px) {
+  /* One line for the pair and its kind, so that the window, the status and the amount start higher. */
+  .market-strip .market-identity > div { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 .6rem; }
 }
 /* end iteration 3, message */
