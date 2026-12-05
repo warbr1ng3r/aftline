@@ -539,10 +539,11 @@ export default async function ComparePage({ searchParams }: {
       </div>}
     </MarketImportForm>
     {/* Under the alert of a paused series: why there is no comparison and how Aftline knows, and, for the pause the evidence
-        page records, where the series stopped and a recorded window to follow. The alert's links stay the first thing on the
-        screen. */}
+        page records, where the series stopped and a recorded window to watch; last, what happens when the venue publishes
+        again. The alert's links stay the first thing on the screen, and the note's own links stand above its last sentence,
+        so that they stay inside a phone's first screen. */}
     {latestOpensAt !== undefined && <div className="notice subtle" data-testid="series-pause-note">
-      <strong>A comparison needs a market from both venues for the same window.</strong>
+      <strong>A comparison needs a market from both venues, Jupiter Forecast and Polymarket, for the same window.</strong>
       {` Aftline read Jupiter Forecast's issuer program on Solana: its latest BTC 15-minute market is the window named above` +
         (latestOpensAt === seriesLastOpensAt
           ? `, where a series that had run without a gap from ${dayWithYear(seriesFirstOpensAt)} to ${dayWithYear(seriesLastOpensAt)} — ` +
@@ -550,8 +551,9 @@ export default async function ComparePage({ searchParams }: {
           : ". ")}
       {latestOpensAt === seriesLastOpensAt && <>
         <Link prefetch={false} href="/evidence#last-windows-before-the-pause">Where the series stopped, on the evidence page ↗</Link>
-        {" · "}<Link prefetch={false} href="/walkthrough">Watch a recorded window from close to verified payouts ↗</Link>
+        {" · "}<Link prefetch={false} href="/walkthrough">Watch the video: a recorded window from close to verified payouts ↗</Link>{" "}
       </>}
+      When Jupiter Forecast publishes a market again, the live window shows its comparison again.
     </div>}
   </section>;
 

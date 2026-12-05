@@ -21,15 +21,17 @@ const comparison = "Open the latest comparison, 11:30–11:45 UTC on December 3 
 const comparisonPath = `/compare?market=${encodeURIComponent(polymarket(latest))}`;
 expect(windows.some(window => window.opensAt === latest)).toBe(true);
 
-// The recorded pause of the series, 2026-12-05: under the alert the page also says why there is no comparison and how it knows,
-// and where the series stopped. For any other pause the first two sentences stand alone.
+// Under the alert of a paused series the page says why there is no comparison, how it knows and what happens when the venue
+// publishes again. For the recorded pause of the series, 2026-12-05, it also says where the series stopped and links to it and to
+// the recorded video.
 const recorded = 1_796_452_200;      // 06:30–06:45 UTC on 2026-12-05, the last window of the December 5 journal
-const why = "A comparison needs a market from both venues for the same window. Aftline read Jupiter Forecast's issuer program on " +
-  "Solana: its latest BTC 15-minute market is the window named above.";
-const recordedNote = "A comparison needs a market from both venues for the same window. Aftline read Jupiter Forecast's issuer " +
-  "program on Solana: its latest BTC 15-minute market is the window named above, where a series that had run without a gap from " +
-  "July 22, 2026 to December 5, 2026 — 13,049 windows — stopped for the first time. Where the series stopped, on the evidence " +
-  "page ↗ · Watch a recorded window from close to verified payouts ↗";
+const again = " When Jupiter Forecast publishes a market again, the live window shows its comparison again.";
+const why = "A comparison needs a market from both venues, Jupiter Forecast and Polymarket, for the same window. Aftline read " +
+  "Jupiter Forecast's issuer program on Solana: its latest BTC 15-minute market is the window named above." + again;
+const recordedNote = "A comparison needs a market from both venues, Jupiter Forecast and Polymarket, for the same window. Aftline " +
+  "read Jupiter Forecast's issuer program on Solana: its latest BTC 15-minute market is the window named above, where a series " +
+  "that had run without a gap from July 22, 2026 to December 5, 2026 — 13,049 windows — stopped for the first time. Where the " +
+  "series stopped, on the evidence page ↗ · Watch the video: a recorded window from close to verified payouts ↗" + again;
 const note = (page: Page) => page.getByTestId("series-pause-note");
 
 const test = browserTest.extend<{ pinnedServer: { base: string; mode: string; listings: string } }>({
