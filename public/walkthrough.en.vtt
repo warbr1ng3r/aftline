@@ -1,46 +1,40 @@
 WEBVTT
 
-00:00:00.280 --> 00:00:05.114
-You hold a Bitcoin position on Jupiter Forecast and consider hedging it on Polymarket.
+00:00:00.280 --> 00:00:04.921
+Aftline compares the same Bitcoin window on Jupiter Forecast and on Polymarket.
 
-00:00:05.244 --> 00:00:08.795
-Choose opposite sides before close and see when both would pay zero.
+00:00:05.627 --> 00:00:09.605
+Hypothetical positions: nothing is traded and no wallet is connected.
 
-00:00:09.513 --> 00:00:13.136
-The window closes. Aftline waits for finalized records.
+00:00:10.327 --> 00:00:12.494
+A window counts down on both venues.
 
-00:00:13.847 --> 00:00:17.570
-After close, this same tab verifies both mainnet payouts.
+00:00:12.624 --> 00:00:17.561
+Once it closes, Aftline reads the finalized payouts of both venues in the same tab.
 
-00:00:17.700 --> 00:00:22.319
-This round settled Down on both venues. One of the chosen positions would pay out.
+00:00:18.293 --> 00:00:27.504
+Verified means both venue payouts were recalculated from the opening and closing prices in finalized Solana and Polygon records and match what each venue paid out.
 
-00:00:23.047 --> 00:00:26.987
-Earlier that day, spot went up while the sixty-second average fell.
+00:00:28.227 --> 00:00:33.172
+Two finalized transactions, one market account, and a payout anyone can check.
 
-00:00:27.117 --> 00:00:29.944
-Jupiter settled Up. Polymarket settled Down.
+00:00:33.302 --> 00:00:36.434
+Every value on this slide is read from the window's own receipt.
 
-00:00:30.074 --> 00:00:33.848
-The Jupiter Down and Polymarket Up positions would both have paid zero.
+00:00:37.893 --> 00:00:42.221
+A real transaction from another market is rejected, with the reason on screen.
 
-00:00:34.580 --> 00:00:38.583
-Click Recheck to verify the receipt again from the original chain records.
+00:00:42.927 --> 00:00:48.078
+Every recorded window keeps its receipt: the finalized transactions behind its result.
 
-00:00:39.313 --> 00:00:44.138
-On Solana, Aftline matches both Jupiter instructions to the same market account.
+00:00:48.208 --> 00:00:50.319
+Each proof opens on a block explorer.
 
-00:00:44.268 --> 00:00:49.396
-It checks the Chainlink verifier call, Bitcoin feed, and both observation times.
+00:00:51.027 --> 00:00:58.048
+In the reference window Jupiter Forecast settled UP and Polymarket settled DOWN, so both hypothetical positions pay zero.
 
-00:00:49.526 --> 00:00:55.192
-The closing price rose. The calculated outcome and payout must match Jupiter’s finalized account.
+00:00:58.760 --> 00:01:04.401
+The evidence journal lists the recorded windows with both verified payouts and the transactions behind them.
 
-00:00:55.913 --> 00:00:59.672
-A valid Solana transaction from another round still fails this check.
-
-00:00:59.802 --> 00:01:02.736
-Aftline rejects it because the market account differs.
-
-00:01:03.447 --> 00:01:07.945
-Open the comparison on Aftline and verify the evidence without connecting a wallet.
+00:01:05.860 --> 00:01:12.254
+Aftline matches Jupiter Forecast and Polymarket by their UTC window and verifies each payout after close.
