@@ -134,7 +134,7 @@ async function run(t: TestContext, scenario: Scenario, runOf?: { replay: string;
   // A server of the run: without a shared directory the preload keeps its answers inside one process. A server with
   // a fixture of its own gets the preload first, the way playwright.config.ts hands it to every server of a run.
   const server = spawn(process.execPath, ["--require", own?.fixture ?? preload, "--eval", child, scenario], {
-    env: { ...process.env, NODE_OPTIONS: own ? `--require=${preload}` : process.env.NODE_OPTIONS,
+    env: { ...process.env, NODE_OPTIONS: own ? `--require="${preload}"` : process.env.NODE_OPTIONS,
       AFTLINE_OUTAGE_MARKER: own?.marker, AFTLINE_E2E_RPC_COUNT_DIR: join(directory, "counts"),
       AFTLINE_E2E_RPC_REPLAY_DIR: runOf?.replay, AFTLINE_REPLAY_TEST_PORT: String(runOf?.port ?? 0) },
   });
