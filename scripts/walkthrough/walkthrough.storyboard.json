@@ -1,0 +1,149 @@
+{
+  "id": "walkthrough",
+  "mode": "captured-proof-healthy",
+  "preloads": ["preloads/live-lead.cjs"],
+  "env": { "AFTLINE_LIVE_LEAD_SECONDS": "4" },
+  "fps": 30,
+  "width": 1440,
+  "height": 900,
+  "scale": 2,
+  "routes": [
+    { "url": "**/walkthrough.mp4", "file": "public/walkthrough.mp4" },
+    { "url": "**/walkthrough.jpg", "file": "public/walkthrough.jpg" },
+    { "url": "**/walkthrough.en.vtt", "file": "public/walkthrough.en.vtt" }
+  ],
+  "stills": [
+    { "scene": "intro", "at": 0.6, "name": "intro" },
+    { "scene": "hypothetical", "at": 1.6, "name": "hypothetical" },
+    { "scene": "replay", "at": 5.3, "name": "replay" },
+    { "scene": "verified", "at": 9.3, "name": "verified" },
+    { "scene": "slide", "at": 5.0, "name": "slide" },
+    { "scene": "rejected", "at": 4.5, "name": "rejected" },
+    { "scene": "recorded", "at": 7.6, "name": "recorded" },
+    { "scene": "reference", "at": 7.0, "name": "reference" },
+    { "scene": "evidence", "at": 6.9, "name": "evidence" },
+    { "scene": "end", "at": 0.5, "name": "end" },
+    { "scene": "end", "at": 0.5, "name": "poster" }
+  ],
+  "scenes": [
+    {
+      "id": "intro",
+      "navigate": { "capturedWindow": { "side": "DOWN" } },
+      "badge": null,
+      "setup": [ { "expect": { "text": "Payouts verified" } } ],
+      "steps": [
+        { "hold": true, "duration": 1.0 },
+        { "scroll": { "to": "bottom" }, "duration": 2.4 },
+        { "hold": true, "fill": true }
+      ]
+    },
+    {
+      "id": "hypothetical",
+      "navigate": { "capturedWindow": { "side": "DOWN" } },
+      "badge": null,
+      "setup": [ { "expect": { "text": "Payouts verified" } } ],
+      "steps": [
+        { "hold": true, "duration": 0.5 },
+        { "click": { "role": "button", "name": "Jupiter UP", "exact": true }, "duration": 1.2 },
+        { "click": { "role": "button", "name": "Jupiter DOWN", "exact": true }, "duration": 1.2 },
+        { "hold": true, "fill": true }
+      ]
+    },
+    {
+      "id": "replay",
+      "mode": "captured-proof-manual-live",
+      "navigate": { "capturedWindow": { "side": "DOWN" } },
+      "badge": "REPLAY · {{date}} · {{time}} UTC",
+      "setup": [ { "expect": { "text": "Live window" } } ],
+      "steps": [
+        { "hold": true, "duration": 4.0 },
+        { "hold": true, "duration": 0.5 },
+        { "mode": "captured-proof-partial" },
+        { "click": { "role": "button", "name": "Refresh finalized proofs", "exact": false }, "duration": 0.04 },
+        { "expect": { "text": "Awaiting proof" } },
+        { "badge": "SAME TAB · AWAITING PROOF", "duration": 1.5 },
+        { "mode": "captured-proof-healthy" },
+        { "click": { "role": "button", "name": "Refresh finalized proofs", "exact": false }, "duration": 0.04 },
+        { "expect": { "text": "Payouts verified" } },
+        { "badge": "SAME TAB · PAYOUTS VERIFIED", "fill": true }
+      ]
+    },
+    {
+      "id": "verified",
+      "navigate": { "capturedWindow": { "side": "DOWN" } },
+      "badge": "PAYOUTS VERIFIED · {{date}} · {{time}} UTC",
+      "setup": [ { "expect": { "text": "Payouts verified" } } ],
+      "steps": [
+        { "hold": true, "duration": 1.6 },
+        { "scroll": { "selector": "#jupiter-proof", "offset": -150 }, "duration": 2.6 },
+        { "hold": true, "fill": true }
+      ]
+    },
+    {
+      "id": "slide",
+      "navigate": { "capturedWindow": { "side": "DOWN" } },
+      "badge": null,
+      "setup": [ { "expect": { "text": "Payouts verified" } } ],
+      "steps": [
+        { "slide": { "receipt": "page" }, "fade": 0.4, "duration": 8.866 },
+        { "slide": null, "fade": 0.4, "fill": true }
+      ]
+    },
+    {
+      "id": "rejected",
+      "navigate": { "capturedWindow": { "side": "DOWN" } },
+      "badge": null,
+      "setup": [ { "expect": { "text": "Payouts verified" } }, { "scroll": "bottom" } ],
+      "steps": [
+        { "type": { "selector": "#forecast-jupiter", "text": { "fixture": "foreignClose" } }, "duration": 1.1 },
+        { "click": { "role": "button", "name": "Check Jupiter transaction", "exact": true }, "duration": 0.9 },
+        { "expect": { "text": "Transaction rejected" } },
+        { "badge": "WRONG JUPITER MARKET", "fill": true }
+      ]
+    },
+    {
+      "id": "recorded",
+      "navigate": "/walkthrough",
+      "badge": null,
+      "setup": [ { "expect": { "text": "From live window to verified payout" } } ],
+      "steps": [
+        { "hold": true, "duration": 1.2 },
+        { "navigate": { "capturedWindow": { "side": "DOWN" } } },
+        { "hold": true, "duration": 0.6 },
+        { "scroll": { "selector": "#jupiter-proof", "offset": -150 }, "duration": 2.0 },
+        { "hold": true, "fill": true }
+      ]
+    },
+    {
+      "id": "reference",
+      "navigate": "/walkthrough",
+      "badge": null,
+      "setup": [ { "expect": { "text": "From live window to verified payout" } } ],
+      "steps": [
+        { "hold": true, "duration": 0.8 },
+        { "navigate": "/compare?side=DOWN#opposing-positions" },
+        { "hold": true, "duration": 0.8 },
+        { "scroll": { "to": 170 }, "duration": 1.6 },
+        { "hold": true, "fill": true }
+      ]
+    },
+    {
+      "id": "evidence",
+      "navigate": "/evidence",
+      "badge": "EVIDENCE JOURNAL · {{count}} WINDOWS",
+      "setup": [ { "expect": { "text": "BTC settlement evidence" } } ],
+      "steps": [
+        { "hold": true, "duration": 1.6 },
+        { "scroll": { "to": 900 }, "duration": 3.0 },
+        { "hold": true, "fill": true }
+      ]
+    },
+    {
+      "id": "end",
+      "navigate": { "capturedWindow": { "side": "DOWN" } },
+      "badge": null,
+      "setup": [ { "expect": { "text": "Payouts verified" } } ],
+      "steps": [ { "hold": true, "fill": true } ]
+    }
+  ]
+}

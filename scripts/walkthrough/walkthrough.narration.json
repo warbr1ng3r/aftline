@@ -1,0 +1,34 @@
+{
+  "id": "walkthrough",
+  "voice": "Samantha",
+  "leadIn": 0.28,
+  "sceneLeadIn": 0.26,
+  "gap": 0.13,
+  "hold": 0.46,
+  "fps": 30,
+  "scenes": [
+    { "id": "intro", "sentences": [
+      "Aftline compares the same Bitcoin window on Jupiter Forecast and on Polymarket." ] },
+    { "id": "hypothetical", "sentences": [
+      "Hypothetical positions: nothing is traded and no wallet is connected." ] },
+    { "id": "replay", "sentences": [
+      "A window counts down on both venues.",
+      "Once it closes, Aftline reads the finalized payouts of both venues in the same tab." ] },
+    { "id": "verified", "sentences": [
+      "Verified means both venue payouts were recalculated from the opening and closing prices in finalized Solana and Polygon records and match what each venue paid out." ] },
+    { "id": "slide", "hold": 1.2, "sentences": [
+      "Two finalized transactions, one market account, and a payout anyone can check.",
+      "Every value on this slide is read from the window's own receipt." ] },
+    { "id": "rejected", "sentences": [
+      "A real transaction from another market is rejected, with the reason on screen." ] },
+    { "id": "recorded", "sentences": [
+      "Every recorded window keeps its receipt: the finalized transactions behind its result.",
+      "Each proof opens on a block explorer." ] },
+    { "id": "reference", "sentences": [
+      "In the reference window Jupiter Forecast settled UP and Polymarket settled DOWN, so both hypothetical positions pay zero." ] },
+    { "id": "evidence", "hold": 1.2, "sentences": [
+      "The evidence journal lists the recorded windows with both verified payouts and the transactions behind them." ] },
+    { "id": "end", "hold": 2.0, "sentences": [
+      "Aftline matches Jupiter Forecast and Polymarket by their UTC window and verifies each payout after close." ] }
+  ]
+}
