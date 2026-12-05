@@ -274,6 +274,7 @@ export default async function ComparePage({ searchParams }: {
   let sharedReceipt: ReturnType<typeof readSharedReceipt>;
   let journalEntry: typeof journal[number] | undefined;
   let error: string | undefined;
+  let latestOpensAt: number | undefined;
   let canRetry = false;
   let importRetryAfter: number | undefined;
   let catalogRetryAfter = 0;
@@ -318,6 +319,7 @@ export default async function ComparePage({ searchParams }: {
     if (marketById) canonicalIdLink = importUrl;
   } catch (failure) {
     error = failure instanceof ReviewError ? failure.message : "The market pair could not be loaded. Try again shortly.";
+    latestOpensAt = failure instanceof ReviewError ? failure.latestOpensAt : undefined;
     canRetry = !(failure instanceof ReviewError) || failure.status >= 500;
     const retryAfter = failure instanceof ReviewError ? failure.retryAfter : undefined;
     importRetryAfter = canRetry ? Math.max(catalogRetryAfter, retryAfter ?? 0) : retryAfter;
@@ -520,6 +522,8 @@ export default async function ComparePage({ searchParams }: {
         </>}{receiptRecoveryMarket && <>
           <PositionProofLink href={shareUrl(receiptRecoveryMarket)}>Open this market ↗</PositionProofLink>{" · "}
         </>}<Link href="/compare">Open verified example ↗</Link>
+        {latestOpensAt !== undefined && <>{" · "}<Link prefetch={false} href={shareUrl(canonicalImportUrl({ opensAt: latestOpensAt }))}>
+          Open the {time(latestOpensAt)}–{time(latestOpensAt + 900)} UTC comparison ↗</Link></>}
       </div>}
     </MarketImportForm>
   </section>;

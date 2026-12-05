@@ -447,7 +447,55 @@ async function findJupiterMarket(opensAt: number): Promise<ForecastPair["jupiter
       ? " Paste the Jupiter Forecast market link for the same window." : "";
     throw new ReviewError(503, `Jupiter Forecast market lookup is temporarily unavailable.${guidance}`, retryAfter);
   }
-  throw new ReviewError(missingMarketStatus(opensAt), "Jupiter Forecast has no finalized BTC 15-minute market for this window yet.");
+  // What the issuer published last, for a window that has none: the index without an opening time, read once per
+  // account layout. Measured on 2026-12-05: 354–372 open BTC/USD accounts answer in 69–139 ms, the 61 794 compacted
+  // accounts (14.8 MB) in 1.0–1.5 s. A closed market is compacted about 24 hours after its close, so a market of the
+  // last day is in the open listing; an older one there may be a market the issuer never compacted. A read that
+  // fails, is cut off at its budget or yields nothing valid leaves no finding.
+  const publishedBudgetMs = 3_000;
+  async function latestPublishedOpensAt(at: number): Promise<number | undefined> {
+    const newest = async (compacted: boolean) => {
+      // Bytes 8–70 of the 676-byte layout: version, opening time and closing time. A 35-byte account ends at 35.
+      const slice = compacted ? 9 : 62;
+      const accounts = await withinBudget(publishedBudgetMs, signal => mainnetRpc.getProgramAccounts(forecastIssuer, {
+        commitment: "finalized", encoding: "base64", withContext: false, dataSlice: { offset: 8, length: slice },
+        filters: [
+          { dataSize: compacted ? 35n : 676n },
+          filter(0n, Buffer.from(compacted ? closedMarketDiscriminator : discriminator, "hex")),
+          ...(compacted ? [] : [filter(22n, Buffer.from(spotFeed, "hex"))]),
+        ],
+      }).send({ abortSignal: withCaller(rpcRequest().abortSignal, signal) }));
+      const opened = accounts.flatMap(({ account }) => {
+        const data = Buffer.from(account.data[0], "base64");
+        const time = data.length === slice && data[0] === 1 ? Number(data.readBigUInt64LE(1)) : NaN;
+        // The BTC 5-minute series shares this layout and stores its open time in units of 10^-4 s.
+        return isQuarterHour(time) && time <= at && (compacted || Number(data.readBigUInt64LE(54)) === time + 900)
+          ? [time] : [];
+      });
+      return opened.length ? Math.max(...opened) : undefined;
+    };
+    try {
+      const latestOpen = await newest(false);
+      if (latestOpen !== undefined && at - latestOpen <= 86_400) return latestOpen;
+      const latestClosed = await newest(true);
+      return latestClosed === undefined ? undefined : Math.max(latestOpen ?? 0, latestClosed);
+    } catch {
+      return undefined;
+    }
+  }
+  const checkedAt = Math.floor(Date.now() / 1_000);
+  const latest = checkedAt < opensAt ? undefined : await latestPublishedOpensAt(checkedAt);
+  // A market can arrive a little after its window opens, and one window without a market is no pause yet: the
+  // requested window and the one before it must both have none. A later market means the series publishes again.
+  if (latest === undefined || latest > opensAt - 1_800) {
+    throw new ReviewError(missingMarketStatus(opensAt), "Jupiter Forecast has no finalized BTC 15-minute market for this window yet.");
+  }
+  const clock = (seconds: number) => new Date(seconds * 1_000).toISOString().slice(11, 16);
+  const day = (seconds: number) => new Date(seconds * 1_000)
+    .toLocaleDateString("en-US", { timeZone: "UTC", month: "long", day: "numeric" });
+  throw new ReviewError(missingMarketStatus(opensAt), `Jupiter Forecast has published no BTC 15-minute market since the ` +
+    `window that opened at ${clock(latest)} UTC on ${day(latest)} (checked at ${clock(Math.floor(Date.now() / 1_000))} UTC).`,
+  undefined, latest);
 }
 
 type PolymarketListing = {

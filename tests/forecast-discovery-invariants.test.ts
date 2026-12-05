@@ -23,6 +23,8 @@ const names = { first, second, third } as const;
 const ambiguous = "Several Jupiter markets match this window. Import the intended Jupiter market link.";
 const unavailable = "Jupiter Forecast market lookup is temporarily unavailable.";
 const missing = "Jupiter Forecast has no finalized BTC 15-minute market for this window yet.";
+// Once the window has opened, a missing market is followed by the listings of what the issuer published last.
+const published = ["primary", "primary closed"];
 // Shown only for a closed window when no source completed.
 const closedGuidance = unavailable + " Paste the Jupiter Forecast market link for the same window.";
 const closedMismatch = "The closed Jupiter Forecast candidate does not match this window. Import the intended Jupiter market link.";
@@ -172,8 +174,10 @@ test("asks every index and the catalog for exactly this window before trusting a
     ],
   };
   const lookup = (source: string) => ({ host: source, method: "getProgramAccounts", params: [forecastIssuer, query] });
-  await check(world, ["primary", "catalog:live", "alternate"], { error: { status: 503, message: missing, retryAfter: undefined } });
-  assert.deepEqual(world.requests, [lookup(primary), lookup(alternate)]);
+  await check(world, ["primary", "catalog:live", "alternate", ...published],
+    { error: { status: 503, message: missing, retryAfter: undefined } });
+  // The two exact queries come first; the listings of what the issuer published last follow.
+  assert.deepEqual(world.requests.slice(0, 2), [lookup(primary), lookup(alternate)]);
   const events = "https://lite-api.jup.ag/prediction/v1/events?provider=bisonfi&category=crypto&tag=15m&includeMarkets=true&sortBy=beginAt";
   assert.deepEqual(world.catalogs, [{ cache: "no-store", url: `${events}&filter=live&sortDirection=desc&start=0&end=15` }]);
 
@@ -215,7 +219,8 @@ test("treats the Jupiter catalog as hints and verifies each distinct listed mark
     { ...leg(second), marketPda: "not-an-address" },
     { provider: "bisonfi", openTime: opensAt, closeTime: opensAt + 900 },
   );
-  await check(world, ["primary", "catalog:live", "alternate"], { error: { status: 503, message: missing, retryAfter: undefined } });
+  await check(world, ["primary", "catalog:live", "alternate", ...published],
+    { error: { status: 503, message: missing, retryAfter: undefined } });
   world.sources.alternate = index(first);
   world.accounts = { first: exact() };
   await check(world, ["primary", "catalog:live", "alternate", "first@node"], { pair: pairFor({ market: first }) });
@@ -299,7 +304,8 @@ test("finishes an unreadable account from the reserve RPC before judging a candi
 
   // A supported-layout conflict ends the read: the reserve RPC is not asked for a second opinion.
   world.accounts = { first: { node: market(opensAt, foreignOwner), beta: market() } };
-  await check(world, ["primary", "first@node", "catalog:live", "alternate"],
+  // The primary index answers the open listing without account data: that read fails and nothing more is read.
+  await check(world, ["primary", "first@node", "catalog:live", "alternate", "primary"],
     { error: { status: 503, message: missing, retryAfter: undefined } });
 });
 
@@ -355,7 +361,8 @@ test("resolves one compacted candidate for a closed window and rejects anything 
   // While the window is still live a compacted account is neither a match nor a conflict.
   world.now = (opensAt + 60) * 1_000;
   world.sources = { primary: index(first) };
-  await check(world, ["primary", "first@node", "catalog:live", "alternate"],
+  // The primary index answers the open listing without account data: that read fails and nothing more is read.
+  await check(world, ["primary", "first@node", "catalog:live", "alternate", "primary"],
     { error: { status: 503, message: missing, retryAfter: undefined } });
 });
 
@@ -424,8 +431,9 @@ test("reports a missing market only after every source answered, using the sourc
   const upcoming = ["primary", "catalog:upcoming", "alternate"];
   const closed = ["primary", "alternate", "primary closed", "alternate closed"];
   for (const [offset, reads, status] of [
-    [-300, upcoming, 503], [-301, ["primary", "alternate"], 404], [0, live, 503], [899, live, 503],
-    [900, closed, 503], [1_199, closed, 503], [1_200, closed, 404],
+    [-300, upcoming, 503], [-301, ["primary", "alternate"], 404], [0, [...live, ...published], 503],
+    [899, [...live, ...published], 503], [900, [...closed, ...published], 503], [1_199, [...closed, ...published], 503],
+    [1_200, [...closed, ...published], 404],
   ] as const) {
     world.now = (opensAt + offset) * 1_000;
     await t.test(`opensAt ${offset < 0 ? "-" : "+"}${Math.abs(offset)}`, () => check(world, [...reads],
