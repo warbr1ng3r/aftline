@@ -82,11 +82,10 @@ function JournalTable({ label, rows }: { label: string; rows: JournalRow[] }) {
 export default async function BtcSettlementEvidence({ searchParams }: {
   searchParams: Promise<{ view?: string | string[] }>;
 }) {
-  // The block of the pause and its download belong to the full journal. The view of the opposite outcomes stays as it
-  // was, with the one journal download: its name there has to stay unique.
+  // The block of the pause stands below both views. The name of its download does not contain the first journal's, so that
+  // name stays unique on the page.
   const oppositeOnly = (await searchParams).view === "opposite";
   const rows = oppositeOnly ? divergent : windows;
-  const full = !oppositeOnly;
   // The journal keeps its own container, which names its tables, and the block below has the same named container, so
   // both tables stack alike on a narrow screen.
   return <main className="shell">
@@ -100,7 +99,7 @@ export default async function BtcSettlementEvidence({ searchParams }: {
       <p>Each row links to original price and settlement transactions from this fixed twelve-hour sample.
         {" "}{retried} windows completed after a retry following a Solana RPC read failure.
         {" "}<a href="/api/evidence/btc-windows" download="aftline-btc-windows.json">Download journal JSON</a>
-        {full && " A second block below holds the last five windows before Jupiter's series paused on December 5."}
+        {" A second block below holds the last five windows before Jupiter's series paused on December 5."}
       </p>
       <h2>$0 payouts on both positions</h2>
       <div className="home-actions">
@@ -115,16 +114,16 @@ export default async function BtcSettlementEvidence({ searchParams }: {
       </nav>
       <JournalTable label="Verified BTC settlement windows" rows={rows} />
     </div>
-    {full && <section className="evidence-pause" aria-label="Last windows before Jupiter's series paused">
+    <section className="evidence-pause" aria-label="Last windows before Jupiter's series paused">
       <h2>Last windows before Jupiter's series paused</h2>
       <p>{day(pauseFirst, true)} · {utcTime(pauseFirst)}–{utcTime(pauseLast + 900)} UTC · {paused.length} consecutive windows with both payouts verified.
         {" "}Jupiter Forecast's issuer program has created no BTC 15-minute market since the window that opened at {utcTime(pauseLast)} UTC on {day(pauseLast)} (its accounts were read at {utcTime(pauseReadAt)} UTC on {day(pauseReadAt)}).</p>
       <p><Link href={`/compare?market=${encodeURIComponent(`https://polymarket.com/event/btc-updown-15m-${pauseLast}`)}`} prefetch={false}>
           Open the {utcTime(pauseLast)}–{utcTime(pauseLast + 900)} UTC comparison ↗
         </Link>
-        {" · "}<a href="/api/evidence/btc-windows-2026-12-05" download="aftline-btc-windows-2026-12-05.json">Download journal JSON (December 5)</a>
+        {" · "}<a href="/api/evidence/btc-windows-2026-12-05" download="aftline-btc-windows-2026-12-05.json">Download the December 5 journal JSON</a>
       </p>
       <JournalTable label="BTC settlement windows before Jupiter's series paused" rows={paused} />
-    </section>}
+    </section>
   </main>;
 }

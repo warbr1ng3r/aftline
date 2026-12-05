@@ -35,7 +35,7 @@ function expectedRecheck({ jupiter, polymarket }: Entry) {
 const block = (page: Page) => page.getByRole("region", { name: heading });
 const table = (page: Page) => block(page).getByRole("table", { name: "BTC settlement windows before Jupiter's series paused" });
 const firstJournal = (page: Page) => page.getByRole("table", { name: "Verified BTC settlement windows" });
-const download = (page: Page) => block(page).getByRole("link", { name: "Download journal JSON (December 5)", exact: true });
+const download = (page: Page) => block(page).getByRole("link", { name: "Download the December 5 journal JSON", exact: true });
 
 // Each row shows its window and both outcomes and carries six links: the recheck, Jupiter's two transactions and
 // market account, and Polymarket's two transactions. Texts and attributes are read one locator at a time, which also
@@ -142,14 +142,15 @@ test("rechecks the last window from the block and verifies both of its payouts",
   await expect(page.getByText("Matches the payout recorded on-chain")).toHaveCount(2);
 });
 
-test("keeps the view of the opposite outcomes as it was, without the block and its download", async ({ page }) => {
+test("shows the block below the view of the opposite outcomes, with a download whose name is its own", async ({ page }) => {
   await page.goto("/evidence?view=opposite");
   await expect(firstJournal(page).getByRole("row")).toHaveCount(7);
-  await expect(block(page)).toHaveCount(0);
-  await expect(page.getByRole("heading", { level: 2 })).toHaveText(["$0 payouts on both positions"]);
-  // The name of the first journal's download matches the block's as well, so there the block has to be absent.
+  await expect(block(page)).toHaveCount(1);
+  await expect(block(page).getByRole("row")).toHaveCount(6);
+  await expect(page.getByRole("heading", { level: 2 })).toHaveText(["$0 payouts on both positions", "Last windows before Jupiter's series paused"]);
+  // The first journal's download is still the only link whose name contains these words.
   await expect(page.getByRole("link", { name: "Download journal JSON" })).toHaveCount(1);
-  await expect(page.getByRole("link", { name: "Download journal JSON (December 5)", exact: true })).toHaveCount(0);
+  await expect(download(page)).toHaveCount(1);
 });
 
 test.describe("the block without JavaScript", () => {
