@@ -382,7 +382,8 @@ legend { font-size: .875rem; font-weight: 650; margin-bottom: .45rem; }
 }
 .outcome-up { background: var(--success-bg); color: var(--accent); }
 .outcome-down { background: var(--purple-fill); color: var(--purple); }
-.proof-prices dd { font-size: .9375rem; word-break: break-all; }
+/* A price and a time never break inside the number; in cents a price fits the narrowest column. */
+.proof-prices dd { font-size: .9375rem; word-break: normal; overflow-wrap: normal; white-space: nowrap; }
 .proof-confirmed { color: var(--accent); font-size: .875rem; margin: .7rem 0 0; }
 .forecast-records { padding: 0; display: flex; list-style: none; gap: .36rem .9rem; flex-wrap: wrap; font-size: .875rem; }
 .forecast-records a { display: inline-block; padding: .7rem 0; text-wrap: balance; }
@@ -494,8 +495,6 @@ legend { font-size: .875rem; font-weight: 650; margin-bottom: .45rem; }
   .outcome-sentence, .combined-payout { grid-column: 1; grid-row: auto; }
   .combined-payout { text-align: left; }
 }
-/* A price and a time never break inside the number; in cents a price fits the narrowest column. */
-.proof-prices dd { word-break: normal; overflow-wrap: normal; white-space: nowrap; }
 /* Wide: the tools keep the first row, right of the status, and the verdict follows them in the DOM. */
 @media (min-width: 1001px) {
   .market-strip > .strip-tools { grid-row: 1; grid-column: 4; }
