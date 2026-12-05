@@ -13,7 +13,8 @@ export default defineConfig({
     trace: "retain-on-failure",
   },
   webServer: process.env.SETTLEMENT_E2E_URL ? undefined : {
-    command: `"${process.execPath}" node_modules/next/dist/bin/next start -H 127.0.0.1 -p 3167`,
+    command: `"${process.execPath}" --require ./tests/browser/fixtures/finalized-read-replay.cjs ` +
+      "node_modules/next/dist/bin/next start -H 127.0.0.1 -p 3167",
     url: baseURL,
     reuseExistingServer: false,
   },
