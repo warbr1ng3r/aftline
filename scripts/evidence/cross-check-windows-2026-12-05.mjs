@@ -420,40 +420,47 @@ export async function checkRow(row) {
     jupiter, polymarket, failed: checks.failed, checks: checks.checks };
 }
 
-// The accounts of the listing, each with its first 64 bytes, grouped by feed and by the unit of the opening time.
+// The accounts of the listing, each known by its first 64 bytes, in groups of one market family. A market of a Chainlink
+// stream names the stream in bytes 22–54 and keeps its opening time at bytes 9–17: in seconds for the 15-minute rounds,
+// in units of 10⁻⁴ s for the 5-minute ones. The other family on the listing keeps an 8-byte key at 22–30, and its
+// opening and closing times in seconds at 30 and 38; its number at 9–17 is not a Unix time.
 export function summarizeListing(value) {
   const groups = new Map();
   for (const { pubkey, account } of value) {
     const data = Buffer.from(account.data[0], "base64");
-    const feed = data.subarray(22, 54).toString("hex");
+    const stream = data[22] === 0;
+    const key = data.subarray(22, stream ? 54 : 30).toString("hex");
     const raw = data.readBigUInt64LE(9);
     // A Unix time in seconds is below 10¹² today; the same time in units of 10⁻⁴ s is above it.
-    const unit = raw >= 10n ** 12n ? "0.0001 s" : "s";
-    const key = `${feed}|${unit}`;
-    if (!groups.has(key)) groups.set(key, { feed, unit, accounts: [], spaces: new Set(), owners: new Set(), versions: new Set() });
-    const group = groups.get(key);
-    group.accounts.push({ pubkey, raw });
+    const unit = !stream ? "seconds" : raw >= 10n ** 12n ? "0.0001 s" : "s";
+    const id = `${key}|${unit}`;
+    if (!groups.has(id)) groups.set(id, { key, family: stream ? "stream" : "key", unit, accounts: [], spaces: new Set(), owners: new Set(), versions: new Set() });
+    const group = groups.get(id);
+    group.accounts.push({ pubkey, raw, opened: stream ? raw : data.readBigUInt64LE(30), closed: stream ? undefined : data.readBigUInt64LE(38) });
     group.spaces.add(account.space);
     group.owners.add(account.owner);
     group.versions.add(data[8]);
   }
   // The opening time as a UTC instant; a time in units of 10⁻⁴ s keeps its fraction of a second.
-  const describe = ({ pubkey, raw }, unit) => {
-    const [seconds, fraction] = unit === "s" ? [raw, 0n] : [raw / 10_000n, raw % 10_000n];
+  const describe = ({ pubkey, raw, opened }, unit) => {
+    const [seconds, fraction] = unit === "0.0001 s" ? [opened / 10_000n, opened % 10_000n] : [opened, 0n];
     const digits = fraction.toString().padStart(4, "0").replace(/0+$/, "");
-    return { account: pubkey, openingRaw: raw.toString(), openedAt: `${iso(seconds).replace(".000Z", "")}${digits ? `.${digits}` : ""}Z` };
+    return { account: pubkey, numberAtBytes9To17: raw.toString(),
+      openedAt: `${iso(seconds).replace(".000Z", "")}${digits ? `.${digits}` : ""}Z` };
   };
   return [...groups.values()].map(group => {
-    const sorted = [...group.accounts].sort((first, second) => first.raw < second.raw ? -1 : first.raw > second.raw ? 1 : 0);
-    // Whether the whole seconds of the opening times fall on the grid of a 15-minute or a 5-minute series.
+    const sorted = [...group.accounts].sort((first, second) => first.opened < second.opened ? -1 : first.opened > second.opened ? 1 : 0);
+    // Whether the whole seconds of the opening times fall on the grid of a 15-minute or of a 5-minute series.
+    const secondsOf = entry => group.unit === "0.0001 s" ? entry.opened / 10_000n : entry.opened;
     const step = group.unit === "s" ? 900n : 300n;
-    const secondsOf = entry => group.unit === "s" ? entry.raw : entry.raw / 10_000n;
     return {
-      feed: group.feed, unit: group.unit, accounts: sorted.length, spaces: [...group.spaces], owners: [...group.owners], versions: [...group.versions],
+      key: group.key, family: group.family, unit: group.unit, accounts: sorted.length,
+      spaces: [...group.spaces], owners: [...group.owners], versions: [...group.versions],
       newest: describe(sorted.at(-1), group.unit), oldest: describe(sorted[0], group.unit),
       onTheSeriesGrid: sorted.filter(entry => secondsOf(entry) % step === 0n).length,
-      fractionsOfASecond: [...new Set(sorted.filter(entry => group.unit !== "s").map(entry => (entry.raw % 10_000n).toString()))],
-      distinctOpeningTimes: new Set(sorted.map(entry => entry.raw)).size,
+      distinctOpeningTimes: new Set(sorted.map(entry => entry.opened)).size,
+      fractionsOfASecond: [...new Set(sorted.filter(() => group.unit === "0.0001 s").map(entry => (entry.opened % 10_000n).toString()))],
+      durations: [...new Set(sorted.map(entry => entry.closed === undefined ? null : (entry.closed - entry.opened).toString()))],
     };
   });
 }
@@ -495,14 +502,20 @@ async function main() {
     dataSlice: { offset: 0, length: 64 }, filters: [{ dataSize: 676 }, { memcmp: { offset: 0, bytes: base58Encode(Buffer.from(MARKET_DISCRIMINATOR, "hex")), encoding: "base58" } }] }]);
   const groups = summarizeListing(listing.value);
   const catalog = await http(CATALOG_URL);
-  const summary = { readAt: readAt.toISOString(), answeredAt: new Date().toISOString(), contextSlot: listing.context.slot, accounts: listing.value.length, groups,
+  const summary = { readAt: readAt.toISOString(), answeredAt: new Date().toISOString(), contextSlot: listing.context.slot, accountCount: listing.value.length, groups,
+    // Every account with its feed and opening time, so the read can be analysed later without another one.
+    accounts: listing.value.map(({ pubkey, account }) => {
+      const data = Buffer.from(account.data[0], "base64");
+      return { account: pubkey, bytes22To54: data.subarray(22, 54).toString("hex"), numberAtBytes9To17: data.readBigUInt64LE(9).toString() };
+    }),
     catalog: { url: CATALOG_URL, events: Array.isArray(catalog?.data) ? catalog.data.length : null, body: catalog } };
   for (const group of groups) {
-    console.log(`feed ${group.feed}: ${group.accounts} accounts in ${group.unit}, newest ${group.newest.openedAt} (${group.newest.account}), oldest ${group.oldest.openedAt}, ` +
-      `${group.onTheSeriesGrid} of ${group.accounts} on a ${group.unit === "s" ? "900" : "300"}-second grid, ${group.distinctOpeningTimes} distinct opening times, ` +
-      `versions ${group.versions}, spaces ${group.spaces}, owners ${group.owners}`);
+    console.log(`${group.family === "stream" ? "stream" : "key"} ${group.key}: ${group.accounts} accounts, opening times in ${group.unit}, ` +
+      `newest ${group.newest.openedAt} (${group.newest.account}), oldest ${group.oldest.openedAt}, ${group.onTheSeriesGrid} of ${group.accounts} on a ` +
+      `${group.unit === "s" ? 900 : 300}-second grid, ${group.distinctOpeningTimes} distinct opening times` +
+      `${group.durations.length ? `, durations ${group.durations.join(" and ")} s` : ""}; versions ${group.versions}, spaces ${group.spaces}, owners ${group.owners}`);
   }
-  console.log(`read at ${summary.readAt}, answered at ${summary.answeredAt}, finalized slot ${summary.contextSlot}, ${summary.accounts} accounts; Jupiter's live catalog lists ${summary.catalog.events} events`);
+  console.log(`\nread at ${summary.readAt}, answered at ${summary.answeredAt}, finalized slot ${summary.contextSlot}, ${summary.accountCount} accounts; Jupiter's live catalog lists ${summary.catalog.events} events`);
   if (out) await writeFile(out, toJson(summary));
 }
 
