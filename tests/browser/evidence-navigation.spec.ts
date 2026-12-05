@@ -48,7 +48,10 @@ test("finds all six opposing outcomes and returns to the full journal by keyboar
   await expect(all).toHaveAttribute("aria-current", "page", { timeout: 3_000 });
   await expect(table.getByRole("row")).toHaveCount(49);
   await expect(table.getByRole("link", { name: /\btx\b/ })).toHaveCount(192);
-  const hrefs = await table.getByRole("link", { name: "Recheck" }).evaluateAll(links => links.map(link => link.getAttribute("href")));
+  // Read each link from the isolated world, as the role and name engines above did: evaluateAll() would run
+  // those engines again in the page's JS world, which kills the content process on Firefox 157–159 when an
+  // element's ARIA reflection property has already been read from the other world (Bugzilla 2090055).
+  const hrefs = await Promise.all((await table.getByRole("link", { name: "Recheck" }).all()).map(link => link.getAttribute("href")));
   expect(hrefs).toHaveLength(windows.length);
   for (const [index, entry] of windows.entries()) {
     expect(hrefs[index], `Recheck identity for UTC epoch ${entry.opensAt}`).toBe(expectedRecheck(entry));
