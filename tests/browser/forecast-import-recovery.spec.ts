@@ -211,7 +211,8 @@ test("announces a delayed comparison import and ignores a repeated submit", asyn
   try {
     await submit.press("Enter");
     await expect.poll(() => requests.length).toBe(1);
-    await expect(importer.getByRole("status")).toContainText("The comparison below is from the previous lookup.");
+    // The saved example is a result too: the comparison sits above the import form.
+    await expect(importer.getByRole("status")).toContainText("The comparison above is from the previous lookup.");
     await expect(submit).toBeDisabled();
     await expect(pair.getByRole("status")).toHaveText("Payouts verified");
     await submit.press("Enter");
