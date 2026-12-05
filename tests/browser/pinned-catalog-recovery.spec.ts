@@ -83,14 +83,14 @@ test("keeps the verified Jupiter result while the pinned Polygon payout RPC is u
   await page.goto(link());
   await expect(window).toContainText("04:30–04:45");
   await expect(window).toContainText("Awaiting proof");
-  await expect(jupiter.getByText("Matches finalized payout")).toBeVisible();
+  await expect(jupiter.getByText("Matches the payout recorded on-chain")).toBeVisible();
   await expect(polymarket.getByText("Proof temporarily unavailable")).toBeVisible();
-  await expect(polymarket.getByText("Matches finalized payout")).toHaveCount(0);
+  await expect(polymarket.getByText("Matches the payout recorded on-chain")).toHaveCount(0);
   await expect(polymarket.getByText("Opening observation")).toHaveCount(0);
   await expect(polymarket.getByText("Closing observation")).toHaveCount(0);
   await expect(polymarket.getByText("Recalculated outcome")).toHaveCount(0);
   await expect(page.getByTestId("combined-payout")).toHaveCount(0);
-  await expect(page.getByText(/of 2 positions pay out/)).toHaveCount(0);
+  await expect(page.getByText(/of your 2 positions pay out/)).toHaveCount(0);
   await expect(page.getByRole("link", { name: /Open receipt JSON/ })).toHaveCount(0);
   const retry = window.getByRole("button", { name: /Refresh finalized proofs/ });
   const retryUrl = await retryTarget(retry);
@@ -125,7 +125,7 @@ test("keeps the verified Jupiter result while the pinned Polygon payout RPC is u
   await writeFile(mode, "outage");
   await page.goto(retryUrl.href);
   await expect(window).toContainText("Payouts verified");
-  await expect(page.getByText("Matches finalized payout", { exact: true })).toHaveCount(2);
+  await expect(page.getByText("Matches the payout recorded on-chain", { exact: true })).toHaveCount(2);
   await expect(window.getByRole("button", { name: "Copy receipt link", exact: true })).toBeVisible();
   await expect(proofCopy).toHaveCount(0);
   await expect(up).toHaveAttribute("aria-pressed", "true");
@@ -170,8 +170,8 @@ test("keeps the longest Jupiter backoff when a pinned opening and bounded accoun
     const jupiter = page.getByRole("region", { name: "Jupiter Forecast", exact: true });
     const polygon = page.getByRole("region", { name: "Polymarket", exact: true });
     await expect(jupiter.getByRole("alert")).toContainText("Try again in 61 seconds.");
-    await expect(jupiter.getByText("Matches finalized payout")).toHaveCount(0);
-    await expect(polygon.getByText("Matches finalized payout")).toBeVisible();
+    await expect(jupiter.getByText("Matches the payout recorded on-chain")).toHaveCount(0);
+    await expect(polygon.getByText("Matches the payout recorded on-chain")).toBeVisible();
     const verifiedVenue = page.getByRole("link", { name: "Polymarket settlement verified. View on-chain evidence", exact: true });
     await expect(verifiedVenue).toBeInViewport({ ratio: 1 });
     await expect(page.getByRole("link", { name: "Jupiter Forecast settlement verified. View on-chain evidence" })).toHaveCount(0);
@@ -195,7 +195,7 @@ test("keeps the longest Jupiter backoff when a pinned opening and bounded accoun
     await writeFile(mode, "captured-proof-healthy");
     await retry.focus();
     await page.keyboard.press("Enter");
-    await expect(page.getByText("Matches finalized payout", { exact: true })).toHaveCount(2);
+    await expect(page.getByText("Matches the payout recorded on-chain", { exact: true })).toHaveCount(2);
     await expect(page.getByRole("link", { name: /settlement verified\. View on-chain evidence$/ })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Jupiter DOWN", exact: true })).toHaveAttribute("aria-pressed", "true");
     const recovered = await request.get(api.href);
@@ -212,7 +212,7 @@ test("keeps the longest Jupiter backoff when a pinned opening and bounded accoun
     await expect(jupiter.getByRole("alert")).toContainText("The address is not a Jupiter Forecast market.");
     await expect(verifiedVenue).toBeInViewport({ ratio: 1 });
     await expect(page.getByLabel("Hypothetical position payouts").getByText("Payout proof rejected")).toBeInViewport({ ratio: 1 });
-    await expect(jupiter.getByText("Matches finalized payout")).toHaveCount(0);
+    await expect(jupiter.getByText("Matches the payout recorded on-chain")).toHaveCount(0);
     await expect(page.getByRole("link", { name: "Open receipt JSON" })).toHaveCount(0);
   } finally {
     await context.close();
@@ -239,7 +239,7 @@ test("keeps pinned copies when only Polygon payout is unavailable with a healthy
   await writeFile(mode, "payout-unavailable-healthy-catalog");
   await page.goto(link.href);
   await expect(strip).toContainText("Awaiting proof");
-  await expect(page.getByRole("region", { name: "Jupiter Forecast" }).getByText("Matches finalized payout")).toBeVisible();
+  await expect(page.getByRole("region", { name: "Jupiter Forecast" }).getByText("Matches the payout recorded on-chain")).toBeVisible();
   await expect(payment.getByRole("alert")).toContainText("Proof temporarily unavailable");
   await expect(page.getByRole("link", { name: "Open receipt JSON" })).toHaveCount(0);
   await page.setViewportSize({ width: 701, height: 800 });
@@ -279,7 +279,7 @@ test("keeps pinned copies when only Polygon payout is unavailable with a healthy
   try {
     const reopened = await receiver.newPage();
     await reopened.goto(comparison.href);
-    await expect(reopened.getByText("Matches finalized payout")).toHaveCount(2);
+    await expect(reopened.getByText("Matches the payout recorded on-chain")).toHaveCount(2);
     await expect(reopened.getByRole("button", { name: "Jupiter UP", exact: true })).toHaveAttribute("aria-pressed", "true");
   } finally {
     await receiver.close();
@@ -422,7 +422,7 @@ test("preserves catalog backoff while a shared proof is unavailable", async ({ b
     await refresh.press("Enter");
     await expect(strip).toContainText("Awaiting proof");
     await expect(up).toHaveAttribute("aria-pressed", "true");
-    await expect(page.getByRole("region", { name: "Polymarket" }).getByText("Matches finalized payout")).toBeVisible();
+    await expect(page.getByRole("region", { name: "Polymarket" }).getByText("Matches the payout recorded on-chain")).toBeVisible();
     await expect(page.getByRole("region", { name: "Jupiter Forecast" }).getByRole("alert"))
       .toContainText("Try again in 67 seconds.", { timeout: 2_000 });
     await expect(page.getByRole("link", { name: "Open receipt JSON" })).toHaveCount(0);
@@ -595,7 +595,7 @@ test.describe("proof retries without JavaScript", () => {
       }
     }
 
-    await expect(page.getByText("1 of 2 positions pay out")).toBeInViewport({ ratio: 1 });
+    await expect(page.getByText("1 of your 2 positions pay out")).toBeInViewport({ ratio: 1 });
     await expect(window.getByRole("link", { name: "Open receipt JSON" })).toHaveAttribute("href", capture.path);
   });
 
@@ -624,7 +624,7 @@ test.describe("proof retries without JavaScript", () => {
       await writeFile(mode, `captured-proof-${phase}`);
       expect((await page.goto(link.href))?.status()).toBe(200);
       await expect(window).toContainText("Awaiting proof");
-      await expect(jupiter.getByText("Matches finalized payout")).toBeVisible();
+      await expect(jupiter.getByText("Matches the payout recorded on-chain")).toBeVisible();
       await expect(window.getByRole("link", { name: /Open receipt JSON/ })).toHaveCount(0);
       await expect(alert).toContainText(message);
       await expect(alert).toContainText(`Try again in ${delay}.`, { timeout: 1_000 });
@@ -638,7 +638,7 @@ test.describe("proof retries without JavaScript", () => {
     expect(recovered?.status()).toBe(200);
     await expect(window).toContainText("Payouts verified");
     await expect(alert).toHaveCount(0);
-    await expect(polygon.getByText("Matches finalized payout")).toBeVisible();
+    await expect(polygon.getByText("Matches the payout recorded on-chain")).toBeVisible();
     for (const { label, url } of [...capture.receipt.jupiter.proofs, ...capture.receipt.polymarket.proofs]) {
       await expect(page.getByRole("link", { name: new RegExp(label) })).toHaveAttribute("href", url);
     }
@@ -661,7 +661,7 @@ test.describe("market closing during import", () => {
     await expect(window).toContainText("04:30–04:45");
     await expect(window).toContainText("Window closed");
     await expect(window).toContainText("Payouts verified");
-    await expect(page.getByText("Matches finalized payout", { exact: true })).toHaveCount(2);
+    await expect(page.getByText("Matches the payout recorded on-chain", { exact: true })).toHaveCount(2);
     await expect(page.getByRole("button", { name: "Jupiter UP" })).toHaveAttribute("aria-pressed", "true");
     const json = await window.getByRole("link", { name: /Open receipt JSON/ }).getAttribute("href");
     expect(new URL(json!, base).searchParams.get("receipt")).toBe(receipt);
@@ -676,7 +676,7 @@ test.describe("market closing during Polygon rule verification", () => {
     const query = new URLSearchParams({ market, receipt, side: "UP" });
     const path = `/compare?${query}`;
     const window = page.getByRole("region", { name: "Matched UTC window" });
-    const verified = page.getByText("Matches finalized payout", { exact: true });
+    const verified = page.getByText("Matches the payout recorded on-chain", { exact: true });
 
     await writeFile(mode, "reporter-live");
     await page.goto(`${base}${path}`);
@@ -714,7 +714,7 @@ test.describe("market closing during Polygon rule verification", () => {
     const window = page.getByRole("region", { name: "Matched UTC window" });
     await expect(window).toContainText("Live window");
     expect(await readFile(payoutReads, "utf8")).toBe("");
-    const verified = page.getByText("Matches finalized payout", { exact: true });
+    const verified = page.getByText("Matches the payout recorded on-chain", { exact: true });
     await expect(verified).toHaveCount(0);
     await expect(window.getByRole("link", { name: /Open receipt JSON/ })).toHaveCount(0);
     const refresh = window.getByRole("button", { name: "Refresh window status" });
@@ -734,7 +734,7 @@ test.describe("market closing during Polygon rule verification", () => {
     const { base, mode } = pinnedServer;
     const url = `${base}/compare?${new URLSearchParams({ market, receipt, side: "UP" })}`;
     const window = page.getByRole("region", { name: "Matched UTC window" });
-    const payouts = page.getByText("Matches finalized payout", { exact: true });
+    const payouts = page.getByText("Matches the payout recorded on-chain", { exact: true });
 
     await writeFile(mode, "reporter-live");
     await page.goto(url);
@@ -762,7 +762,7 @@ test.describe("market closing during Polygon rule verification", () => {
     await expect(window).toContainText("Window closed");
     await expect(window).toContainText("Pair contested");
     await expect(page.getByText(/The Polygon reporter is not bound to this BTC window/)).toBeVisible();
-    await expect(page.getByText("Matches finalized payout", { exact: true })).toHaveCount(0);
+    await expect(page.getByText("Matches the payout recorded on-chain", { exact: true })).toHaveCount(0);
   });
 });
 
@@ -773,7 +773,7 @@ test("verifies a pinned settlement from real chain records with the catalog offl
   const window = page.getByRole("region", { name: "Matched UTC window" });
   await expect(window).toContainText("04:30–04:45");
   await expect(window).toContainText("Payouts verified");
-  await expect(page.getByText("Matches finalized payout", { exact: true })).toHaveCount(2);
+  await expect(page.getByText("Matches the payout recorded on-chain", { exact: true })).toHaveCount(2);
   await expect(page.getByRole("button", { name: "Jupiter UP" })).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByRole("link", { name: /Closing price and outcome transaction/ })).toHaveAttribute("href", `https://explorer.solana.com/tx/${closing}`);
   await expect(page.getByRole("link", { name: /Payout transaction/ })).toHaveAttribute("href", `https://polygonscan.com/tx/${payout}`);
@@ -823,9 +823,9 @@ test("verifies a closed pinned settlement after the catalog removes its listing"
   await page.goto(link({ market, receipt, side: "UP" }));
   await expect(window).toContainText("04:30–04:45");
   await expect(window).toContainText("Payouts verified");
-  await expect(page.getByText("Matches finalized payout", { exact: true })).toHaveCount(2);
+  await expect(page.getByText("Matches the payout recorded on-chain", { exact: true })).toHaveCount(2);
   await expect(page.getByRole("button", { name: "Jupiter UP" })).toHaveAttribute("aria-pressed", "true");
-  await expect(page.getByText("1 of 2 positions pay out", { exact: true })).toBeVisible();
+  await expect(page.getByText("1 of your 2 positions pay out", { exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: /Closing price and outcome transaction/ })).toHaveAttribute("href", `https://explorer.solana.com/tx/${closing}`);
   await expect(page.getByRole("link", { name: /Payout transaction/ })).toHaveAttribute("href", `https://polygonscan.com/tx/${payout}`);
 
@@ -873,11 +873,11 @@ test("rejects foreign or ambiguous payout evidence and contradictory catalog dat
     await writeFile(mode, fault);
     await page.goto(link(receipt));
     await expect(page.getByText(/The Polymarket contract could not be matched by exact window/)).toBeVisible();
-    await expect(page.getByText("Matches finalized payout", { exact: true })).toHaveCount(0);
+    await expect(page.getByText("Matches the payout recorded on-chain", { exact: true })).toHaveCount(0);
   }
 
   await writeFile(mode, "foreign-condition");
   await page.goto(link(receipt));
   await expect(page.getByText("This transaction belongs to a different Polymarket condition.")).toBeVisible();
-  await expect(page.getByText("Matches finalized payout", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("Matches the payout recorded on-chain", { exact: true })).toHaveCount(0);
 });

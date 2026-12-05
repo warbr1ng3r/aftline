@@ -83,7 +83,7 @@ test("holds one refresh during a slow settlement read and recovers with position
     // Let the pending read report its result through the real app and mainnet RPCs.
     await expect(status).toHaveText("Payouts verified", { timeout: 35_000 });
     expect(await liveRegion.textContent()).toBe("Payouts verified");
-    await expect(page.getByText("Matches finalized payout")).toHaveCount(2);
+    await expect(page.getByText("Matches the payout recorded on-chain")).toHaveCount(2);
     await expect(position).toHaveAttribute("aria-pressed", "true");
   } finally {
     slowRead.resolve();
@@ -101,13 +101,13 @@ test("shows the independently verified position and keeps its selection through 
 
   const jupiter = page.getByRole("region", { name: "Jupiter Forecast" });
   const polymarket = page.getByRole("region", { name: "Polymarket" });
-  await expect(jupiter.getByText("Matches finalized payout")).toBeVisible();
-  await expect(jupiter.getByText("+$15.4945529903125", { exact: true })).toBeVisible();
+  await expect(jupiter.getByText("Matches the payout recorded on-chain")).toBeVisible();
+  await expect(jupiter.getByText("+$15.49", { exact: true })).toBeVisible();
   await expect(polymarket.getByRole("alert")).toContainText("Proof temporarily unavailable");
   await expect(polymarket.getByText("Price change", { exact: true })).toHaveCount(0);
   const payouts = page.getByLabel("Hypothetical position payouts");
   await expect(payouts.locator("dd")).toHaveText(["Would pay $0", "Payout proof unavailable"]);
-  await expect(page.getByText(/of 2 positions pay out/)).toHaveCount(0);
+  await expect(page.getByText(/of your 2 positions pay out/)).toHaveCount(0);
   await expect(page.getByTestId("combined-payout")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Copy market link" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Open receipt JSON" })).toHaveCount(0);
@@ -129,8 +129,8 @@ test("shows the independently verified position and keeps its selection through 
   await rm(`${outage}.polygon`);
   await page.getByRole("button", { name: "Refresh finalized proofs" }).click();
   await expect(payouts.locator("dd")).toHaveText(["Would pay out", "Would pay out"]);
-  await expect(polymarket.getByText("−$13.577265699990011904", { exact: true })).toBeVisible();
-  await expect(page.getByText("2 of 2 positions pay out")).toBeVisible();
+  await expect(polymarket.getByText("−$13.58", { exact: true })).toBeVisible();
+  await expect(page.getByText("2 of your 2 positions pay out")).toBeVisible();
   await expect(page.getByTestId("combined-payout")).toBeVisible();
   await expect(up).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByRole("button", { name: "Copy receipt link" })).toBeVisible();
@@ -142,7 +142,7 @@ test("shows the independently verified position and keeps its selection through 
     .toContainText("This transaction belongs to a different Polymarket condition.");
   await expect(polymarket.getByText("Price change", { exact: true })).toHaveCount(0);
   await expect(payouts.locator("dd")).toHaveText(["Would pay out", "Payout proof rejected"]);
-  await expect(page.getByText(/of 2 positions pay out/)).toHaveCount(0);
+  await expect(page.getByText(/of your 2 positions pay out/)).toHaveCount(0);
   await expect(page.getByTestId("combined-payout")).toHaveCount(0);
   await expect(page.getByRole("link", { name: "Open receipt JSON" })).toHaveCount(0);
 
@@ -153,7 +153,7 @@ test("shows the independently verified position and keeps its selection through 
   await expect(page.getByText("Price change", { exact: true })).toHaveCount(0);
   await expect(page.getByRole("link", { name: "Open receipt JSON" })).toHaveCount(0);
   await expect(payouts).toHaveCount(0);
-  await expect(page.getByText(/of 2 positions pay out/)).toHaveCount(0);
+  await expect(page.getByText(/of your 2 positions pay out/)).toHaveCount(0);
 });
 
 test("rechecks an unverified window when its tab returns after the polling deadline", async ({ page, settlementServer }) => {
@@ -222,7 +222,7 @@ test("waits for the RPC retry hint through timers and visibility changes before 
   const position = page.getByRole("button", { name: "Jupiter DOWN", exact: true });
   await expect(window).toContainText("Awaiting proof");
   await expect(page.getByRole("region", { name: "Jupiter Forecast" }).getByRole("alert")).toContainText("Try again in 35 seconds");
-  await expect(page.getByRole("region", { name: "Polymarket" }).getByText("Matches finalized payout")).toBeVisible();
+  await expect(page.getByRole("region", { name: "Polymarket" }).getByText("Matches the payout recorded on-chain")).toBeVisible();
   await expect(page.getByTestId("combined-payout")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Refresh finalized proofs" })).toBeVisible();
   await expect(position).toHaveAttribute("aria-pressed", "true");
@@ -244,7 +244,7 @@ test("waits for the RPC retry hint through timers and visibility changes before 
   await page.clock.runFor(1_500);
   await resumed;
   await expect(window).toContainText("Payouts verified", { timeout: 35_000 });
-  await expect(page.getByText("Matches finalized payout", { exact: true })).toHaveCount(2);
+  await expect(page.getByText("Matches the payout recorded on-chain", { exact: true })).toHaveCount(2);
   await expect(position).toHaveAttribute("aria-pressed", "true");
   expect(refreshes).toHaveLength(1);
 });
@@ -287,7 +287,7 @@ test("keeps a changed position on manual proof refresh while a long retry hint o
   expect(new URL(refreshed.url()).searchParams.get("side")).toBe("UP");
   await expect(page.getByText("Payouts verified", { exact: true })).toBeVisible({ timeout: 35_000 });
   await expect(up).toHaveAttribute("aria-pressed", "true");
-  await expect(page.getByText("2 of 2 positions pay out")).toBeVisible();
+  await expect(page.getByText("2 of your 2 positions pay out")).toBeVisible();
   expect(page.url()).toBe(`${base}/compare?recheck=1&side=UP`);
 });
 
@@ -372,8 +372,8 @@ test("imports both links for a verified journal window with market and history i
     await expect(page).toHaveURL(compare({ market }));
     await expect(matchedWindow).toContainText("11:30–11:45");
     await expect(matchedWindow).toContainText("Payouts verified");
-    await expect(page.getByText("Matches finalized payout", { exact: true })).toHaveCount(2);
-    await expect(page.getByTestId("combined-payout")).toContainText("Jupiter UP and Polymarket DOWN would both pay zero");
+    await expect(page.getByText("Matches the payout recorded on-chain", { exact: true })).toHaveCount(2);
+    await expect(page.getByTestId("combined-payout")).toContainText("for Jupiter UP + Polymarket DOWN");
     await expect(page.getByRole("link", { name: /Closing price and outcome transaction/ })).toHaveAttribute("href",
       `https://explorer.solana.com/tx/${archived.jupiter.settlementTransaction}`);
     await expect(page.getByRole("link", { name: /Payout transaction/ })).toHaveAttribute("href",
@@ -409,8 +409,8 @@ test("rechecks a journal window through finalized records while market and histo
   await rm(outage);
   await page.goto(`${base}/evidence`);
   await page.getByRole("rowheader").filter({ hasText: "11:30–11:45" }).getByRole("link", { name: "Recheck" }).click();
-  await expect(page.getByText("Matches finalized payout")).toHaveCount(2);
-  await expect(page.getByTestId("combined-payout")).toContainText("Jupiter UP and Polymarket DOWN would both pay zero");
+  await expect(page.getByText("Matches the payout recorded on-chain")).toHaveCount(2);
+  await expect(page.getByTestId("combined-payout")).toContainText("for Jupiter UP + Polymarket DOWN");
 
   const jupiter = page.getByRole("region", { name: "Jupiter Forecast" });
   const polymarket = page.getByRole("region", { name: "Polymarket" });
@@ -419,12 +419,12 @@ test("rechecks a journal window through finalized records while market and histo
   await page.getByLabel("Jupiter settlement signature").fill(windows[0].jupiter.settlementTransaction);
   await page.getByRole("button", { name: "Check Jupiter transaction" }).click();
   await expect(jupiter.getByRole("alert")).toContainText("This transaction belongs to a different Jupiter Forecast market.");
-  await expect(polymarket.getByText("Matches finalized payout")).toBeVisible();
+  await expect(polymarket.getByText("Matches the payout recorded on-chain")).toBeVisible();
   await expect(payouts).toHaveText(["Payout proof rejected", "Would pay $0"]);
 
   await page.getByLabel("Polymarket payout hash").fill(windows[0].polymarket.settlementTransaction);
   await page.getByRole("button", { name: "Check Polymarket transaction" }).click();
   await expect(polymarket.getByRole("alert")).toContainText("This transaction belongs to a different Polymarket condition.");
-  await expect(jupiter.getByText("Matches finalized payout")).toBeVisible();
+  await expect(jupiter.getByText("Matches the payout recorded on-chain")).toBeVisible();
   await expect(payouts).toHaveText(["Would pay $0", "Payout proof rejected"]);
 });

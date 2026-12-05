@@ -144,10 +144,10 @@ export function PositionCheck({ market, proofs, sharedSide, comparisonPath, rech
         </a>
       </p>}
       {proofs && <dl className="facts" aria-label="Hypothetical position payouts">
-        <div><dt>Jupiter Forecast {jupiter}</dt><dd>{payoutLabel(proofs.jupiter, jupiter)}</dd></div>
-        <div><dt>Polymarket {polymarket}</dt><dd>{payoutLabel(proofs.polymarket, polymarket)}</dd></div>
+        <div><dt>Your Jupiter Forecast {jupiter}</dt><dd>{payoutLabel(proofs.jupiter, jupiter)}</dd></div>
+        <div><dt>Your Polymarket {polymarket}</dt><dd>{payoutLabel(proofs.polymarket, polymarket)}</dd></div>
       </dl>}
-      {bothVerified && <p className="position-result"><strong>{wins} of 2 positions pay out</strong> in the verified result.</p>}
+      {bothVerified && <p className="position-result"><strong>{wins} of your 2 positions pay out</strong> in the verified result.</p>}
     </div>
     {!proofs && <p><a className="text-button" href="#rule-comparison">See settlement rules ↑</a></p>}
     {sharePath && (ready || sharedSide) && <div className="receipt-share">

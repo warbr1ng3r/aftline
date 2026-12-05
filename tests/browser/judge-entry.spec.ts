@@ -88,7 +88,7 @@ test("opens live and verified BTC evidence directly from the landing with a keyb
   await page.goto("/");
   await openByKeyboard(page, sample);
   await expect(page.getByTestId("combined-payout")).toContainText("$0 + $0");
-  await expect(page.getByText("Matches finalized payout")).toHaveCount(2);
+  await expect(page.getByText("Matches the payout recorded on-chain")).toHaveCount(2);
 
   await page.goto("/");
   await openByKeyboard(page, journal);
@@ -108,8 +108,8 @@ test("opens live and verified BTC evidence directly from the landing with a keyb
   expect(clip.ok()).toBe(true);
   expect(clip.headers()["content-type"]).toContain("video/mp4");
   await openByKeyboard(page, page.getByRole("link", { name: "Open the recorded live window" }));
-  await expect(page.getByText("Matches finalized payout")).toHaveCount(2);
+  await expect(page.getByText("Matches the payout recorded on-chain")).toHaveCount(2);
   await expect(page.getByRole("region", { name: "Matched UTC window" })).toContainText("20:30–20:45");
-  await expect(page.getByText("1 of 2 positions pay out")).toBeVisible();
+  await expect(page.getByText("1 of your 2 positions pay out")).toBeVisible();
   await expect(page.getByRole("button", { name: /connect wallet/i })).toHaveCount(0);
 });

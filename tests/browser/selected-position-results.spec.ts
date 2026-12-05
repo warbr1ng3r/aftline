@@ -8,9 +8,9 @@ const miss = "Would pay $0";
 async function expectPositionResults(page: Page, jupiter: [string, string], polymarket: [string, string], count: number) {
   await expect(page.getByText(`The hypothetical Polymarket position is ${polymarket[0]}.`, { exact: true })).toBeVisible({ timeout: 3_000 });
   const results = page.getByLabel("Hypothetical position payouts");
-  await expect(results.locator("dt")).toHaveText([`Jupiter Forecast ${jupiter[0]}`, `Polymarket ${polymarket[0]}`], { timeout: 3_000 });
+  await expect(results.locator("dt")).toHaveText([`Your Jupiter Forecast ${jupiter[0]}`, `Your Polymarket ${polymarket[0]}`], { timeout: 3_000 });
   await expect(results.locator("dd")).toHaveText([jupiter[1], polymarket[1]]);
-  await expect(page.getByText(`${count} of 2 positions pay out`)).toBeVisible();
+  await expect(page.getByText(`${count} of your 2 positions pay out`)).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 }
 
@@ -31,7 +31,7 @@ test("shows both zero payouts and both winning legs in the two opposing archive 
 test("identifies which selected position would pay when the venues settle the same way", async ({ page }) => {
   const market = "https://polymarket.com/event/btc-updown-15m-1796286600";
   await page.goto(`/compare?${new URLSearchParams({ market, recheck: "1", side: "UP" })}`);
-  await expect(page.getByText("Matches finalized payout")).toHaveCount(2);
+  await expect(page.getByText("Matches the payout recorded on-chain")).toHaveCount(2);
   await expectPositionResults(page, ["UP", hit], ["DOWN", miss], 1);
 
   await page.getByRole("button", { name: "Jupiter DOWN", exact: true }).click();

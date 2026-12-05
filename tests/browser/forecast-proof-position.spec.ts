@@ -15,17 +15,17 @@ test("keeps the edited position through native proof forms and restoring the rec
   const polymarket = page.getByRole("region", { name: "Polymarket" });
 
   await page.goto(original);
-  await expect(page.getByText("0 of 2 positions pay out")).toBeVisible();
+  await expect(page.getByText("0 of your 2 positions pay out")).toBeVisible();
   await down.click();
-  await expect(page.getByText("2 of 2 positions pay out")).toBeVisible();
+  await expect(page.getByText("2 of your 2 positions pay out")).toBeVisible();
   const jupiterSignature = page.getByLabel("Jupiter settlement signature");
   await jupiterSignature.fill(archived.jupiter.settlementTransaction);
   await jupiterSignature.press("Enter");
   await expect(page).toHaveURL(url => url.searchParams.get("jupiter") === archived.jupiter.settlementTransaction);
   expect(new URL(page.url()).searchParams.get("side")).toBe("DOWN");
   await expect(jupiter).toBeFocused();
-  await expect(jupiter.getByText("Matches finalized payout")).toBeInViewport();
-  await expect(page.getByText("2 of 2 positions pay out")).toBeVisible();
+  await expect(jupiter.getByText("Matches the payout recorded on-chain")).toBeInViewport();
+  await expect(page.getByText("2 of your 2 positions pay out")).toBeVisible();
 
   await up.click();
   const foreignPayout = windows[0].polymarket.settlementTransaction;
@@ -43,7 +43,7 @@ test("keeps the edited position through native proof forms and restoring the rec
 
   await down.click();
   await page.getByRole("link", { name: "Restore the reference transactions" }).click();
-  await expect(page.getByText("2 of 2 positions pay out")).toBeVisible();
+  await expect(page.getByText("2 of your 2 positions pay out")).toBeVisible();
   expect(new URL(page.url()).hash).toBe("");
   expect(Object.fromEntries(new URL(page.url()).searchParams)).toEqual({ market, recheck: "1", side: "DOWN", receipt });
 
@@ -51,13 +51,13 @@ test("keeps the edited position through native proof forms and restoring the rec
   try {
     const shared = await receiver.newPage();
     await shared.goto(new URL(original, page.url()).href);
-    await expect(shared.getByText("0 of 2 positions pay out")).toBeVisible();
+    await expect(shared.getByText("0 of your 2 positions pay out")).toBeVisible();
     expect(await shared.evaluate(() => window.scrollY)).toBe(0);
   } finally {
     await receiver.close();
   }
   await page.goto(original);
-  await expect(page.getByText("0 of 2 positions pay out")).toBeVisible();
+  await expect(page.getByText("0 of your 2 positions pay out")).toBeVisible();
   await expect(up).toHaveAttribute("aria-pressed", "true");
 
   await jupiterSignature.fill(archived.jupiter.settlementTransaction);

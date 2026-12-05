@@ -306,7 +306,7 @@ test("keeps the explicit position when recovering a damaged receipt link", async
       await recovery.focus();
       await page.keyboard.press("Enter");
       await expect(page).toHaveURL(new URL(restored, base).href);
-      await expect(page.getByText("Matches finalized payout")).toHaveCount(2);
+      await expect(page.getByText("Matches the payout recorded on-chain")).toHaveCount(2);
       await expect(page.getByRole("button", { name: "Jupiter UP" })).toHaveAttribute("aria-pressed", "true");
 
       for (const sides of [[], ["UP", "UP"], ["UP", "DOWN"], ["invalid"]]) {
@@ -364,7 +364,7 @@ test("reuses an archived match without reusing its payout proofs during discover
     await expect(positions).toBeInViewport();
     await expect(positions).toBeFocused();
     await expect(page.getByRole("button", { name: "Jupiter UP" })).toHaveAttribute("aria-pressed", "true");
-    await expect(page.getByText("Matches finalized payout")).toHaveCount(2);
+    await expect(page.getByText("Matches the payout recorded on-chain")).toHaveCount(2);
   } finally {
     await sender.close();
   }
@@ -375,15 +375,21 @@ test("reuses an archived match without reusing its payout proofs during discover
     const page = await recipient.newPage();
     await page.goto(`${base}${path}`);
     await expect(page.getByRole("region", { name: "Matched UTC window" })).toContainText("06:30–06:45");
-    await expect(page.getByText("Matches finalized payout")).toHaveCount(2);
+    await expect(page.getByText("Matches the payout recorded on-chain")).toHaveCount(2);
     await expect(page.getByRole("link", { name: "Open receipt JSON" })).toHaveAttribute("href", archive.path);
     await expect(page.getByRole("button", { name: "Jupiter UP" })).toHaveAttribute("aria-pressed", "true");
-    await expect(page.getByText("1 of 2 positions pay out")).toBeVisible();
+    await expect(page.getByText("1 of your 2 positions pay out")).toBeVisible();
     for (const [name, evidence] of [["Jupiter Forecast", jupiter], ["Polymarket", polymarket]] as const) {
       const venue = page.getByRole("region", { name, exact: true });
       const amounts = venue.locator(".proof-prices dd");
-      expect((await amounts.nth(0).textContent())!.replaceAll(",", "")).toBe(`$${evidence.open}`);
-      expect((await amounts.nth(1).textContent())!.replaceAll(",", "")).toBe(`$${evidence.close}`);
+      for (const [index, exact] of [evidence.open, evidence.close].entries()) {
+        // The page shows whole cents, rounded half a cent up from the string, and keeps the exact value in its title.
+        const [dollars, fraction = ""] = exact.split(".");
+        const cents = BigInt(dollars) * 100n + BigInt(fraction.padEnd(2, "0").slice(0, 2)) +
+          (fraction[2] !== undefined && fraction[2] >= "5" ? 1n : 0n);
+        expect((await amounts.nth(index).textContent())!.replaceAll(",", "")).toBe(`$${cents / 100n}.${cents % 100n}`);
+        expect((await amounts.nth(index).getAttribute("title"))!.replaceAll(",", "")).toBe(`$${exact}`);
+      }
       for (const proof of evidence.proofs) {
         await expect(venue.getByRole("link", { name: proof.label })).toHaveAttribute("href", proof.url);
       }
@@ -491,8 +497,8 @@ test("chooses a position without JavaScript and keeps the original receipt pins"
     await expect(page).toHaveURL(target);
     await expect(page.locator("#opposing-positions")).toBeInViewport();
     await expect(choice).toHaveAttribute("aria-pressed", "true");
-    await expect(page.getByLabel("Hypothetical position payouts").locator("dt").nth(0)).toHaveText("Jupiter Forecast UP");
-    await expect(page.getByLabel("Hypothetical position payouts").locator("dt").nth(1)).toHaveText("Polymarket DOWN");
+    await expect(page.getByLabel("Hypothetical position payouts").locator("dt").nth(0)).toHaveText("Your Jupiter Forecast UP");
+    await expect(page.getByLabel("Hypothetical position payouts").locator("dt").nth(1)).toHaveText("Your Polymarket DOWN");
     await expect(page.getByRole("link", { name: "Open receipt JSON" })).toHaveAttribute("href", archive.path);
   } finally {
     await reader.close();

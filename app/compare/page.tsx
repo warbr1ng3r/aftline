@@ -14,7 +14,7 @@ import { CopyLink } from "../receipts/_components/copy-link";
 import { PositionCheck, type PositionProof, PositionProofForm, PositionProofLink } from "./position-check";
 import { MarketImportForm } from "./market-import-form";
 import { RetryImport } from "./retry-import";
-import { WindowClock } from "./window-clock";
+import { AfterHydration, payoutPollingSeconds, WindowClock } from "./window-clock";
 
 type CompareQuery = Awaited<Parameters<typeof ComparePage>[0]["searchParams"]>;
 
@@ -76,11 +76,30 @@ function canonicalImportUrl(input: ReturnType<typeof parseForecastLink>) {
     : `https://polymarket.com/event/btc-updown-15m-${input.opensAt}`;
 }
 
-function usd(amount: bigint) {
-  const scale = 10n ** 18n;
-  const dollars = (amount / scale).toLocaleString("en-US");
-  const fraction = (amount % scale).toString().padStart(18, "0").replace(/0+$/, "");
+const usdScale = 10n ** 18n;
+
+// The exact value as a decimal string. It stays in the title attribute and keeps the receipt JSON's digits.
+function exactUsd(amount: bigint) {
+  const dollars = (amount / usdScale).toLocaleString("en-US");
+  const fraction = (amount % usdScale).toString().padStart(18, "0").replace(/0+$/, "");
   return `$${dollars}${fraction ? `.${fraction}` : ""}`;
+}
+
+// Whole cents, half a cent rounded up, by integer arithmetic on the 18-decimal value: a float would turn an exact
+// half such as 0.145 into 0.1449999… and round it down.
+export function centsUsd(amount: bigint) {
+  const cents = (amount + usdScale / 200n) / (usdScale / 100n);
+  return `$${(cents / 100n).toLocaleString("en-US")}.${(cents % 100n).toString().padStart(2, "0")}`;
+}
+
+function Price({ amount }: { amount: bigint }) {
+  return <dd title={exactUsd(amount)}>{centsUsd(amount)}</dd>;
+}
+
+function PriceChange({ amount }: { amount: bigint }) {
+  const sign = amount < 0n ? "−" : amount > 0n ? "+" : "";
+  const value = amount < 0n ? -amount : amount;
+  return <dd title={`${sign}${exactUsd(value)}`}>{`${sign}${centsUsd(value)}`}</dd>;
 }
 
 async function check(read: () => Promise<Evidence | null>): Promise<Status> {
@@ -110,18 +129,15 @@ async function verifyCompactedImport(pair: ForecastPair, pins: ReturnType<typeof
   }
 }
 
-function signedUsd(amount: bigint) {
-  if (amount < 0n) return `−${usd(-amount)}`;
-  return `${amount > 0n ? "+" : ""}${usd(amount)}`;
-}
-
-function VenueCard({ id, name, chain, marketUrl, result, closed, catalogRetryAfter }: {
+function VenueCard({ id, name, chain, marketUrl, result, closed, checked, catalogRetryAfter }: {
   id: string;
   name: string;
   chain: string;
   marketUrl: string;
   result: Status;
   closed: boolean;
+  // False when the pair itself failed verification, so that its payouts were never read.
+  checked: boolean;
   catalogRetryAfter: number;
 }) {
   const { evidence } = result;
@@ -136,12 +152,12 @@ function VenueCard({ id, name, chain, marketUrl, result, closed, catalogRetryAft
     </div>
     {evidence ? <>
       <dl className="facts proof-prices">
-        <div><dt>Opening observation</dt><dd>{usd(evidence.open)}</dd></div>
-        <div><dt>Closing observation</dt><dd>{usd(evidence.close)}</dd></div>
-        <div><dt>Price change</dt><dd>{signedUsd(evidence.close - evidence.open)}</dd></div>
+        <div><dt>Opening observation</dt><Price amount={evidence.open} /></div>
+        <div><dt>Closing observation</dt><Price amount={evidence.close} /></div>
+        <div><dt>Price change</dt><PriceChange amount={evidence.close - evidence.open} /></div>
         <div><dt>Recalculated outcome</dt><dd><strong>{evidence.outcome}</strong></dd></div>
       </dl>
-      <p className="proof-confirmed">Matches finalized payout</p>
+      <p className="proof-confirmed">Matches the payout recorded on-chain</p>
       <ul className="forecast-records">
         {evidence.records.map(record => <li key={record.url}>
           <a href={record.url} target="_blank" rel="noreferrer">{record.label} ↗</a>
@@ -150,7 +166,9 @@ function VenueCard({ id, name, chain, marketUrl, result, closed, catalogRetryAft
     </> : result.message ? <div className={`notice ${result.rejected ? "error" : "subtle"}`} role="alert">
       <strong>{result.rejected ? "Transaction rejected" : "Proof temporarily unavailable"}</strong>
       <div>{retryMessage(result.message, retryAfter)}</div>
-    </div> : <p className="forecast-note">{closed ? "Waiting for a finalized payout." : "Payout verification begins after the window closes."}</p>}
+    </div> : <p className="forecast-note">{!closed ? "Payout verification begins after the window closes."
+      : checked ? `No final payout from ${name} is visible on-chain yet. Refresh to check again.`
+      : "The payout was not checked because this pair could not be verified."}</p>}
     <a className="venue-link" href={marketUrl} target="_blank" rel="noreferrer" aria-label={`Open market on ${name}`}>
       Open market ↗
     </a>
@@ -207,6 +225,22 @@ function pinVerifiedReceipt(jupiter: Evidence, polymarket: Evidence) {
 }
 
 const time = (seconds: number) => new Date(seconds * 1_000).toISOString().slice(11, 16);
+
+// What each share link contains, in one line that reads the same with and without JavaScript.
+function linkGuide(subject: "receipt" | "proof" | "market", comparison: "none" | "comparison" | "recheck") {
+  return {
+    own: {
+      receipt: "Receipt link: the verified result of this window only.",
+      proof: "Proof link: this window while its payout proof is still pending.",
+      market: "Market link: this market pair only, without a pinned result.",
+    }[subject],
+    other: {
+      none: "",
+      comparison: " Comparison link: the same page with your chosen positions.",
+      recheck: " Recheck link: the same market pair with your chosen positions, verified again when it opens.",
+    }[comparison],
+  };
+}
 
 export default async function ComparePage({ searchParams }: {
   searchParams: Promise<{
@@ -357,58 +391,73 @@ export default async function ComparePage({ searchParams }: {
     importedMarket,
     { reverse, recheck: link !== undefined && recheck, receipt: importedReceipt },
   );
-
-  return <main className="shell terminal">
-    <header className="terminal-intro">
-      <div><p className="eyebrow">MARKET COMPARISON</p><h1>BTC settlement terminal</h1></div>
-      <a href="/compare?live=1" className="secondary action-link">Open live window ↗</a>
-    </header>
-    <section className="panel terminal-import" aria-label="Import a market pair">
-      <MarketImportForm link={link} hasComparison={Boolean(scope)}>
-        {error && <div className="notice error" role="alert">
-          {retryMessage(error, importRetryAfter)}{" "}{canRetry && <>
-            <RetryImport href={retryImportAction} retryAfter={importRetryAfter} />{" · "}
-          </>}{receiptRecoveryMarket && <>
-            <PositionProofLink href={shareUrl(receiptRecoveryMarket)}>Open this market ↗</PositionProofLink>{" · "}
-          </>}<Link href="/compare">Open verified example ↗</Link>
-        </div>}
-      </MarketImportForm>
-    </section>
-    {scope && <>
+  // A looked-up market, a shared receipt and a live window all carry a market link: there the result strip comes
+  // before the import form and the evidence after it, in the DOM and so in the focus order. The saved examples of
+  // /compare keep the form first.
+  const resultFirst = link !== undefined;
+  const autoRefresh = waiting && scope !== undefined && now < scope.closesAt + payoutPollingSeconds;
+  const guide = linkGuide(copySubject, comparisonPath === undefined ? "none"
+    : sharedReceipt !== undefined && retryReceipt === undefined ? "recheck" : "comparison");
+  // The verdict states only what the records proved. A window without both verified payouts names the true state
+  // or, while it is still running, says nothing about a settlement.
+  const verdict = outcomes ? <div className="strip-verdict">
+    <p className="outcome-sentence" data-testid="outcome-sentence">
+      Jupiter Forecast settled {outcomes.jupiter} and Polymarket settled {outcomes.polymarket}.
+    </p>
+    {different ? <div className="combined-payout" data-testid="combined-payout">
+      <strong className="combined-amount">$0 + $0</strong>
+      <p className="payout-caption forecast-note" data-testid="payout-caption">
+        for Jupiter {outcomes.polymarket} + Polymarket {outcomes.jupiter}, which would both pay $0
+      </p>
+    </div> : null}
+    <p className="strip-note forecast-note">{!different && "The outcomes agree in this window. The price inputs differ. "}
+      {showingReference
+        ? "Saved result of the same check on finalized Solana and Polygon records; the link below runs it again."
+        : "Both payouts were recalculated from the opening and closing prices in finalized Solana and Polygon records and match what each venue paid out."}</p>
+  </div> : mode === "Awaiting proof" || mode === "Proof rejected" ? <div className="strip-verdict">
+    <p className="strip-note forecast-note" data-testid="status-gloss">{mode === "Proof rejected"
+      ? "The pair is not verified: a transaction failed its check. The reason is on the venue card below."
+      : <>At least one payout is not confirmed from final chain records yet.{autoRefresh
+        ? <><AfterHydration> This page checks again on its own.</AfterHydration>
+          <noscript> Use “Refresh finalized proofs ↗” to check again.</noscript></>
+        : " Use “Refresh finalized proofs ↗” to check again."}</>}</p>
+  </div> : null;
+  const summary = scope && <>
       <section className="panel market-strip" aria-label="Matched UTC window">
         <div className="market-identity"><span className="btc-mark" aria-hidden="true">₿</span><div><h2>BTC / USD</h2>
           <span>Up or Down · 15 minutes</span></div></div>
         <div className="strip-data"><span>Window · UTC</span>
-          <strong>{new Date(scope.opensAt * 1_000).toISOString().slice(0, 10)} · {time(scope.opensAt)}–{time(scope.closesAt)}</strong></div>
-        <div className="strip-data"><span>Settlement</span>
-          <strong role="status" className={["Payouts verified", "Live window"].includes(mode) ? "live-status" : "pending-status"}>{mode}</strong></div>
+          <strong data-testid="window-time">{new Date(scope.opensAt * 1_000).toISOString().slice(0, 10)} ·{" "}
+            <span className="window-time">{time(scope.opensAt)}–{time(scope.closesAt)}</span></strong></div>
+        <div className="strip-data"><span>Settlement status</span>
+          <strong role="status" data-testid="settlement-status" className={["Payouts verified", "Live window"].includes(mode) ? "live-status" : "pending-status"}>{mode}</strong></div>
+        {verdict}
         <div className="strip-tools">
           <WindowClock opensAt={scope.opensAt} closesAt={scope.closesAt} serverTime={now}
             waiting={waiting} retryAfter={Math.max(sol.retryAfter ?? 0, poly.retryAfter ?? 0, catalogRetryAfter)}
             ruleRetryAfter={ruleRetryAfter} manualRetryHref={waiting ? windowRefreshLink : undefined} />
           <CopyLink path={copyPath} subject={copySubject} nativeFallback />
-          {receiptJsonHref && <a className="text-button" href={receiptJsonHref}>Open receipt JSON ↗</a>}
+          {receiptJsonHref && <a className="text-button" href={receiptJsonHref} target="_blank" rel="noreferrer">Open receipt JSON ↗</a>}
         </div>
+        <p className="strip-note forecast-note link-guide" data-testid="link-guide">{guide.own}
+          {guide.other && (side ? guide.other : <AfterHydration>{guide.other}</AfterHydration>)}</p>
       </section>
       {showingReference && <p className="reference-note">
         Saved mainnet receipt · <PositionProofLink href={recheckLink}>Recheck on-chain evidence ↗</PositionProofLink>
         {" · "}<Link href={shareUrl(undefined, { reverse: !reverse })} prefetch={false}>Other $0 + $0 case ↗</Link>
       </p>}
       {isReference && recheck && <p className="reference-note"><PositionProofLink href={cleanLink}>Open saved receipt ↗</PositionProofLink></p>}
-      {rule.conflict ? <p className="notice error" role="alert">
+      {rule.conflict && <p className="notice error" role="alert">
         {rule.source} This pair could not be verified.{" "}
         <PositionProofLink href={retryLink}>Recheck market pair ↗</PositionProofLink>
-      </p> : <div className="terminal-rules">
+      </p>}
+    </>;
+  // The evidence of each venue: rules, the reader's positions, prices, records and the manual checks.
+  const details = scope && <>
+      {!rule.conflict && <div className="terminal-rules">
         <Rules ruleSource={retryMessage(rule.source, ruleRetryAfter)} />
         <section className="panel implication">
-          <h2>{outcomes ? "Contract payouts" : "Position comparison"}</h2>
-          {different ? <div data-testid="combined-payout">
-            <strong className="combined-amount">$0 + $0</strong>
-            <p>Jupiter {outcomes.polymarket} and Polymarket {outcomes.jupiter} would both pay zero in this window.</p>
-          </div> : outcomes ? <div>
-            <strong className="combined-amount">{outcomes.jupiter} / {outcomes.polymarket}</strong>
-            <p>The outcomes agree in this window. The price inputs differ.</p>
-          </div> : null}
+          <h2>Position comparison</h2>
           <PositionCheck key={scope.jupiter.market} market={scope.jupiter.market}
             proofs={closed ? { jupiter: positionProof(sol), polymarket: positionProof(poly) } : undefined}
             sharedSide={side} comparisonPath={comparisonPath}
@@ -416,9 +465,11 @@ export default async function ComparePage({ searchParams }: {
         </section>
       </div>}
       <div className="review-grid venue-grid">
-        <VenueCard id="jupiter-proof" name="Jupiter Forecast" chain="SOLANA MAINNET" result={sol} closed={closed} catalogRetryAfter={catalogRetryAfter}
+        <VenueCard id="jupiter-proof" name="Jupiter Forecast" chain="SOLANA MAINNET" result={sol} closed={closed}
+          checked={shouldVerifyPayouts} catalogRetryAfter={catalogRetryAfter}
           marketUrl={`https://jup.ag/prediction/BISON-${scope.jupiter.market}`} />
-        <VenueCard id="polymarket-proof" name="Polymarket" chain="POLYGON MAINNET" result={poly} closed={closed} catalogRetryAfter={catalogRetryAfter}
+        <VenueCard id="polymarket-proof" name="Polymarket" chain="POLYGON MAINNET" result={poly} closed={closed}
+          checked={shouldVerifyPayouts} catalogRetryAfter={catalogRetryAfter}
           marketUrl={`https://polymarket.com/event/${scope.polymarket.slug}`} />
       </div>
       {!outcomes && closed && !waiting && !rule.conflict && <PositionProofForm refreshHref={retryLink} method="get">
@@ -452,6 +503,32 @@ export default async function ComparePage({ searchParams }: {
           {testing && <PositionProofLink href={retryLink}>Restore the reference transactions</PositionProofLink>}
         </div>
       </section>}
-    </>}
+    </>;
+
+  return <main className="shell terminal compare-shell">
+    <header className="terminal-intro compare-intro">
+      <div className="compare-heading">
+        <p className="eyebrow">MARKET COMPARISON</p>
+        <h1>BTC settlement terminal</h1>
+        <p className="forecast-note hypothetical-note" data-testid="hypothetical-note">
+          Positions on this page are hypothetical: nothing is traded and no wallet is connected.
+        </p>
+      </div>
+      <a href="/compare?live=1" className="secondary action-link">Open live window ↗</a>
+    </header>
+    {resultFirst && summary}
+    <section className="panel terminal-import" aria-label="Import a market pair">
+      <MarketImportForm link={link} hasComparison={Boolean(scope)} comparisonAbove={resultFirst}>
+        {error && <div className="notice error" role="alert">
+          {retryMessage(error, importRetryAfter)}{" "}{canRetry && <>
+            <RetryImport href={retryImportAction} retryAfter={importRetryAfter} />{" · "}
+          </>}{receiptRecoveryMarket && <>
+            <PositionProofLink href={shareUrl(receiptRecoveryMarket)}>Open this market ↗</PositionProofLink>{" · "}
+          </>}<Link href="/compare">Open verified example ↗</Link>
+        </div>}
+      </MarketImportForm>
+    </section>
+    {!resultFirst && summary}
+    {details}
   </main>;
 }

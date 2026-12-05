@@ -15,7 +15,7 @@ test("fits divergent receipt decisions and native links at 200% browser text siz
     for (const [width, side, count] of [[701, "UP", 2], [1440, "DOWN", 0]] as const) {
       await page.setViewportSize({ width, height: 800 });
       await page.goto(`/compare?side=${side}`);
-      await expect(page.getByText(`${count} of 2 positions pay out`)).toBeVisible();
+      await expect(page.getByText(`${count} of your 2 positions pay out`)).toBeVisible();
       const share = page.getByRole("link", { name: "Open comparison link", exact: true });
       const json = page.getByRole("link", { name: "Open receipt JSON" });
       await expect(share).toHaveAttribute("href", `/compare?side=${side}#opposing-positions`);

@@ -1,8 +1,18 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useRef, useState, useTransition } from "react";
+import { useCallback, useEffect, useRef, useState, useTransition, type ReactNode } from "react";
 import { PositionProofForm } from "./position-check";
+
+// After the close the page keeps asking for the payouts until this many seconds have passed.
+export const payoutPollingSeconds = 300;
+
+// Renders only in a browser that runs JavaScript, so that a page without it never promises an automatic refresh.
+export function AfterHydration({ children }: { children: ReactNode }) {
+  const [ready, setReady] = useState(false);
+  useEffect(() => setReady(true), []);
+  return ready ? children : null;
+}
 
 export function WindowClock({ opensAt, closesAt, serverTime, waiting, retryAfter, ruleRetryAfter, manualRetryHref }: {
   opensAt: number;
@@ -40,13 +50,13 @@ export function WindowClock({ opensAt, closesAt, serverTime, waiting, retryAfter
   }, [readClock, serverTime]);
 
   useEffect(() => {
-    if (!waiting || refreshing || serverTime >= closesAt + 300) return;
+    if (!waiting || refreshing || serverTime >= closesAt + payoutPollingSeconds) return;
     const retryDelay = serverTime >= closesAt ? (retryAfter ?? 0) * 1_000 : 0;
     const retryNotBefore = readClock() + retryDelay;
     const transition = serverTime < opensAt ? opensAt : closesAt;
     const transitionAt = transition * 1_000;
     const ruleRetryAt = ruleRetryAfter === undefined ? Infinity : readClock() + Math.max(12_000, ruleRetryAfter * 1_000);
-    const expiresAt = (closesAt + 300) * 1_000;
+    const expiresAt = (closesAt + payoutPollingSeconds) * 1_000;
     let requested = false;
     const requestRefresh = () => {
       if (requested || document.visibilityState !== "visible" || readClock() < retryNotBefore) return false;

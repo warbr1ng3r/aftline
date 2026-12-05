@@ -43,9 +43,9 @@ test("opens both official pricing references by keyboard from a saved comparison
     await page.keyboard.press("Tab");
   }
 
-  await expect(page.getByText("Matches finalized payout")).toHaveCount(2);
+  await expect(page.getByText("Matches the payout recorded on-chain")).toHaveCount(2);
   await expect(page.getByRole("link", { name: "See settlement rules" })).toHaveCount(0);
-  await expect(page.getByText("0 of 2 positions pay out")).toBeVisible();
+  await expect(page.getByText("0 of your 2 positions pay out")).toBeVisible();
   await expect(page.getByTestId("combined-payout")).toContainText("$0 + $0");
   await expect(page.getByRole("button", { name: /connect wallet/i })).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);

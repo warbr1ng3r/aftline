@@ -16,7 +16,7 @@ test("keeps a revised shared position on reload without changing the original li
   const up = page.getByRole("button", { name: "Jupiter UP", exact: true });
   const down = page.getByRole("button", { name: "Jupiter DOWN", exact: true });
   await expect(up).toHaveAttribute("aria-pressed", "true");
-  await expect(page.getByText("0 of 2 positions pay out")).toBeVisible();
+  await expect(page.getByText("0 of your 2 positions pay out")).toBeVisible();
   await page.getByRole("button", { name: "Copy comparison link" }).click();
   await expect(page.getByRole("button", { name: "Link copied" })).toBeVisible();
   const original = await page.evaluate(() => navigator.clipboard.readText());
@@ -26,7 +26,7 @@ test("keeps a revised shared position on reload without changing the original li
   await expect(down).toHaveAttribute("aria-pressed", "true");
   await page.reload();
   await expect(down).toHaveAttribute("aria-pressed", "true", { timeout: 3_000 });
-  await expect(page.getByText("2 of 2 positions pay out")).toBeVisible();
+  await expect(page.getByText("2 of your 2 positions pay out")).toBeVisible();
   const revised = new URL(page.url());
   search.set("side", "DOWN");
   expect([...revised.searchParams]).toEqual([...search]);
@@ -39,7 +39,7 @@ test("keeps a revised shared position on reload without changing the original li
     const shared = await receiver.newPage();
     await shared.goto(original);
     await expect(shared.getByRole("button", { name: "Jupiter UP", exact: true })).toHaveAttribute("aria-pressed", "true");
-    await expect(shared.getByText("0 of 2 positions pay out")).toBeVisible();
+    await expect(shared.getByText("0 of your 2 positions pay out")).toBeVisible();
   } finally {
     await receiver.close();
   }

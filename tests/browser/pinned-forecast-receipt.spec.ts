@@ -33,7 +33,7 @@ test("shares verified transactions outside the journal when indexes and historic
     const market = "https://jup.ag/prediction/BISON-7VcbRw6Mcovd5vMsK1NChu2jeDXqX125uMQGe5u1TwY8";
     const clean = new URL(`/compare?${new URLSearchParams({ market, side: "UP" })}`, base);
     await page.goto(clean.href);
-    await expect(page.getByText("Matches finalized payout")).toHaveCount(2);
+    await expect(page.getByText("Matches the payout recorded on-chain")).toHaveCount(2);
     const hashes = await Promise.all([
       "Opening price transaction", "Closing price and outcome transaction", "Price report transaction", "Payout transaction",
     ].map(label => page.getByRole("link", { name: label }).getAttribute("href").then(url => new URL(url!).pathname.split("/").at(-1)!)));
@@ -56,7 +56,7 @@ test("shares verified transactions outside the journal when indexes and historic
     const recipient = await receiver.newPage();
     await recipient.goto(clean.href);
     await expect(recipient.getByText("Awaiting proof", { exact: true })).toBeVisible();
-    await expect(recipient.getByText(/of 2 positions pay out/)).toHaveCount(0);
+    await expect(recipient.getByText(/of your 2 positions pay out/)).toHaveCount(0);
     await expect(recipient.getByRole("button", { name: "Copy receipt link" })).toHaveCount(0);
     const strip = recipient.getByRole("region", { name: "Matched UTC window" });
     await allowClipboard(receiver, browserName);
@@ -79,14 +79,14 @@ test("shares verified transactions outside the journal when indexes and historic
     await pendingRecipient.close();
 
     await recipient.goto(receipt.href);
-    await expect(recipient.getByText("Matches finalized payout")).toHaveCount(2);
+    await expect(recipient.getByText("Matches the payout recorded on-chain")).toHaveCount(2);
     await expect(strip.getByRole("button", { name: "Copy receipt link" })).toBeVisible();
     await expect(strip.getByRole("button", { name: "Copy market link" })).toHaveCount(0);
 
     await recipient.goto(shared.href);
-    await expect(recipient.getByText("Matches finalized payout")).toHaveCount(2);
+    await expect(recipient.getByText("Matches the payout recorded on-chain")).toHaveCount(2);
     await expect(recipient.getByRole("button", { name: "Jupiter UP", exact: true })).toHaveAttribute("aria-pressed", "true");
-    await expect(recipient.getByText("1 of 2 positions pay out")).toBeVisible();
+    await expect(recipient.getByText("1 of your 2 positions pay out")).toBeVisible();
 
     const foreign = new URL(shared.href);
     const foreignSettlement = "2ocDJbT2cEWkTUPHEtk5pdguY6yPF3zM3mHXeXXKBMg7uxuyEiaQuBFA47fvbHcXFAaxR9b3aaE9TjZNPrExtj2R";
@@ -94,7 +94,7 @@ test("shares verified transactions outside the journal when indexes and historic
     await recipient.goto(foreign.href);
     const jupiter = recipient.getByRole("region", { name: "Jupiter Forecast" });
     await expect(jupiter.getByRole("alert")).toContainText("This transaction belongs to a different Jupiter Forecast market.");
-    await expect(recipient.getByText(/of 2 positions pay out/)).toHaveCount(0);
+    await expect(recipient.getByText(/of your 2 positions pay out/)).toHaveCount(0);
     await expect(strip.getByRole("button", { name: "Copy receipt link" })).toHaveCount(0);
     await strip.getByRole("button", { name: "Copy market link" }).click();
     await expect(strip.getByRole("button", { name: "Link copied" })).toBeVisible();
@@ -122,9 +122,9 @@ test("shares verified transactions outside the journal when indexes and historic
     await recipient.goto(`${base}/walkthrough`, { waitUntil: "domcontentloaded" });
     await recipient.getByRole("link", { name: "Open the recorded live window" }).click();
     await expect(recipient.getByRole("region", { name: "Matched UTC window" })).toContainText("20:30–20:45");
-    await expect(recipient.getByText("Matches finalized payout")).toHaveCount(2, { timeout: 5_000 });
+    await expect(recipient.getByText("Matches the payout recorded on-chain")).toHaveCount(2, { timeout: 5_000 });
     await expect(recipient.getByRole("button", { name: "Jupiter DOWN", exact: true })).toHaveAttribute("aria-pressed", "true");
-    await expect(recipient.getByText("1 of 2 positions pay out")).toBeVisible();
+    await expect(recipient.getByText("1 of your 2 positions pay out")).toBeVisible();
   } finally {
     await receiver.close();
     server.kill();

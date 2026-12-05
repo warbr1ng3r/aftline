@@ -3,9 +3,10 @@
 import { useRouter } from "next/navigation";
 import { useCallback, useLayoutEffect, useRef, useTransition, type ReactNode } from "react";
 
-export function MarketImportForm({ link, hasComparison, children }: {
+export function MarketImportForm({ link, hasComparison, comparisonAbove, children }: {
   link?: string;
   hasComparison: boolean;
+  comparisonAbove?: boolean;
   children?: ReactNode;
 }) {
   const router = useRouter();
@@ -43,10 +44,12 @@ export function MarketImportForm({ link, hasComparison, children }: {
         <input key={link} type="url" id="forecast-link" name="market" maxLength={360} defaultValue={link}
           placeholder="Paste a Jupiter Forecast or Polymarket link" required readOnly={pending} />
       </div>
-      <button className="primary" type="submit" aria-disabled={pending || undefined}>Find matching market</button>
+      {/* With a comparison on screen the import is a secondary action: the result comes first. */}
+      <button className={hasComparison ? "secondary" : "primary"} type="submit" aria-disabled={pending || undefined}>Find matching market</button>
     </form>
     <div role="status">{pending && <p className="notice subtle">
-      Finding the matching market.{hasComparison && " The comparison below is from the previous lookup."}
+      Finding the matching market.{hasComparison &&
+        ` The comparison ${comparisonAbove ? "above" : "below"} is from the previous lookup.`}
     </p>}</div>
     {!pending && children}
   </>;

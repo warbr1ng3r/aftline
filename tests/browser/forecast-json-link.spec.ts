@@ -20,7 +20,8 @@ test("opens only the exact machine-readable proof for saved and imported BTC rec
     return { path, params: new URLSearchParams({ market, receipt }), jupiter: entry.jupiter.settlementTransaction };
   });
   const requests: string[] = [];
-  await page.route(url => url.pathname === exportPath, route => {
+  // Routed for the whole context: the JSON link opens a new tab, and that tab's request must stay offline too.
+  await page.context().route(url => url.pathname === exportPath, route => {
     requests.push(route.request().url());
     return route.fulfill({ json: { fixture: true } });
   });
@@ -37,15 +38,22 @@ test("opens only the exact machine-readable proof for saved and imported BTC rec
   expect(requests).toHaveLength(0);
 
   const imported = receipts[2];
-  const request = page.waitForRequest(request => new URL(request.url()).pathname === exportPath);
-  await page.keyboard.press("Enter");
-  const opened = await request;
-  expect(opened.method()).toBe("GET");
-  expect(new URL(opened.url()).searchParams.toString()).toBe(imported.params.toString());
-  await page.waitForURL(opened.url());
+  const opener = page.url();
+  // Like the other ↗ links, the JSON opens in a new tab and leaves the comparison in place.
+  const [tab, request] = await Promise.all([
+    page.waitForEvent("popup"),
+    page.context().waitForEvent("request", { predicate: item =>
+      new URL(item.url()).pathname === exportPath && item.isNavigationRequest() }),
+    page.keyboard.press("Enter"),
+  ]);
+  expect(request.method()).toBe("GET");
+  expect(request.frame().page()).toBe(tab);
+  expect(new URL(request.url()).searchParams.toString()).toBe(imported.params.toString());
+  expect(page.url()).toBe(opener);
+  await tab.close();
 
   await page.goto(`${imported.path}&jupiter=${imported.jupiter}`);
-  await expect(page.getByText("Matches finalized payout")).toHaveCount(2);
+  await expect(page.getByText("Matches the payout recorded on-chain")).toHaveCount(2);
   await expect(exported).toHaveCount(0);
 
   const receiver = await browser.newContext({ javaScriptEnabled: false, viewport: { width: 320, height: 800 } });
@@ -74,12 +82,12 @@ test("opens only the exact machine-readable proof for saved and imported BTC rec
     await saved.keyboard.press("Enter");
     await expect(saved).toHaveURL(url => url.search === `?${selected}` && url.hash === "#opposing-positions");
     await expect(positions.getByRole("button", { name: "Jupiter UP", exact: true })).toHaveAttribute("aria-pressed", "true");
-    await expect(saved.getByLabel("Hypothetical position payouts").locator("dt")).toHaveText(["Jupiter Forecast UP", "Polymarket DOWN"]);
-    await expect(saved.getByText("1 of 2 positions pay out")).toBeVisible();
+    await expect(saved.getByLabel("Hypothetical position payouts").locator("dt")).toHaveText(["Your Jupiter Forecast UP", "Your Polymarket DOWN"]);
+    await expect(saved.getByText("1 of your 2 positions pay out")).toBeVisible();
     await native.focus();
     await saved.keyboard.press("Enter");
     await expect(saved).toHaveURL(url => url.searchParams.toString() === canonical.toString());
-    await expect(saved.getByText("Matches finalized payout")).toHaveCount(2);
+    await expect(saved.getByText("Matches the payout recorded on-chain")).toHaveCount(2);
     await positions.getByText("Check opposing positions", { exact: true }).click();
     await expect(positions.getByRole("button", { name: "Jupiter DOWN", exact: true })).toBeVisible();
     await expect(nativeComparison).toHaveCount(0);
