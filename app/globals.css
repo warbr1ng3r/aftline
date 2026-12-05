@@ -490,10 +490,14 @@ legend { font-size: .875rem; font-weight: 650; margin-bottom: .45rem; }
 .strip-verdict > .strip-note { grid-column: 1; grid-row: auto; margin: 0; }
 .market-strip > .strip-note { grid-column: 1 / -1; margin: 0; }
 .window-time, .combined-amount { white-space: nowrap; }
+.terminal-import { scroll-margin-top: .75rem; }
+/* The link keeps the height of its line; its target grows by the padding, pulled back by the margin. */
+.link-guide .text-button { display: inline-block; padding: .5rem 0; margin: -.5rem 0; }
 @container comparison (max-width: 34em) {
   .strip-verdict { grid-template-columns: minmax(0, 1fr); padding-top: 0; border-top: 0; }
   .outcome-sentence, .combined-payout { grid-column: 1; grid-row: auto; }
   .combined-payout { text-align: left; }
+  .verdict-detail { display: none; }
 }
 /* Wide: the tools keep the first row, right of the status, and the verdict follows them in the DOM. */
 @media (min-width: 1001px) {
@@ -508,7 +512,8 @@ legend { font-size: .875rem; font-weight: 650; margin-bottom: .45rem; }
   .compare-intro .eyebrow { display: none; }
 }
 @media (max-width: 480px) {
-  /* One line for the pair and its kind, so that the window, the status and the amount start higher. */
-  .market-strip .market-identity > div { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 .6rem; }
+  /* The title names the pair; hiding its row lets the window, the status, the amount and what "verified" checked
+     share the first screen of the narrowest phone. */
+  .market-strip .market-identity { display: none; }
 }
 /* end iteration 3, message */

@@ -79,7 +79,8 @@ const pinnedReceipt = [...capture.receipt.jupiter.proofs, ...capture.receipt.pol
 const importMarket = `https://polymarket.com/event/${capture.receipt.polymarket.slug}`;
 const pinnedLink = (query: Record<string, string> = {}) =>
   `/compare?${new URLSearchParams({ market: pinnedMarket, receipt: pinnedReceipt, ...query })}`;
-const hypothetical = "Positions on this page are hypothetical: nothing is traded and no wallet is connected.";
+const hypothetical = "Hypothetical positions: nothing is traded and no wallet is connected.";
+const check = "Both venue payouts were recalculated from the opening and closing prices in finalized Solana and Polygon records and match what each venue paid out.";
 const reference = windows.find(window => window.opensAt === 1796314500)!;
 const referenceLink = `/compare?${new URLSearchParams({
   market: `https://jup.ag/prediction/BISON-${reference.jupiter.market}`,
@@ -173,6 +174,7 @@ function position(stops: Stop[], label: string, match: (stop: Stop) => boolean) 
   expect(index, `${label} among the tab stops ${stops.map(stop => stop.text || stop.id).join(" | ")}`).toBeGreaterThan(-1);
   return index;
 }
+const another = " · Compare another market ↘";
 const isMarketField = (stop: Stop) => stop.id === "forecast-link";
 const isShareControl = (stop: Stop) => /^(Copy|Open) (receipt|proof|market) link|^Open receipt JSON/.test(stop.text);
 const isRuleLink = (stop: Stop) => /rules ↗|docs ↗$/.test(stop.text);
@@ -192,7 +194,13 @@ for (const javaScriptEnabled of [true, false]) {
         await expect(sentence).toHaveText("Jupiter Forecast settled UP and Polymarket settled DOWN.");
         await expect(sentence).toBeInViewport({ ratio: 1 });
         const caption = page.getByTestId("payout-caption");
-        await expect(caption).toHaveText("for Jupiter DOWN + Polymarket UP, which would both pay $0");
+        // The link selects Jupiter UP, so the zero pair is the choice the reader did not make.
+        await expect(caption).toHaveText("The other choice, Jupiter DOWN + Polymarket UP, would both pay $0");
+        // The first screen keeps a way to another market: the link jumps to the import form below the evidence.
+        const another = page.getByTestId("link-guide").getByRole("link", { name: "Compare another market" });
+        await expect(another).toHaveAttribute("href", "#import-market");
+        await expect(another).toBeInViewport({ ratio: 1 });
+        await expect(page.locator("#import-market")).toHaveAttribute("aria-label", "Import a market pair");
         await expect(caption).toBeInViewport({ ratio: 1 });
         const payout = page.getByTestId("combined-payout");
         await expect(payout.locator(".combined-amount")).toHaveText("$0 + $0");
@@ -211,12 +219,12 @@ for (const javaScriptEnabled of [true, false]) {
         await expect(note).toBeInViewport({ ratio: 1 });
         expect(await note.evaluate(element => element.closest("details") === null)).toBe(true);
         await expect(strip).toContainText("Settlement status");
-        await expect(strip).toContainText("Saved result of the same check on finalized Solana and Polygon records");
+        await expect(page.getByTestId("verified-gloss")).toContainText(check);
         await expect(page.locator(".rule-source")).toBeVisible();
 
         // One line says what each share link contains, with the same words for the copy buttons and the plain links.
         await expect(page.getByTestId("link-guide")).toHaveText(
-          "Receipt link: the verified result of this window only. Comparison link: the same page with your chosen positions.");
+          "Receipt link: the verified result of this window only. Comparison link: the same page with your chosen positions. · Compare another market ↘");
         const json = page.getByRole("link", { name: "Open receipt JSON" });
         await expect(json).toHaveAttribute("target", "_blank");
         await expect(json).toHaveAttribute("rel", "noreferrer");
@@ -234,7 +242,7 @@ for (const [width, height] of phones) {
         const context = await openContext(browser, javaScriptEnabled, { width, height });
         try {
           const page = await context.newPage();
-          const items = { ...firstScreenItems, amount: '[data-testid="outcome-sentence"]' };
+          const items = { ...firstScreenItems, amount: '[data-testid="outcome-sentence"]', gloss: '[data-testid="verified-gloss"]' };
           // Shared proof link of a window whose payouts agree: it has no $0 + $0 pair, so the sentence is the result.
           await page.goto(`${pinnedServer.base}${pinnedLink({ side: "UP" })}`);
           await expect(page.getByTestId("outcome-sentence")).toHaveText("Jupiter Forecast settled UP and Polymarket settled UP.");
@@ -299,7 +307,7 @@ test("keeps the window, the status and the $0 + $0 amount inside the first scree
   await expect(page.getByTestId("combined-payout").locator(".combined-amount")).toHaveText("$0 + $0");
   for (const [width, height] of phones) {
     await page.setViewportSize({ width, height });
-    const screen = await firstScreen(page, firstScreenItems);
+    const screen = await firstScreen(page, { ...firstScreenItems, gloss: '[data-testid="verified-gloss"]' });
     expect(screen.inside, JSON.stringify(screen)).toBe(true);
     expect(screen.fits).toBe(true);
     await expect(page.getByTestId("outcome-sentence")).toBeInViewport({ ratio: 1 });
@@ -389,7 +397,7 @@ test("says on every state that the positions are hypothetical, and names a settl
     const settled = "Jupiter Forecast settled UP and Polymarket settled DOWN.";
     const states = [
       { name: "saved comparison without a market", path: "/compare", outcome: settled,
-        gloss: "Saved result of the same check on finalized Solana and Polygon records" },
+        gloss: check },
       { name: "import whose catalog is unavailable", path: `/compare?${new URLSearchParams({ market: importMarket })}`, outcome: "", gloss: "" },
       // The captured window closed long ago, so the page no longer polls: it names its manual refresh instead.
       { name: "import whose finalized payout cannot be read", path: `/compare?${new URLSearchParams({ market: pinnedMarket })}`, outcome: "",
@@ -479,7 +487,7 @@ test("says what the receipt link and the comparison link each contain", async ({
         const guide = page.getByTestId("link-guide");
         // A comparison link stands next to the copy control once a side is chosen, or as soon as the page runs
         // JavaScript; without either, the guide names only the control that is on screen.
-        await expect(guide, name).toHaveText(javaScriptEnabled || side ? `${own}${comparison}` : own);
+        await expect(guide, name).toHaveText(javaScriptEnabled || side ? `${own}${comparison}${another}` : `${own}${another}`);
         await expect(guide, name).toBeVisible();
       }
     } finally {

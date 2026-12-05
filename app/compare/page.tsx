@@ -407,13 +407,16 @@ export default async function ComparePage({ searchParams }: {
     {different ? <div className="combined-payout" data-testid="combined-payout">
       <strong className="combined-amount">$0 + $0</strong>
       <p className="payout-caption forecast-note" data-testid="payout-caption">
-        for Jupiter {outcomes.polymarket} + Polymarket {outcomes.jupiter}, which would both pay $0
+        {/* A shared link with a side knows the reader's choice: it says whether the zero pair is that choice. */}
+        {side !== undefined && side !== outcomes.polymarket ? "The other choice, " : side === undefined ? "for " : "for your "}
+        Jupiter {outcomes.polymarket} + Polymarket {outcomes.jupiter},
+        {side !== undefined && side !== outcomes.polymarket ? " would" : " which would"} both pay $0
       </p>
     </div> : null}
-    <p className="strip-note forecast-note">{!different && "The outcomes agree in this window. The price inputs differ. "}
-      {showingReference
-        ? "Saved result of the same check on finalized Solana and Polygon records; the link below runs it again."
-        : "Both payouts were recalculated from the opening and closing prices in finalized Solana and Polygon records and match what each venue paid out."}</p>
+    {/* What "verified" checked, named in the first words; a narrow screen drops the detail in between. */}
+    <p className="strip-note forecast-note" data-testid="verified-gloss">{!different && "The outcomes agree in this window. The price inputs differ. "}
+      Both <span className="verdict-detail">venue </span>payouts were recalculated from <span className="verdict-detail">the opening and closing prices in </span>finalized Solana and Polygon records
+      <span className="verdict-detail"> and match what each venue paid out</span>.</p>
   </div> : mode === "Awaiting proof" || mode === "Proof rejected" ? <div className="strip-verdict">
     <p className="strip-note forecast-note" data-testid="status-gloss">{mode === "Proof rejected"
       ? "The pair is not verified: a transaction failed its check. The reason is on the venue card below."
@@ -440,7 +443,9 @@ export default async function ComparePage({ searchParams }: {
           {receiptJsonHref && <a className="text-button" href={receiptJsonHref} target="_blank" rel="noreferrer">Open receipt JSON ↗</a>}
         </div>
         <p className="strip-note forecast-note link-guide" data-testid="link-guide">{guide.own}
-          {guide.other && (side ? guide.other : <AfterHydration>{guide.other}</AfterHydration>)}</p>
+          {guide.other && (side ? guide.other : <AfterHydration>{guide.other}</AfterHydration>)}
+          {/* The import form sits below the evidence; this link keeps it one step away from the result. */}
+          {" · "}<a className="text-button" href="#import-market">Compare another market ↘</a></p>
       </section>
       {showingReference && <p className="reference-note">
         Saved mainnet receipt · <PositionProofLink href={recheckLink}>Recheck on-chain evidence ↗</PositionProofLink>
@@ -507,7 +512,7 @@ export default async function ComparePage({ searchParams }: {
       </div>
     </section>;
 
-  const importSection = <section className="panel terminal-import" aria-label="Import a market pair">
+  const importSection = <section id="import-market" className="panel terminal-import" aria-label="Import a market pair">
     <MarketImportForm link={link} hasComparison={Boolean(scope)} comparisonAbove={resultFirst}>
       {error && <div className="notice error" role="alert">
         {retryMessage(error, importRetryAfter)}{" "}{canRetry && <>
@@ -525,7 +530,7 @@ export default async function ComparePage({ searchParams }: {
         <p className="eyebrow">MARKET COMPARISON</p>
         <h1>BTC settlement terminal</h1>
         <p className="forecast-note hypothetical-note" data-testid="hypothetical-note">
-          Positions on this page are hypothetical: nothing is traded and no wallet is connected.
+          Hypothetical positions: nothing is traded and no wallet is connected.
         </p>
       </div>
       <a href="/compare?live=1" className="secondary action-link">Open live window ↗</a>
