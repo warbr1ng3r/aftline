@@ -48,8 +48,18 @@ From the repository root, after a build:
 
 Two capture passes because the walkthrough page shows the poster inside its video element: the first pass serves the
 files currently in `public/`, the second pass serves the files of the first pass, so the shipped video shows the shipped
-poster. The poster is the first screen of the last scene, without a badge; `assemble.mjs` makes it from the still
-`poster.png` of the capture. Run `legibility.mjs` before the copy: `--old` is the video being replaced.
+poster. Only the poster changes a frame: with the same poster and a different video or caption file served, the
+"recorded" and "reference" scenes come out identical. The poster is the first screen of the last scene, without a
+badge; `assemble.mjs` makes it from the still `poster.png` of the capture. Run `legibility.mjs` before the copy:
+`--old` is the video being replaced.
+
+The capture does not depend on the time at which it runs. `/walkthrough` is prerendered at build time and `/evidence`
+prints fixed window times. In the replay scene's live mode the fixture answers every `Date.now()` of the server from the
+captured window; in its other modes the server reads the real time, a day after that window closed, and nothing shown
+depends on it: eight captures made between 06:22 and 07:26 UTC on 2026-12-05 gave the same frames whenever the same
+files were served, and the four scenes changed last gave the same frames in two captures 5 minutes apart.
+The browser clock is paused and advanced one frame per captured frame (`--no-clock` leaves the real clock running, for
+a probe only).
 
 A single scene can be recorded again into the same directory with `--scene <id>`; `--scale <n>` overrides the device
 scale factor of the storyboard.
@@ -60,29 +70,37 @@ scale factor of the storyboard.
 | --- | --- | --- | --- |
 | intro | Comparison page of the recorded window, top, then scrolled to the bottom | none | 161 |
 | hypothetical | The same page; the tabs Jupiter UP and Jupiter DOWN | none | 141 |
-| replay | The window counting down, closed, "Awaiting proof", "Payouts verified" | REPLAY, then SAME TAB · AWAITING PROOF, then SAME TAB · PAYOUTS VERIFIED | 239 |
-| verified | The venue cards with their proof rows | PAYOUTS VERIFIED · date · time | 298 |
+| replay | The window counting down, closed, "Awaiting proof", "Payouts verified" | REPLAY · DEC 4 · 06:30–06:45 UTC, then REPLAY · SAME TAB · AWAITING PROOF, then REPLAY · SAME TAB · PAYOUTS VERIFIED | 239 |
+| verified | The venue cards with their proof rows | PAYOUTS VERIFIED · DEC 4 · 06:30–06:45 UTC while the page is at its top | 298 |
 | slide | The overlay slide over the verified page | none | 290 |
-| rejected | A closing transaction of another market typed into "Jupiter settlement signature" | WRONG JUPITER MARKET | 151 |
+| rejected | A closing transaction of another market typed into "Jupiter settlement signature" | none (the page is scrolled throughout) | 151 |
 | recorded | The walkthrough page, then the recorded window's comparison page | none | 243 |
 | reference | The walkthrough page, then `/compare?side=DOWN#opposing-positions` | none | 232 |
-| evidence | The evidence journal | EVIDENCE JOURNAL · 48 WINDOWS (the count is read from the page) | 213 |
+| evidence | The evidence journal | EVIDENCE JOURNAL · 48 WINDOWS (the count is read from the page) while the page is at its top | 213 |
 | end | The first screen of the recorded window's page: the poster | none | 260 |
 
+The badge sits in the header's indicator slot, where the page shows "Public chain data", and is shown only while the
+page is at its top: `capture.mjs` hides it for every captured frame whose scroll position is not 0, so it never covers
+content. A badge that comes closer than 12 px to the navigation links fails the capture; the widest badge of this
+storyboard, "PAYOUTS VERIFIED · DEC 4 · 06:30–06:45 UTC", is 371 px wide and 494 px from the links at 1440 px.
+
 The replay is a replay: the fixture answers from the captured records of a real window and `preloads/live-lead.cjs`
-moves the server clock; the time between "Awaiting proof" and "Payouts verified" on screen is staged (1.5 s).
+moves the server clock; the time between "Awaiting proof" and "Payouts verified" on screen is staged (1.5 s). While
+"Awaiting proof" is shown, the fixture answers the read of the Polymarket payout receipt with a synthetic rate limit
+(HTTP 429, `Retry-After: 1`), which is why the card says "Try again in 1 second"; every other read is a recorded
+response of `tests/fixtures/forecast-receipt-concurrency.json`.
 
 ## Result of the recording of 2026-12-05 (build `c1e2842`)
 
-- `walkthrough.mp4`: 74.267 s, 2,228 frames, 7,907,437 bytes (CRF 21: CRF 20 gave 8,332,225 bytes, over 8 MB), video
-  751,995 b/s, audio 90,949 b/s, `ftyp moov free mdat`.
+- `walkthrough.mp4`: 74.267 s, 2,228 frames, 7,866,122 bytes (CRF 21: CRF 20 gave 8,284,472 bytes, over 8 MB), video
+  747,548 b/s, audio 90,949 b/s, `ftyp moov free mdat`.
 - `walkthrough.jpg`: 182,626 bytes. `walkthrough.en.vtt`: 13 cues.
 - Narration: 13 sentences, 176 words, 63.657 s of speech, 166 words a minute.
 - `measure.mjs`: every check passes. All 2,227 frame intervals are 512 ticks; the first sound of every scene is within
   one frame of the scene's first frame (largest deviation 0.02 ms).
-- Determinism at device scale factor 2: two whole captures gave identical frame hashes in all ten scenes, twice (the
-  first pass and the second pass); two assemblies gave byte-identical files.
-- Wall-clock: narrate 15 s, one capture 5 min 24 s, assemble with all checks 32 s.
+- Determinism at device scale factor 2: the first pass and the second pass gave identical frame hashes in all ten
+  scenes; two assemblies gave byte-identical files.
+- Wall-clock: narrate 15 s, one capture 5 min 22 s, assemble with all checks 32 s.
 
 Device scale factor 2 (the storyboard's `"scale"`) renders 2880 x 1800 and reduces every frame to 1440 x 900. Against a
 4x render of the same frames the smallest texts score higher than at factor 1, for example the eyebrow 0.9512 against

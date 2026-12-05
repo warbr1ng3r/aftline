@@ -38,7 +38,12 @@
 //   { "badge": "REPLAY · {{date}} · {{time}} UTC" }  the overlay badge; null hides it. {{date}} ("DEC 4"), {{time}}
 //                                                     ("06:30–06:45") and {{status}} ("Payouts verified") are read from
 //                                                     the matched window on the page; {{count}} ("48") from the evidence
-//                                                     journal's "N consecutive windows"
+//                                                     journal's "N consecutive windows". The badge sits in the header's
+//                                                     indicator slot and is shown only while the page is at its top: for
+//                                                     every frame whose scroll position is not 0 it is hidden (class
+//                                                     aft-rec-scrolled on <html>, set from the scroll position of the
+//                                                     frame), so it never covers content. A badge whose left edge comes
+//                                                     closer than 12 px to the navigation links fails the capture.
 //   { "slide": { "receipt": "page" }, "fade": 0.4, "duration": 6 }   the overlay slide on; { "slide": null } off.
 //                                                     "fade" in seconds, default 0 (a cut). Values: see overlays/slide.html
 //   { "navigate": "/compare" }                        a page load; { "reload": true };
@@ -65,15 +70,16 @@
 // the clock moves one frame, and the pixels are compared until two captures in a row are equal.
 // --no-clock leaves the real clock running. --keep-frames also writes every PNG to <outDir>/frames/<id>/.
 // The recording hides the page's scrollbar (class aft-recording on <html>, from overlays/overlay.css), as the old
-// video and the poster do.
+// video and the poster do. capture.json also holds, per scene, the time stamps and the place of every badge shown.
 // Requests to any other host than the page's are aborted and reported; an uncaught page error fails the scene.
 // Retired wording: after every setup step and every step of a scene the visible text of the page is compared with
 // RETIRED below, phrases of earlier builds that must not be in the video. A hit fails the capture and names the phrase,
 // the scene and the step.
 //
 // Writes <outDir>/segments/<id>.mkv, <outDir>/stills/<name>.png for every entry of "stills", and <outDir>/capture.json
-// with per scene the frame count, the wall-clock cost, the SHA-256 of all its frames (equal in two runs that recorded
-// the same pixels) and of the segment, external requests and page errors.
+// with per scene the frame count, the time stamps, the wall-clock cost, the SHA-256 of all its frames (equal in two
+// runs that recorded the same pixels) and of the segment, external requests, page errors and the badges with their
+// measured place.
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -226,6 +232,17 @@ async function installOverlays(page) {
     document.querySelector("#aft-rec-slide").hidden = true;
   }, slideTemplate);
 }
+// The badge must stay clear of the navigation links of the header; returns the measured places in viewport pixels.
+async function badgePlace(page) {
+  const place = await page.evaluate(() => {
+    const rect = element => { const { left, right, width } = element.getBoundingClientRect(); return { left, right, width }; };
+    return { badge: rect(document.querySelector("#aft-rec-badge")), navigation: rect(document.querySelector(".topbar nav")),
+      indicator: rect(document.querySelector(".topbar .network")), viewport: window.innerWidth };
+  });
+  const clearance = place.badge.left - place.navigation.right;
+  if (clearance < 12) throw new Error(`The badge comes within ${clearance.toFixed(1)} px of the navigation links at ${place.viewport} px.`);
+  return { ...place, clearance };
+}
 async function setBadge(page, text) {
   await page.evaluate(text => {
     const badge = document.querySelector("#aft-rec-badge");
@@ -350,6 +367,7 @@ if (keepFrames) mkdirSync(join(outDir, "frames"), { recursive: true });
 // "chromiumArgs" in the storyboard replaces these arguments.
 const browser = await chromium.launch({ args: storyboard.chromiumArgs ?? ["--disable-partial-raster"] });
 const report = { storyboard: resolve(storyboardFile), base, browser: browser.version(), fps, width, height, scale, clock: useClock,
+  startedAt: new Date().toISOString(),
   retired: RETIRED.map(entry => typeof entry === "string" ? entry : String(entry.pattern)),
   technique: "timed screenshots on virtual time", scenes: [] };
 
@@ -363,7 +381,7 @@ function reduce(png) {
 async function recordScene(scene) {
   const started = Date.now();
   const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: scale, locale: "en-US", reducedMotion: "reduce" });
-  const entry = { id: scene.id, frames: scene.frames, seconds: scene.frames / fps };
+  const entry = { id: scene.id, frames: scene.frames, seconds: scene.frames / fps, startedAt: new Date().toISOString() };
   report.scenes.push(entry);
   // The fixture's catalog mode for this scene, switched before anything is loaded.
   if (scene.mode !== undefined) {
@@ -400,6 +418,10 @@ async function recordScene(scene) {
   }
   const overlay = { badge: null, slide: null };
   let typedTarget;
+  // The scroll position of the frame being captured, known from the scroll steps and re-read after every load and
+  // action; the badge is shown only while it is 0.
+  let currentY = 0;
+  let scrolled = null;
   // Wall-clock time that the page needs to react is spent outside the video. quiet() returns when no request of the
   // page has started or ended for `ms`, so a request that an action starts a few milliseconds later is waited for.
   let inFlight = 0;
@@ -418,6 +440,7 @@ async function recordScene(scene) {
     await installOverlays(page);
     await setBadge(page, overlay.badge);
     if (overlay.slide) await setSlide(page, overlay.slide);
+    currentY = await scrollY();
   };
   // After a click or a key press: the requests it causes are waited for, the clock moves one frame (so work that the
   // page defers with a timer runs; the first frame of the step does not move it again), and the pixels are compared
@@ -490,6 +513,7 @@ async function recordScene(scene) {
         if (text !== null && /\{\{\w+\}\}/.test(text)) text = fill(text, (await pageTokens(page)).tokens, "badge");
         overlay.badge = text;
         await setBadge(page, text);
+        (entry.badges ??= []).push({ text, frame: step.startFrame ?? 0, ...(text === null ? {} : { place: await badgePlace(page) }) });
         return;
       }
       case "slide":
@@ -544,7 +568,7 @@ async function recordScene(scene) {
     const framesHash = createHash("sha256");
     const costs = [];
     let typed = 0;
-    let currentY = await scrollY();
+    currentY = await scrollY();
     for (const [position, step] of scene.steps.entries()) {
       const guard = `scene ${scene.id}, step ${position + 1} (${step.action})`;
       await run(step, false);
@@ -564,6 +588,12 @@ async function recordScene(scene) {
           // The opacity of a fading slide follows the frame index and stays 0 or 1 outside the fade.
           await setSlideOpacity(page, Math.max(0, Math.min(1, (step.slide ? index + 1 : fadeFrames - index) / fadeFrames)));
         }
+        // Per captured frame, from the frame's scroll position: the badge belongs to the header, which is only in view at
+        // the top of the page.
+        if ((currentY !== 0) !== scrolled) {
+          scrolled = currentY !== 0;
+          await page.evaluate(scrolled => document.documentElement.classList.toggle("aft-rec-scrolled", scrolled), scrolled);
+        }
         if (useClock && !advanced) await page.clock.runFor(1000 / fps);
         advanced = false;
         const png = await page.screenshot({ type: "png", animations: "disabled", caret: "hide" });
@@ -582,6 +612,7 @@ async function recordScene(scene) {
     }
     ffmpeg.stdin.end();
     await ffmpegDone;
+    entry.finishedAt = new Date().toISOString();
     Object.assign(entry, {
       segment: relative(outDir, file), framesSha256: framesHash.digest("hex"),
       segmentSha256: createHash("sha256").update(readFileSync(file)).digest("hex"),

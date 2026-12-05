@@ -2,9 +2,10 @@
    #aft-rec-badge and #aft-rec-slide as direct children of <body>. Colours and fonts come from the page's own variables
    (app/globals.css), so the overlays follow the page after a restyle. Nothing here is part of the page's source. */
 
-/* ---- Badge: a status in the top-right corner of the header, where the page shows "Public chain data". It stays fixed
-   there while the page scrolls, so it has its own border to stay readable over scrolled content (the old video's badge
-   had no border and covered content when the page was scrolled). ---- */
+/* ---- Badge: a status in the top-right corner of the header, where the page shows "Public chain data". It belongs to
+   the header's indicator slot, so it is shown only while the page is at its top: capture.mjs sets the class
+   aft-rec-scrolled on <html> for every captured frame whose scroll position is not 0, and the badge is hidden there.
+   It never covers page content. ---- */
 #aft-rec-badge {
   position: fixed;
   top: 17px;
@@ -26,6 +27,8 @@
 #aft-rec-badge[hidden] { display: none; }
 /* While the badge is shown it takes the place of the page's network label in the same slot. */
 html.aft-rec-badge .topbar .network { visibility: hidden; }
+/* While the page is scrolled the badge is hidden: the header it belongs to has scrolled out of view. */
+html.aft-rec-scrolled #aft-rec-badge { visibility: hidden; }
 
 /* ---- Slide: "How Aftline verifies Jupiter", a full-screen layer over the page (layout of the slide in the old video) ---- */
 #aft-rec-slide {

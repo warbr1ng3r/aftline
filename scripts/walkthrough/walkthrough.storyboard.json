@@ -23,7 +23,10 @@
     { "scene": "reference", "at": 7.0, "name": "reference" },
     { "scene": "evidence", "at": 6.9, "name": "evidence" },
     { "scene": "end", "at": 0.5, "name": "end" },
-    { "scene": "end", "at": 0.5, "name": "poster" }
+    { "scene": "end", "at": 0.5, "name": "poster" },
+    { "scene": "verified", "at": 0.8, "name": "verified-top" },
+    { "scene": "evidence", "at": 0.8, "name": "evidence-top" },
+    { "scene": "replay", "at": 7.2, "name": "replay-verified" }
   ],
   "scenes": [
     {
@@ -61,11 +64,11 @@
         { "mode": "captured-proof-partial" },
         { "click": { "role": "button", "name": "Refresh finalized proofs", "exact": false }, "duration": 0.04 },
         { "expect": { "text": "Awaiting proof" } },
-        { "badge": "SAME TAB · AWAITING PROOF", "duration": 1.5 },
+        { "badge": "REPLAY · SAME TAB · AWAITING PROOF", "duration": 1.5 },
         { "mode": "captured-proof-healthy" },
         { "click": { "role": "button", "name": "Refresh finalized proofs", "exact": false }, "duration": 0.04 },
         { "expect": { "text": "Payouts verified" } },
-        { "badge": "SAME TAB · PAYOUTS VERIFIED", "fill": true }
+        { "badge": "REPLAY · SAME TAB · PAYOUTS VERIFIED", "fill": true }
       ]
     },
     {
@@ -98,7 +101,7 @@
         { "type": { "selector": "#forecast-jupiter", "text": { "fixture": "foreignClose" } }, "duration": 1.1 },
         { "click": { "role": "button", "name": "Check Jupiter transaction", "exact": true }, "duration": 0.9 },
         { "expect": { "text": "Transaction rejected" } },
-        { "badge": "WRONG JUPITER MARKET", "fill": true }
+        { "hold": true, "fill": true }
       ]
     },
     {
