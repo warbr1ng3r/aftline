@@ -180,7 +180,8 @@ for (const script of [true, false]) {
         await writeFile(`${mode}.clock`, String((requested + 960) * 1_000));
         await check.click();
         await expect(page).toHaveURL(new URL(`/compare?${new URLSearchParams({ market: polymarket(requested + 900) })}`, base).href);
-        await expect(page.getByRole("alert")).toContainText("checked at 12:16 UTC on December 3");
+        const alert = page.getByRole("region", { name: "Import a market pair" }).getByRole("alert");
+        await expect(alert).toContainText("checked at 12:16 UTC on December 3");
       } finally {
         await context.close();
       }
