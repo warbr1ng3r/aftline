@@ -8,6 +8,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { expect, test as browserTest, type APIResponse, type Locator } from "@playwright/test";
 import { retryAfterSeconds } from "../../lib/retry-after";
 import capture from "../fixtures/forecast-receipt-concurrency.json" with { type: "json" };
+import { allowClipboard } from "./fixtures/clipboard";
 
 const market = "https://jup.ag/prediction/BISON-7VcbRw6Mcovd5vMsK1NChu2jeDXqX125uMQGe5u1TwY8";
 const opening = "4r4VDdZkKBJ3w5Cde4qvCuWQQiB4eCqL9ntyMsD963iVtitERh8aLWkzJp2QWTPF8ieq7Z5FPMZPEW96TnnK7iSi";
@@ -70,7 +71,7 @@ async function retryTarget(button: Locator) {
   }));
 }
 
-test("keeps the verified Jupiter result while the pinned Polygon payout RPC is unavailable", async ({ page, pinnedServer }) => {
+test("keeps the verified Jupiter result while the pinned Polygon payout RPC is unavailable", async ({ browserName, page, pinnedServer }) => {
   const { base, mode } = pinnedServer;
   await page.setViewportSize({ width: 320, height: 800 });
   const link = (token = receipt) => `${base}/compare?${new URLSearchParams({ market, receipt: token })}`;
@@ -100,7 +101,7 @@ test("keeps the verified Jupiter result while the pinned Polygon payout RPC is u
   await expect(proofCopy).toBeVisible();
   await expect(comparisonCopy).toBeVisible();
 
-  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await allowClipboard(page.context(), browserName);
   const up = page.getByRole("button", { name: "Jupiter UP", exact: true });
   await up.click();
   await proofCopy.focus();

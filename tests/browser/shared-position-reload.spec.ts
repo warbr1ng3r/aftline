@@ -1,15 +1,16 @@
 import { expect, test } from "@playwright/test";
 import windows from "../../app/evidence/btc-windows.json" with { type: "json" };
+import { allowClipboard } from "./fixtures/clipboard";
 
 test.use({ viewport: { width: 320, height: 800 } });
 
-test("keeps a revised shared position on reload without changing the original link or search evidence", async ({ browser, page }) => {
+test("keeps a revised shared position on reload without changing the original link or search evidence", async ({ browser, browserName, page }) => {
   const archived = windows.find(window => window.opensAt === 1796297400)!;
   const market = `https://jup.ag/prediction/BISON-${archived.jupiter.market}`;
   const receipt = [archived.jupiter.openingTransaction, archived.jupiter.settlementTransaction,
     archived.polymarket.reportTransaction, archived.polymarket.settlementTransaction].join(",");
   const search = new URLSearchParams({ market, receipt, recheck: "1", side: "UP" });
-  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await allowClipboard(page.context(), browserName);
   await page.goto("/evidence?view=opposite");
   await page.goto(`/compare?${search}#check-foreign-transaction`);
   const up = page.getByRole("button", { name: "Jupiter UP", exact: true });

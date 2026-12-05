@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { allowClipboard } from "./fixtures/clipboard";
 
 test("resolves the live market when the link is opened", async ({ page, request }) => {
   await page.goto("/compare");
@@ -70,11 +71,11 @@ test("keeps the chosen position through a reload when browser storage is blocked
   await expect(page.getByRole("region", { name: "Matched UTC window" })).toContainText("16:15–16:30");
 });
 
-test("shares the chosen sides in the same window with a different browser", async ({ browser, page }) => {
-  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+test("shares the chosen sides in the same window with a different browser", async ({ browser, browserName, page }) => {
+  await allowClipboard(page.context(), browserName);
   const receiver = await browser.newContext({ viewport: { width: 320, height: 568 } });
   try {
-    await receiver.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await allowClipboard(receiver, browserName);
     const shared = await receiver.newPage();
     for (const [path, interval, jupiter, polymarket] of [
       ["/compare", "16:15–16:30", "UP", "DOWN"],
@@ -224,8 +225,8 @@ test("opens the saved BTC receipt, compares positions, and rejects another marke
   await expect(page.getByTestId("combined-payout")).toBeVisible();
 });
 
-test("imports an exact finalized pair from either venue", async ({ page }) => {
-  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+test("imports an exact finalized pair from either venue", async ({ browserName, page }) => {
+  await allowClipboard(page.context(), browserName);
   const polygonMarket = "https://polymarket.com/event/btc-updown-15m-1796324400";
   const jupiterMarket = "https://jup.ag/prediction/BISON-3PZusMsKg8mEYurp3itWMYYe4VE3gdo1V3kg4LBLhrw7";
   await page.goto("/compare");

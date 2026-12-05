@@ -5,10 +5,11 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
+import { allowClipboard } from "./fixtures/clipboard";
 
 test.skip(Boolean(process.env.SETTLEMENT_E2E_URL), "Requires an isolated server for the discovery outage");
 
-test("shares verified transactions outside the journal when indexes and historical logs are unavailable", async ({ browser, page, request }) => {
+test("shares verified transactions outside the journal when indexes and historical logs are unavailable", async ({ browser, browserName, page, request }) => {
   const listener = createServer().listen(0, "127.0.0.1");
   await once(listener, "listening");
   const address = listener.address();
@@ -28,7 +29,7 @@ test("shares verified transactions outside the journal when indexes and historic
 
   try {
     await expect.poll(async () => (await request.get(base).catch(() => undefined))?.ok()).toBe(true);
-    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+    await allowClipboard(page.context(), browserName);
     const market = "https://jup.ag/prediction/BISON-7VcbRw6Mcovd5vMsK1NChu2jeDXqX125uMQGe5u1TwY8";
     const clean = new URL(`/compare?${new URLSearchParams({ market, side: "UP" })}`, base);
     await page.goto(clean.href);
@@ -58,7 +59,7 @@ test("shares verified transactions outside the journal when indexes and historic
     await expect(recipient.getByText(/of 2 positions pay out/)).toHaveCount(0);
     await expect(recipient.getByRole("button", { name: "Copy receipt link" })).toHaveCount(0);
     const strip = recipient.getByRole("region", { name: "Matched UTC window" });
-    await receiver.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await allowClipboard(receiver, browserName);
     await strip.getByRole("button", { name: "Copy market link" }).click();
     await expect(strip.getByRole("button", { name: "Link copied" })).toBeVisible();
     const pendingMarket = new URL(await recipient.evaluate(() => navigator.clipboard.readText()));
