@@ -447,37 +447,55 @@ async function findJupiterMarket(opensAt: number): Promise<ForecastPair["jupiter
       ? " Paste the Jupiter Forecast market link for the same window." : "";
     throw new ReviewError(503, `Jupiter Forecast market lookup is temporarily unavailable.${guidance}`, retryAfter);
   }
-  // What the issuer published last, for a window that has none: the index without an opening time, read once per
-  // account layout. Measured on 2026-12-05: 354–372 open BTC/USD accounts answer in 69–139 ms, the 61 794 compacted
-  // accounts (14.8 MB) in 1.0–1.5 s. A closed market is compacted about 24 hours after its close, so a market of the
-  // last day is in the open listing; an older one there may be a market the issuer never compacted. A read that
-  // fails, is cut off at its budget or yields nothing valid leaves no finding.
+  // What the issuer published last, for a window that has none. Measured on 2026-12-05: 345–357 open BTC/USD accounts
+  // answer in 69–143 ms. A closed market is compacted about 24 hours after its opening, so a market of the last day is
+  // in the open listing; an older one there may be a market the issuer never compacted. Without one, the compacted
+  // accounts are read slice by slice of the opening time: its bits 16–31, the two bytes at offset 11, name a slice of
+  // 65,536 seconds (18.2 hours), and one slice answers in 72–227 ms with 274–9,593 bytes, against about 61,800
+  // accounts and 14.8 MB for the whole compacted listing. The walk starts at the slice of the check and goes back to
+  // the first one that holds a valid row, at most eight. That needs no assumption about compaction: a newer BTC
+  // 15-minute market is either not yet compacted, so the open listing holds it, or in a newer slice, which the walk
+  // reads first. A 35-byte account has neither feed nor closing time, so a 15-minute market of another feed would be
+  // named as well. A read that fails, is cut off at its budget or yields nothing valid leaves no finding.
   const publishedBudgetMs = 3_000;
+  const publishedWalkMs = 5_000;
+  const publishedSlices = 8;
   async function latestPublishedOpensAt(at: number): Promise<number | undefined> {
-    const newest = async (compacted: boolean) => {
+    // The valid opening times among the accounts of one read: the open accounts of the feed, or the compacted accounts
+    // of one slice of the opening time.
+    const times = async (compacted: boolean, slice: number | undefined, signal?: AbortSignal) => {
       // Bytes 8–70 of the 676-byte layout: version, opening time and closing time. A 35-byte account ends at 35.
-      const slice = compacted ? 9 : 62;
-      const accounts = await withinBudget(publishedBudgetMs, signal => mainnetRpc.getProgramAccounts(forecastIssuer, {
-        commitment: "finalized", encoding: "base64", withContext: false, dataSlice: { offset: 8, length: slice },
+      const length = compacted ? 9 : 62;
+      const accounts = await mainnetRpc.getProgramAccounts(forecastIssuer, {
+        commitment: "finalized", encoding: "base64", withContext: false, dataSlice: { offset: 8, length },
         filters: [
           { dataSize: compacted ? 35n : 676n },
           filter(0n, Buffer.from(compacted ? closedMarketDiscriminator : discriminator, "hex")),
-          ...(compacted ? [] : [filter(22n, Buffer.from(spotFeed, "hex"))]),
+          ...(compacted
+            ? slice === undefined ? [] : [filter(11n, Buffer.from([slice & 0xff, (slice >> 8) & 0xff]))]
+            : [filter(22n, Buffer.from(spotFeed, "hex"))]),
         ],
-      }).send({ abortSignal: withCaller(rpcRequest().abortSignal, signal) }));
-      const opened = accounts.flatMap(({ account }) => {
+      }).send({ abortSignal: withCaller(rpcRequest().abortSignal, signal) });
+      return accounts.flatMap(({ account }) => {
         const data = Buffer.from(account.data[0], "base64");
-        const time = data.length === slice && data[0] === 1 ? Number(data.readBigUInt64LE(1)) : NaN;
+        const time = data.length === length && data[0] === 1 ? Number(data.readBigUInt64LE(1)) : NaN;
         // The BTC 5-minute series shares this layout and stores its open time in units of 10^-4 s.
         return isQuarterHour(time) && time <= at && (compacted || Number(data.readBigUInt64LE(54)) === time + 900)
           ? [time] : [];
       });
-      return opened.length ? Math.max(...opened) : undefined;
     };
     try {
-      const latestOpen = await newest(false);
+      const open = await withinBudget(publishedBudgetMs, signal => times(false, undefined, signal));
+      const latestOpen = open.length ? Math.max(...open) : undefined;
       if (latestOpen !== undefined && at - latestOpen <= 86_400) return latestOpen;
-      const latestClosed = await newest(true);
+      // One budget for the whole walk, so no page waits eight times a single read's budget.
+      const latestClosed = await withinBudget(publishedWalkMs, async signal => {
+        for (let slice = at >> 16, read = 0; read < publishedSlices; read++, slice--) {
+          const closed = await times(true, slice, signal);
+          if (closed.length) return Math.max(...closed);
+        }
+        return undefined;
+      });
       return latestClosed === undefined ? undefined : Math.max(latestOpen ?? 0, latestClosed);
     } catch {
       return undefined;

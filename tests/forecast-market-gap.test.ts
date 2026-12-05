@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { setImmediate } from "node:timers/promises";
+import { getBase58Encoder } from "@solana/kit";
 import { forecastIssuer, importForecastPair, spotFeed } from "../lib/forecast-market";
 
-// A window without a Jupiter Forecast market, once that window has opened: what the issuer published last, read from
-// one indexed listing per account layout under a budget of its own. Every number below was measured on 2026-12-05:
-// the 15-minute series ended with the market that opened at 06:30 UTC, the BTC 5-minute series shares the layout
-// and stores its open time in units of 10^-4 s, and a closed market is compacted about 24 hours after its close.
+// A window without a Jupiter Forecast market, once that window has opened: what the issuer published last. It is read
+// from one indexed listing of the open accounts and, when that holds no market of the last day, from a walk over
+// slices of the opening time of the compacted accounts, each under a budget of its own. Every number below was
+// measured on 2026-12-05: the 15-minute series ended with the market that opened at 06:30 UTC, the BTC 5-minute
+// series shares the layout and stores its open time in units of 10^-4 s, and a closed market is compacted about
+// 24 hours after its close.
 
 const market = "4cSdaNzQtg8Dmf1BHypZr75TN33QhyEgPUzTJMqcQQ2w";
 const other = "Dh5J4WwvwoS9qDsG5Jed2stCPuffYccj3YvLqSEgVcr";
@@ -17,12 +20,25 @@ const stray = "69UUvj4GBMkzTts2BDm1vfHqnxdpYqbB7wQcm6HzqDsK";
 const names: Record<string, string> = { [market]: "market" };
 const opensAt = 1796456700;     // the window of 07:45–08:00 UTC on 2026-12-05
 const latest = 1796452200;      // the window that opened at 06:30 UTC that day
+const checked = opensAt + 60;   // 07:46 UTC
 const condition = `0x${"a".repeat(64)}`;
 const missing = "Jupiter Forecast has no finalized BTC 15-minute market for this window yet.";
 const since = (opened: string, day: string, checked: string) => "Jupiter Forecast has published no BTC 15-minute " +
   `market since the window that opened at ${opened} UTC on ${day} (checked at ${checked} UTC).`;
 const linkFor = (window: number) => `https://polymarket.com/event/btc-updown-15m-${window}`;
 const noFinding = { message: missing, retryAfter: undefined, latestOpensAt: undefined };
+// A slice of the opening time is the value without its lower 16 bits, 65,536 seconds. The check at 07:46 UTC on
+// 2026-12-05 lies in slice 27411 (0x6b13), which began on 2026-12-04 at 18:01:36 UTC and holds the 06:30 market.
+const sliceOf = (time: number) => Math.floor(time / 65_536);
+const first = sliceOf(checked);
+const slice = (index: number) => `slice ${index}`;
+const slicesRead = (start: number, count: number) => Array.from({ length: count }, (_, read) => slice(start - read));
+const earlier = 1796352300;     // 02:45 UTC on 2026-12-04, the first quarter hour the walk meets in slice 27410
+// The first quarter hour of a slice.
+const quarterIn = (index: number) => Math.ceil(index * 65_536 / 900) * 900;
+assert.equal(first, 27411);
+assert.equal(sliceOf(latest), first);
+assert.equal(sliceOf(earlier), first - 1);
 
 function jupiterAccount(window: number) {
   const data = Buffer.alloc(676);
@@ -45,7 +61,8 @@ const open = (pubkey: string, { version = 1, opens, closes = opens + 900 }: { ve
 };
 const quarter = (pubkey: string, window: number) => open(pubkey, { opens: window });
 const fiveMinutes = (pubkey: string, window: number) => open(pubkey, { opens: window * 10_000 + 300, closes: window + 300 });
-// One row of the compacted listing: bytes 8–17 of a 35-byte account, the layout version and the opening time.
+// One row of a slice of the compacted accounts: bytes 8–17 of a 35-byte account, the layout version and the
+// opening time.
 const compactedRow = (pubkey: string, window: number, version = 1) => {
   const bytes = Buffer.alloc(9);
   bytes[0] = version;
@@ -73,9 +90,11 @@ type Script = {
   now: number;
   // The exact searches of the requested window, by index; each answers that nothing is listed unless scripted.
   exact?: Partial<Record<"primary exact" | "alternate exact" | "primary compacted exact" | "alternate compacted exact", Answer>>;
-  // The listings of what the issuer published last; each answers that nothing is listed unless scripted.
+  // The listing of the open accounts; it answers that nothing is listed unless scripted.
   published?: Answer;
-  compacted?: Answer;
+  // The compacted accounts of one slice of the opening time, by slice; a slice answers that nothing is listed unless
+  // scripted.
+  slices?: Record<number, Answer>;
   accounts?: Record<string, Answer>;
 };
 
@@ -100,6 +119,12 @@ function network(t: TestContext, script: Script) {
       cancel(handle?.timer);
     },
   });
+  // An answer that comes `ms` of the mocked clock after its request, unless the request is aborted first. Its timer
+  // is the network's own, not one of the lookup's budgets.
+  const after = (ms: number, response: (id: number) => Response): Answer => (_, signal) => new Promise<Response>((resolve, reject) => {
+    schedule(() => resolve(response(0)), ms);
+    signal?.addEventListener("abort", () => reject(signal!.reason), { once: true });
+  });
   t.mock.method(Date, "now", () => script.now * 1_000);
   t.mock.method(globalThis, "fetch", async (input: unknown, init?: RequestInit) => {
     const { hostname, pathname } = new URL(String(input));
@@ -119,12 +144,15 @@ function network(t: TestContext, script: Script) {
       } else {
         assert.equal(method, "getProgramAccounts");
         const source = hostname === "api.mainnet-beta.solana.com" ? "primary" : "alternate";
-        const closed = params[1].filters[0].dataSize === 35;
-        const exact = params[1].filters.some((filter: { memcmp?: { offset: number } }) => filter.memcmp?.offset === 9);
-        label = exact ? `${source}${closed ? " compacted" : ""} exact` : closed ? "compacted listing" : "published listing";
+        const filters: { dataSize?: number; memcmp?: { offset: number; bytes: string } }[] = params[1].filters;
+        const closed = filters[0].dataSize === 35;
+        const compared = (offset: number) => filters.find(filter => filter.memcmp?.offset === offset)?.memcmp?.bytes;
+        // The two bytes a slice read compares at offset 11 are its number, little-endian.
+        const read = compared(11) === undefined ? undefined : Buffer.from(getBase58Encoder().encode(compared(11)!)).readUInt16LE(0);
+        label = compared(9) ? `${source}${closed ? " compacted" : ""} exact` : closed ? slice(read!) : "published listing";
         index.push({ label, host: hostname, params });
-        answer = exact ? script.exact?.[label as keyof NonNullable<Script["exact"]>] ?? listed()
-          : script[label === "published listing" ? "published" : "compacted"] ?? listed();
+        answer = compared(9) ? script.exact?.[label as keyof NonNullable<Script["exact"]>] ?? listed()
+          : closed ? script.slices?.[read!] ?? listed() : script.published ?? listed();
       }
     }
     const signal = init?.signal ?? undefined;
@@ -142,7 +170,7 @@ function network(t: TestContext, script: Script) {
   };
   // Whatever a failed assertion left waiting settles under this test's network, not a later one.
   t.after(() => advance(3_600_000));
-  return { requests, index, armed, budgets: () => budgets, signal: (label: string) => signals.get(label), advance };
+  return { requests, index, armed, budgets: () => budgets, signal: (label: string) => signals.get(label), advance, after };
 }
 
 function start(link: string) {
@@ -158,9 +186,9 @@ const closedSearch = ["primary exact", "Polymarket", "alternate exact", "primary
 const finding = (status: number, latestOpensAt: number, message: string) => ({ status, message, retryAfter: undefined, latestOpensAt });
 
 test("names the last published market once the requested window and the one before it have none", async t => {
-  const net = network(t, { now: opensAt + 60, published: listed(fiveMinutes(stray, latest + 300), quarter(before, latest - 900), quarter(last, latest)) });
+  const net = network(t, { now: checked, published: listed(fiveMinutes(stray, latest + 300), quarter(before, latest - 900), quarter(last, latest)) });
   await assert.rejects(start(linkFor(opensAt)).importing, finding(503, latest, since("06:30", "December 5", "07:46")));
-  assert.deepEqual(net.requests, [...search, "published listing"], "nothing else is read for a market of the last day");
+  assert.deepEqual(net.requests, [...search, "published listing"], "no slice is read while the open listing holds a market of the last day");
   // The listing is the exact search without its opening time, asked of the primary index alone, and it carries
   // bytes 8–70: the layout version, the opening time and the closing time. A finalized commitment is the node's
   // default, so the client leaves it out of the body.
@@ -203,58 +231,140 @@ test("keeps the old sentence once a market opened after the requested window", a
   assert.deepEqual(net.requests, [...closedSearch, "published listing"]);
 });
 
-test("finds nothing valid among other series, other layouts and other times", async t => {
-  const now = opensAt + 60;
-  const net = network(t, { now, published: listed(
-    fiveMinutes(stray, latest),                                    // the BTC 5-minute series on a quarter hour
-    open(before, { opens: latest, closes: latest + 60 }),          // a minute market on a quarter hour
-    open(last, { version: 2, opens: latest }),                     // another layout version
-    open(market, { opens: latest, closes: latest + 800 }),         // not a 15-minute window
-    open(other, { opens: latest + 60 }),                           // not on a quarter hour
-    open(third, { opens: now + 900 }),                             // after now
-    shortRow(stray, 8),                                            // a slice shorter than the layout
-  ), compacted: listed(compactedRow(last, latest, 2), shortRow(stray, 4)) });
+test("keeps the old sentence while only the requested window has no compacted market", async t => {
+  // The same margin for the compacted accounts: the walk finds the window before the requested one.
+  const net = network(t, { now: checked, published: listed(fiveMinutes(stray, latest)), slices: { [first]: listed(compactedRow(last, opensAt - 900)) } });
   await assert.rejects(start(linkFor(opensAt)).importing, { status: 503, ...noFinding });
-  assert.deepEqual(net.requests, [...search, "published listing", "compacted listing"]);
-  // The compacted listing has no feed and no closing time to check: its version and opening time are bytes 8–17.
-  assert.deepEqual(net.index.at(-1), { label: "compacted listing", host: "api.mainnet-beta.solana.com", params: [forecastIssuer, {
+  assert.deepEqual(net.requests, [...search, "published listing", slice(first)]);
+});
+
+test("names the newest compacted market, in the slice of the check or in a later one", async t => {
+  // What the chain held at 10:06 UTC on 2026-12-05: the slice of the check carries three rows of the BTC 5-minute
+  // series and no quarter hour; the slice before it carries the 40 quarter hours of 2026-12-04 up to 09:45 UTC.
+  await t.test("the greatest valid opening time of the first slice", async t => {
+    const net = network(t, { now: checked, published: listed(fiveMinutes(stray, latest)), slices: {
+      [first]: listed(compactedRow(stray, 17916105000300), compactedRow(third, 317872326000900), compactedRow(other, 317872326000300), compactedRow(before, latest - 900), compactedRow(last, latest)),
+    } });
+    await assert.rejects(start(linkFor(opensAt)).importing, finding(503, latest, since("06:30", "December 5", "07:46")));
+    assert.deepEqual(net.requests, [...search, "published listing", slice(first)], "the walk ends with the first slice that holds a valid row");
+  });
+
+  await t.test("the second slice, once the slice of the check holds nothing valid", async t => {
+    const net = network(t, { now: checked, published: listed(fiveMinutes(stray, latest)), slices: {
+      [first]: listed(compactedRow(stray, 17916105000300), compactedRow(third, 317872326000900)),
+      [first - 1]: listed(compactedRow(last, earlier + 25 * 900), compactedRow(before, earlier)),
+    } });
+    await assert.rejects(start(linkFor(opensAt)).importing, finding(503, 1796374800, since("09:00", "December 4", "07:46")));
+    assert.deepEqual(net.requests, [...search, "published listing", slice(first), slice(first - 1)]);
+  });
+
+  await t.test("the fifth slice, after four without a valid row", async t => {
+    const opened = quarterIn(first - 4);
+    assert.equal(opened, 1796145300);
+    const net = network(t, { now: checked, published: listed(fiveMinutes(stray, latest)), slices: {
+      [first - 1]: listed(shortRow(stray, 8)),
+      [first - 2]: listed(compactedRow(last, opened, 2)),
+      [first - 3]: listed(compactedRow(last, checked + 900)),
+      [first - 4]: listed(compactedRow(last, opened)),
+    } });
+    await assert.rejects(start(linkFor(opensAt)).importing, finding(503, opened, since("17:15", "December 1", "07:46")));
+    assert.deepEqual(net.requests, [...search, "published listing", ...slicesRead(first, 5)]);
+  });
+});
+
+test("reads one slice of the opening time per request, from the slice of the check back", async t => {
+  const opened = quarterIn(first - 2);
+  const net = network(t, { now: checked, published: listed(fiveMinutes(stray, latest)), slices: { [first - 2]: listed(compactedRow(last, opened)) } });
+  await assert.rejects(start(linkFor(opensAt)).importing, finding(503, opened, since("05:45", "December 3", "07:46")));
+  // A slice read is the compacted exact search without its opening time and with two bytes at offset 11 instead,
+  // and it carries bytes 8–17: the layout version and the opening time.
+  const body = (bytes: string) => [forecastIssuer, {
     encoding: "base64", withContext: false, dataSlice: { offset: 8, length: 9 },
     filters: [
       { dataSize: 35 },
       { memcmp: { offset: 0, bytes: "HaNzHQ9BgrE", encoding: "base58" } },
+      { memcmp: { offset: 11, bytes, encoding: "base58" } },
     ],
-  }] });
+  }];
+  assert.deepEqual(net.index.slice(-3).map(entry => [entry.label, entry.host, entry.params]), [
+    [slice(27411), "api.mainnet-beta.solana.com", body("2Ui")],
+    [slice(27410), "api.mainnet-beta.solana.com", body("2QJ")],
+    [slice(27409), "api.mainnet-beta.solana.com", body("2Kt")],
+  ]);
+  // The two bytes are bits 16–31 of the opening time, little-endian. The opening time of the 06:30 market,
+  // 1,796,452,200, is 0x6b13af68, so its account holds 13 6b at bytes 11–12 in either layout (the third and
+  // fourth bytes of a row that starts at byte 8): the same bytes select it in the compacted form, in the slice
+  // of the check, once it exists.
+  const two = Buffer.from([0x13, 0x6b]);
+  assert.equal(latest >> 16, 0x6b13);
+  assert.deepEqual(Buffer.from(getBase58Encoder().encode("2Ui")), two);
+  assert.deepEqual(Buffer.from(compactedRow(last, latest).account.data[0], "base64").subarray(3, 5), two);
+  assert.deepEqual(Buffer.from(open(last, { opens: latest }).account.data[0], "base64").subarray(3, 5), two);
+  // One budget each for the primary index, the catalog, the listing and the whole walk, and none left armed.
+  assert.equal(net.budgets(), 4);
+  assert.equal(net.armed.size, 0);
 });
 
-test("keeps the old sentence when neither listing has a valid opening time", async t => {
-  const net = network(t, { now: opensAt + 60 });
+test("keeps the old sentence after eight slices without a valid row and reads no ninth", async t => {
+  const net = network(t, { now: checked, published: listed(fiveMinutes(stray, latest)) });
   await assert.rejects(start(linkFor(opensAt)).importing, { status: 503, ...noFinding });
-  assert.deepEqual(net.requests, [...search, "published listing", "compacted listing"]);
+  assert.deepEqual(net.requests, [...search, "published listing", ...slicesRead(first, 8)]);
+  assert.equal(net.budgets(), 4);
+  assert.equal(net.armed.size, 0);
 });
 
-test("keeps the old sentence when the open listing fails", async t => {
+test("keeps the old sentence when a slice read fails, and reads no further slice", async t => {
   for (const [status, hint] of [[503], [429, "61"], [403]] as const) {
     await t.test(`HTTP ${status}${hint ? ` with Retry-After ${hint}` : ""}`, async t => {
-      const net = network(t, { now: opensAt + 60, published: failure(status, hint) });
+      const net = network(t, { now: checked, published: listed(fiveMinutes(stray, latest)), slices: { [first - 1]: failure(status, hint) } });
       await assert.rejects(start(linkFor(opensAt)).importing, { status: 503, ...noFinding });
-      assert.deepEqual(net.requests, [...search, "published listing"], "nothing more is read after a failed listing");
+      assert.deepEqual(net.requests, [...search, "published listing", slice(first), slice(first - 1)]);
       assert.equal(net.armed.size, 0);
     });
   }
 });
 
-test("cuts a silent open listing off at its budget and keeps the old sentence", async t => {
-  const net = network(t, { now: opensAt + 60, published: silent });
+test("cuts the walk off at its budget, five seconds for every slice together", async t => {
+  const script: Script = { now: checked, published: listed(fiveMinutes(stray, latest)) };
+  const net = network(t, script);
+  script.slices = { [first]: silent };
+
   const lookup = start(linkFor(opensAt));
-  await net.advance(2_999);
+  await net.advance(4_999);
   assert.equal(lookup.state(), "pending");
-  assert.equal(net.signal("published listing")?.aborted, false);
+  assert.equal(net.signal(slice(first))?.aborted, false);
   await net.advance(1);
-  assert.equal(lookup.state(), "rejected", "the listing is cut off 3 000 ms after it began");
-  assert.equal(net.signal("published listing")?.aborted, true);
+  assert.equal(lookup.state(), "rejected", "the walk is cut off 5 000 ms after it began");
+  assert.equal(net.signal(slice(first))?.aborted, true);
   await assert.rejects(lookup.importing, { status: 503, ...noFinding });
-  assert.deepEqual(net.requests, [...search, "published listing", "published listing aborted"]);
+  assert.deepEqual(net.requests, [...search, "published listing", slice(first), `${slice(first)} aborted`]);
+  assert.equal(net.budgets(), 4, "one timer for the whole walk, none per slice");
   assert.equal(net.armed.size, 0, "no timer is pending once the lookup returned");
+});
+
+test("cuts a later slice read off at the end of the same budget", async t => {
+  // The first slice answers after 4 500 ms without a valid row; the second is silent and has only the 500 ms left.
+  const script: Script = { now: checked, published: listed(fiveMinutes(stray, latest)) };
+  const net = network(t, script);
+  script.slices = { [first]: net.after(4_500, id => json({ jsonrpc: "2.0", id, result: [] })), [first - 1]: silent };
+
+  const lookup = start(linkFor(opensAt));
+  await net.advance(4_499);
+  assert.equal(lookup.state(), "pending");
+  assert.equal(net.signal(slice(first))?.aborted, false);
+  await net.advance(1);
+  assert.deepEqual(net.requests.slice(-1), [slice(first - 1)], "the first slice has answered; the second is pending");
+  assert.equal(lookup.state(), "pending");
+  await net.advance(499);
+  assert.equal(lookup.state(), "pending");
+  assert.equal(net.signal(slice(first - 1))?.aborted, false);
+  await net.advance(1);
+  assert.equal(lookup.state(), "rejected", "the walk ends 5 000 ms after it began, not 5 000 ms after that read");
+  assert.equal(net.signal(slice(first - 1))?.aborted, true);
+  await assert.rejects(lookup.importing, { status: 503, ...noFinding });
+  assert.deepEqual(net.requests, [...search, "published listing", slice(first), slice(first - 1), `${slice(first - 1)} aborted`]);
+  assert.equal(net.budgets(), 4);
+  assert.equal(net.armed.size, 0);
 });
 
 test("reads nothing for a window that has not opened", async t => {
@@ -283,44 +393,46 @@ test("makes no call beyond the search for a window that has a market", async t =
   assert.equal(net.index.length, 1, "only the exact search reached an index");
 });
 
-test("reads the compacted listing only without a market of the last day", async t => {
+test("reads the slices only without a market of the last day", async t => {
   // A stale open market is on the chain one second past the day.
   const nextDay = latest + 86_401;
+  const start_ = sliceOf(nextDay);
+  assert.equal(start_, 27413);
   const stale = listed(quarter(stray, latest - 900));
 
   await t.test("a stale open market and a later compacted one", async t => {
-    const net = network(t, { now: nextDay, published: stale, compacted: listed(compactedRow(last, latest + 1_800)) });
+    const net = network(t, { now: nextDay, published: stale, slices: { [first]: listed(compactedRow(last, latest + 1_800)) } });
     await assert.rejects(start(linkFor(opensAt)).importing, finding(404, latest + 1_800, since("07:00", "December 5", "06:30")));
-    assert.deepEqual(net.requests, [...closedSearch, "published listing", "compacted listing"]);
+    assert.deepEqual(net.requests, [...closedSearch, "published listing", ...slicesRead(start_, 3)]);
   });
 
   await t.test("no valid open market", async t => {
-    const net = network(t, { now: opensAt + 60, published: listed(fiveMinutes(stray, latest)), compacted: listed(compactedRow(last, latest)) });
+    const net = network(t, { now: checked, published: listed(fiveMinutes(stray, latest)), slices: { [first]: listed(compactedRow(last, latest)) } });
     await assert.rejects(start(linkFor(opensAt)).importing, finding(503, latest, since("06:30", "December 5", "07:46")));
-    assert.deepEqual(net.requests, [...search, "published listing", "compacted listing"]);
+    assert.deepEqual(net.requests, [...search, "published listing", slice(first)]);
   });
 
   // A stale open market is no finding on its own.
   for (const [status, hint] of [[503], [429, "61"]] as const) {
-    await t.test(`the compacted listing fails with HTTP ${status}`, async t => {
-      const net = network(t, { now: nextDay, published: stale, compacted: failure(status, hint) });
+    await t.test(`the first slice read fails with HTTP ${status}`, async t => {
+      const net = network(t, { now: nextDay, published: stale, slices: { [start_]: failure(status, hint) } });
       await assert.rejects(start(linkFor(opensAt)).importing, { status: 404, ...noFinding });
-      assert.deepEqual(net.requests, [...closedSearch, "published listing", "compacted listing"]);
+      assert.deepEqual(net.requests, [...closedSearch, "published listing", slice(start_)]);
       assert.equal(net.armed.size, 0);
     });
   }
 
-  await t.test("the compacted listing is cut off by its own budget", async t => {
-    const net = network(t, { now: nextDay, published: stale, compacted: silent });
+  await t.test("the walk is cut off by its budget", async t => {
+    const net = network(t, { now: nextDay, published: stale, slices: { [start_]: silent } });
     const lookup = start(linkFor(opensAt));
-    await net.advance(2_999);
+    await net.advance(4_999);
     assert.equal(lookup.state(), "pending");
-    assert.equal(net.signal("compacted listing")?.aborted, false);
+    assert.equal(net.signal(slice(start_))?.aborted, false);
     await net.advance(1);
-    assert.equal(lookup.state(), "rejected", "the compacted listing is cut off 3 000 ms after it began");
-    assert.equal(net.signal("compacted listing")?.aborted, true);
+    assert.equal(lookup.state(), "rejected", "the walk is cut off 5 000 ms after it began");
+    assert.equal(net.signal(slice(start_))?.aborted, true);
     await assert.rejects(lookup.importing, { status: 404, ...noFinding });
-    assert.deepEqual(net.requests, [...closedSearch, "published listing", "compacted listing", "compacted listing aborted"]);
+    assert.deepEqual(net.requests, [...closedSearch, "published listing", slice(start_), `${slice(start_)} aborted`]);
     assert.equal(net.armed.size, 0);
   });
 
@@ -331,19 +443,21 @@ test("reads the compacted listing only without a market of the last day", async 
   });
 });
 
-test("takes the later of a stale open market and the compacted listing", async t => {
+test("takes the later of a stale open market and the compacted ones", async t => {
   const nextDay = latest + 86_401;
+  const start_ = sliceOf(nextDay);
 
-  // The compacted listing names an older market than the stale open one.
+  // The compacted accounts name an older market than the stale open one.
   await t.test("the stale open market is the later one", async t => {
-    const net = network(t, { now: nextDay, published: listed(quarter(stray, latest - 900)), compacted: listed(compactedRow(last, latest - 1_800)) });
+    const net = network(t, { now: nextDay, published: listed(quarter(stray, latest - 900)), slices: { [first]: listed(compactedRow(last, latest - 1_800)) } });
     await assert.rejects(start(linkFor(opensAt)).importing, finding(404, latest - 900, since("06:15", "December 5", "06:30")));
+    assert.deepEqual(net.requests, [...closedSearch, "published listing", ...slicesRead(start_, 3)]);
   });
 
-  await t.test("a compacted listing with nothing valid leaves no finding", async t => {
+  await t.test("eight slices with nothing valid leave no finding", async t => {
     const net = network(t, { now: nextDay, published: listed(quarter(stray, latest - 900)) });
     await assert.rejects(start(linkFor(opensAt)).importing, { status: 404, ...noFinding });
-    assert.deepEqual(net.requests, [...closedSearch, "published listing", "compacted listing"]);
+    assert.deepEqual(net.requests, [...closedSearch, "published listing", ...slicesRead(start_, 8)]);
   });
 });
 

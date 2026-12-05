@@ -23,8 +23,9 @@ const names = { first, second, third } as const;
 const ambiguous = "Several Jupiter markets match this window. Import the intended Jupiter market link.";
 const unavailable = "Jupiter Forecast market lookup is temporarily unavailable.";
 const missing = "Jupiter Forecast has no finalized BTC 15-minute market for this window yet.";
-// Once the window has opened, a missing market is followed by the listings of what the issuer published last.
-const published = ["primary", "primary closed"];
+// Once the window has opened, a missing market is followed by the listing of the open accounts and, when it holds no
+// market of the last day, by the walk over slices of the compacted accounts: eight slices that list nothing here.
+const published = ["primary", ...Array<string>(8).fill("primary closed")];
 // Shown only for a closed window when no source completed.
 const closedGuidance = unavailable + " Paste the Jupiter Forecast market link for the same window.";
 const closedMismatch = "The closed Jupiter Forecast candidate does not match this window. Import the intended Jupiter market link.";

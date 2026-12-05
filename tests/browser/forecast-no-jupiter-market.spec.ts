@@ -122,5 +122,6 @@ test("keeps the old sentence when the issuer's listings carry no valid market", 
   const alert = await openMissingWindow(page, base, mode, { listed: false });
   await expect(alert).toHaveText(`${old} Retry market import · Open verified example ↗`);
   await expect(alert.getByRole("link", { name: /UTC comparison/ })).toHaveCount(0);
-  expect((await readFile(listings, "utf8")).trim().split("\n")).toEqual(["676", "35"]);
+  // The open listing, then the walk over eight slices of the compacted accounts, none of which lists anything here.
+  expect((await readFile(listings, "utf8")).trim().split("\n")).toEqual(["676", ...Array<string>(8).fill("35")]);
 });
