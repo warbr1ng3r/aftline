@@ -151,7 +151,7 @@ async function tabStops(page: Page, count: number) {
   const stops: Stop[] = [];
   for (let index = 0; index < count; index++) {
     await page.keyboard.press("Tab");
-    stops.push(await page.evaluate(() => {
+    const stop = await page.evaluate(() => {
       const element = document.activeElement as HTMLElement | null;
       if (!element) return { tag: "", id: "", text: "", y: 0 };
       return {
@@ -160,7 +160,10 @@ async function tabStops(page: Page, count: number) {
         text: (element.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 40),
         y: Math.round(element.getBoundingClientRect().top + scrollY),
       };
-    }));
+    });
+    // After the last control of the page the focus moves on to the browser's own interface.
+    if (stop.tag === "body" || stop.tag === "") break;
+    stops.push(stop);
   }
   return stops;
 }
@@ -172,6 +175,7 @@ function position(stops: Stop[], label: string, match: (stop: Stop) => boolean) 
 }
 const isMarketField = (stop: Stop) => stop.id === "forecast-link";
 const isShareControl = (stop: Stop) => /^(Copy|Open) (receipt|proof|market) link|^Open receipt JSON/.test(stop.text);
+const isRuleLink = (stop: Stop) => /rules ↗|docs ↗$/.test(stop.text);
 
 for (const javaScriptEnabled of [true, false]) {
   test(`names both settled outcomes and the pair behind $0 + $0 at 1280×900, JavaScript ${javaScriptEnabled ? "on" : "off"}`,
@@ -302,23 +306,33 @@ test("keeps the window, the status and the $0 + $0 amount inside the first scree
   }
 });
 
-test("focus follows the screen: the result before the import form with a market, the form first without", async ({ browser, pinnedServer }) => {
+test("focus follows the screen: the result and its evidence before the import form with a result, the form first without", async ({ browser, pinnedServer }) => {
   for (const javaScriptEnabled of [true, false]) {
     const context = await openContext(browser, javaScriptEnabled, { width: 320, height: 568 });
     try {
       const page = await context.newPage();
       await page.goto(`${pinnedServer.base}${pinnedLink({ side: "UP" })}`);
       await expect(page.getByRole("link", { name: "Open receipt JSON" })).toHaveCount(1);
-      const withMarket = await tabStops(page, 24);
+      const withMarket = await tabStops(page, 32);
       await page.goto(`${pinnedServer.base}/compare`);
       await expect(page.getByRole("link", { name: "Open receipt JSON" })).toHaveCount(1);
+      const saved = await tabStops(page, 32);
+      // A link that is no market leaves no result: the form and the reason come first.
+      await page.goto(`${pinnedServer.base}/compare?market=${encodeURIComponent("not a market")}`);
+      await expect(page.locator('[aria-label="Import a market pair"] [role="alert"]')).toBeVisible();
       const without = await tabStops(page, 24);
 
-      // With a market the share controls of the result strip come first; on /compare the import form does.
-      expect(position(withMarket, "share control", isShareControl)).toBeLessThan(position(withMarket, "market field", isMarketField));
-      expect(position(without, "market field", isMarketField)).toBeLessThan(position(without, "share control", isShareControl));
+      // With a result, on a looked-up market as on the saved example, the share controls of the result strip and the
+      // rule links of the evidence come before the import form. Without a result the form follows the header.
+      for (const stops of [withMarket, saved]) {
+        expect(position(stops, "share control", isShareControl)).toBeLessThan(position(stops, "market field", isMarketField));
+        expect(position(stops, "rule link", isRuleLink)).toBeLessThan(position(stops, "market field", isMarketField));
+      }
+      expect(without.findIndex(isRuleLink)).toBe(-1);
+      expect(without.slice(0, 6).every(stop => stop.tag === "a")).toBe(true);
+      expect(without[6]).toMatchObject({ id: "forecast-link" });
       // In the single-column layout every following tab stop lies further down the page: focus equals reading order.
-      for (const stops of [withMarket, without]) {
+      for (const stops of [withMarket, saved, without]) {
         const ascending = stops.slice(1).filter((stop, index) => stop.y < stops[index].y);
         expect(ascending, JSON.stringify(stops)).toEqual([]);
       }

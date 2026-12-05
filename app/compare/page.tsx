@@ -391,10 +391,10 @@ export default async function ComparePage({ searchParams }: {
     importedMarket,
     { reverse, recheck: link !== undefined && recheck, receipt: importedReceipt },
   );
-  // A looked-up market, a shared receipt and a live window all carry a market link: there the result strip comes
-  // before the import form and the evidence after it, in the DOM and so in the focus order. The saved examples of
-  // /compare keep the form first.
-  const resultFirst = link !== undefined;
+  // A result on screen comes first: a looked-up market, a shared receipt, a live window and the saved examples of
+  // /compare. The evidence follows and the import form comes last, in the DOM and so in the focus order. Without a
+  // result, for example after a failed import, the form comes first.
+  const resultFirst = scope !== undefined;
   const autoRefresh = waiting && scope !== undefined && now < scope.closesAt + payoutPollingSeconds;
   const guide = linkGuide(copySubject, comparisonPath === undefined ? "none"
     : sharedReceipt !== undefined && retryReceipt === undefined ? "recheck" : "comparison");
@@ -475,35 +475,49 @@ export default async function ComparePage({ searchParams }: {
       {!outcomes && closed && !waiting && !rule.conflict && <PositionProofForm refreshHref={retryLink} method="get">
         <p className="refresh-proofs"><button type="submit" className="text-button">Refresh finalized proofs ↗</button></p>
       </PositionProofForm>}
-      {closed && <section className="panel terminal-advanced" aria-labelledby="check-foreign-transaction">
-        <h2 id="check-foreign-transaction">Check a settlement transaction</h2>
-        <div className="transaction-grid">
-          <PositionProofForm className="forecast-check-form" action="/compare#jupiter-proof">
-            {link && <input type="hidden" name="market" value={link} />}
-            {reverse && <input type="hidden" name="example" value="reverse" />}
-            {recheck && <input type="hidden" name="recheck" value="1" />}
-            {retryReceipt && <input type="hidden" name="receipt" value={retryReceipt} />}
-            <label htmlFor="forecast-jupiter">Jupiter settlement signature</label>
-            <input id="forecast-jupiter" name="jupiter" defaultValue={jupiter} maxLength={100} required />
-            <button type="submit" className="secondary">Check Jupiter transaction</button>
-          </PositionProofForm>
-          <PositionProofForm className="forecast-check-form" action="/compare#polymarket-proof">
-            {link && <input type="hidden" name="market" value={link} />}
-            {reverse && <input type="hidden" name="example" value="reverse" />}
-            {recheck && <input type="hidden" name="recheck" value="1" />}
-            {retryReceipt && <input type="hidden" name="receipt" value={retryReceipt} />}
-            <label htmlFor="forecast-polymarket">Polymarket payout hash</label>
-            <input id="forecast-polymarket" name="polymarket" defaultValue={polymarket} maxLength={80} required />
-            <button type="submit" className="secondary">Check Polymarket transaction</button>
-          </PositionProofForm>
-        </div>
-        <div className="audit-examples">
-          {!link && <PositionProofLink href={shareUrl(link, { reverse, recheck, jupiter: foreignExamples.jupiter })}>Try a different Jupiter market</PositionProofLink>}
-          {!link && <PositionProofLink href={shareUrl(link, { reverse, recheck, polymarket: foreignExamples.polymarket })}>Try a different Polymarket condition</PositionProofLink>}
-          {testing && <PositionProofLink href={retryLink}>Restore the reference transactions</PositionProofLink>}
-        </div>
-      </section>}
     </>;
+
+  // The manual checks of a settlement transaction come after the import form.
+  const checks = scope && closed && <section className="panel terminal-advanced" aria-labelledby="check-foreign-transaction">
+      <h2 id="check-foreign-transaction">Check a settlement transaction</h2>
+      <div className="transaction-grid">
+        <PositionProofForm className="forecast-check-form" action="/compare#jupiter-proof">
+          {link && <input type="hidden" name="market" value={link} />}
+          {reverse && <input type="hidden" name="example" value="reverse" />}
+          {recheck && <input type="hidden" name="recheck" value="1" />}
+          {retryReceipt && <input type="hidden" name="receipt" value={retryReceipt} />}
+          <label htmlFor="forecast-jupiter">Jupiter settlement signature</label>
+          <input id="forecast-jupiter" name="jupiter" defaultValue={jupiter} maxLength={100} required />
+          <button type="submit" className="secondary">Check Jupiter transaction</button>
+        </PositionProofForm>
+        <PositionProofForm className="forecast-check-form" action="/compare#polymarket-proof">
+          {link && <input type="hidden" name="market" value={link} />}
+          {reverse && <input type="hidden" name="example" value="reverse" />}
+          {recheck && <input type="hidden" name="recheck" value="1" />}
+          {retryReceipt && <input type="hidden" name="receipt" value={retryReceipt} />}
+          <label htmlFor="forecast-polymarket">Polymarket payout hash</label>
+          <input id="forecast-polymarket" name="polymarket" defaultValue={polymarket} maxLength={80} required />
+          <button type="submit" className="secondary">Check Polymarket transaction</button>
+        </PositionProofForm>
+      </div>
+      <div className="audit-examples">
+        {!link && <PositionProofLink href={shareUrl(link, { reverse, recheck, jupiter: foreignExamples.jupiter })}>Try a different Jupiter market</PositionProofLink>}
+        {!link && <PositionProofLink href={shareUrl(link, { reverse, recheck, polymarket: foreignExamples.polymarket })}>Try a different Polymarket condition</PositionProofLink>}
+        {testing && <PositionProofLink href={retryLink}>Restore the reference transactions</PositionProofLink>}
+      </div>
+    </section>;
+
+  const importSection = <section className="panel terminal-import" aria-label="Import a market pair">
+    <MarketImportForm link={link} hasComparison={Boolean(scope)} comparisonAbove={resultFirst}>
+      {error && <div className="notice error" role="alert">
+        {retryMessage(error, importRetryAfter)}{" "}{canRetry && <>
+          <RetryImport href={retryImportAction} retryAfter={importRetryAfter} />{" · "}
+        </>}{receiptRecoveryMarket && <>
+          <PositionProofLink href={shareUrl(receiptRecoveryMarket)}>Open this market ↗</PositionProofLink>{" · "}
+        </>}<Link href="/compare">Open verified example ↗</Link>
+      </div>}
+    </MarketImportForm>
+  </section>;
 
   return <main className="shell terminal compare-shell">
     <header className="terminal-intro compare-intro">
@@ -517,18 +531,9 @@ export default async function ComparePage({ searchParams }: {
       <a href="/compare?live=1" className="secondary action-link">Open live window ↗</a>
     </header>
     {resultFirst && summary}
-    <section className="panel terminal-import" aria-label="Import a market pair">
-      <MarketImportForm link={link} hasComparison={Boolean(scope)} comparisonAbove={resultFirst}>
-        {error && <div className="notice error" role="alert">
-          {retryMessage(error, importRetryAfter)}{" "}{canRetry && <>
-            <RetryImport href={retryImportAction} retryAfter={importRetryAfter} />{" · "}
-          </>}{receiptRecoveryMarket && <>
-            <PositionProofLink href={shareUrl(receiptRecoveryMarket)}>Open this market ↗</PositionProofLink>{" · "}
-          </>}<Link href="/compare">Open verified example ↗</Link>
-        </div>}
-      </MarketImportForm>
-    </section>
-    {!resultFirst && summary}
+    {!resultFirst && importSection}
     {details}
+    {resultFirst && importSection}
+    {checks}
   </main>;
 }
