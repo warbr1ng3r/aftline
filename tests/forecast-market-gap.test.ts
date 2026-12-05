@@ -23,8 +23,9 @@ const latest = 1796452200;      // the window that opened at 06:30 UTC that day
 const checked = opensAt + 60;   // 07:46 UTC
 const condition = `0x${"a".repeat(64)}`;
 const missing = "Jupiter Forecast has no finalized BTC 15-minute market for this window yet.";
-const since = (opened: string, day: string, checked: string) => "Jupiter Forecast has published no BTC 15-minute " +
-  `market since the window that opened at ${opened} UTC on ${day} (checked at ${checked} UTC).`;
+// The sentence names the day of the check as well as its time; the clock of these tests stands on 2026-12-05.
+const since = (opened: string, day: string, checked: string, checkedDay = "December 5") => "Jupiter Forecast has published no BTC 15-minute " +
+  `market since the window that opened at ${opened} UTC on ${day} (checked at ${checked} UTC on ${checkedDay}).`;
 const linkFor = (window: number) => `https://polymarket.com/event/btc-updown-15m-${window}`;
 const noFinding = { message: missing, retryAfter: undefined, latestOpensAt: undefined };
 // A slice of the opening time is the value without its lower 16 bits, 65,536 seconds. The check at 07:46 UTC on
@@ -214,6 +215,13 @@ test("names the last published market once the requested window and the one befo
   // One budget each for the primary index, the catalog and the listing, and none left armed.
   assert.equal(net.budgets(), 3);
   assert.equal(net.armed.size, 0);
+});
+
+test("names the day of the check when a pause has lasted over midnight", async t => {
+  const midnight = Date.parse("2026-12-06T00:00:00Z") / 1_000;
+  const net = network(t, { now: midnight + 60, published: listed(quarter(last, latest)) });
+  await assert.rejects(start(linkFor(midnight)).importing, finding(503, latest, since("06:30", "December 5", "00:01", "December 6")));
+  assert.deepEqual(net.requests, [...search, "published listing"]);
 });
 
 test("reads the same listing for a closed window, after its compacted searches", async t => {
@@ -520,7 +528,7 @@ test("reads the slices only without a market of the last day", async t => {
 
   await t.test("a stale open market and a later compacted one", async t => {
     const net = network(t, { now: nextDay, published: stale, slices: { [first]: listed(compactedRow(last, latest + 1_800)) } });
-    await assert.rejects(start(linkFor(opensAt)).importing, finding(404, latest + 1_800, since("07:00", "December 5", "06:30")));
+    await assert.rejects(start(linkFor(opensAt)).importing, finding(404, latest + 1_800, since("07:00", "December 5", "06:30", "December 6")));
     assert.deepEqual(net.requests, [...closedSearch, "published listing", ...slicesRead(start_, 3)]);
   });
 
@@ -556,7 +564,7 @@ test("reads the slices only without a market of the last day", async t => {
 
   await t.test("a market exactly one day old", async t => {
     const net = network(t, { now: latest + 86_400, published: listed(quarter(last, latest)) });
-    await assert.rejects(start(linkFor(opensAt)).importing, finding(404, latest, since("06:30", "December 5", "06:30")));
+    await assert.rejects(start(linkFor(opensAt)).importing, finding(404, latest, since("06:30", "December 5", "06:30", "December 6")));
     assert.deepEqual(net.requests, [...closedSearch, "published listing"], "nothing more is read");
   });
 });
@@ -568,7 +576,7 @@ test("takes the later of a stale open market and the compacted ones", async t =>
   // The compacted accounts name an older market than the stale open one.
   await t.test("the stale open market is the later one", async t => {
     const net = network(t, { now: nextDay, published: listed(quarter(stray, latest - 900)), slices: { [first]: listed(compactedRow(last, latest - 1_800)) } });
-    await assert.rejects(start(linkFor(opensAt)).importing, finding(404, latest - 900, since("06:15", "December 5", "06:30")));
+    await assert.rejects(start(linkFor(opensAt)).importing, finding(404, latest - 900, since("06:15", "December 5", "06:30", "December 6")));
     assert.deepEqual(net.requests, [...closedSearch, "published listing", ...slicesRead(start_, 3)]);
   });
 
@@ -582,5 +590,5 @@ test("takes the later of a stale open market and the compacted ones", async t =>
 test("writes the day and the check time in UTC across a month boundary", async t => {
   const window = 1796084100;      // 00:15–00:30 UTC on 2026-12-01
   const net = network(t, { now: window + 60, published: listed(quarter(last, window - 1_800)) });
-  await assert.rejects(start(linkFor(window)).importing, finding(503, 1796082300, since("23:45", "November 30", "00:16")));
+  await assert.rejects(start(linkFor(window)).importing, finding(503, 1796082300, since("23:45", "November 30", "00:16", "December 1")));
 });

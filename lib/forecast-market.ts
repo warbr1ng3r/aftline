@@ -538,9 +538,11 @@ async function findJupiterMarket(opensAt: number): Promise<ForecastPair["jupiter
   const clock = (seconds: number) => new Date(seconds * 1_000).toISOString().slice(11, 16);
   const day = (seconds: number) => new Date(seconds * 1_000)
     .toLocaleDateString("en-US", { timeZone: "UTC", month: "long", day: "numeric" });
-  // The check is the read that produced the finding, never a later moment.
+  // The check is the read that produced the finding, never a later moment; its day is named, so that a reader can tell
+  // how fresh the finding is when a pause lasts over midnight.
+  const checked = Math.floor(published.at / 1_000);
   throw new ReviewError(missingMarketStatus(opensAt), `Jupiter Forecast has published no BTC 15-minute market since the ` +
-    `window that opened at ${clock(latest)} UTC on ${day(latest)} (checked at ${clock(Math.floor(published.at / 1_000))} UTC).`,
+    `window that opened at ${clock(latest)} UTC on ${day(latest)} (checked at ${clock(checked)} UTC on ${day(checked)}).`,
   undefined, latest);
 }
 

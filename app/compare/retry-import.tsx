@@ -4,7 +4,14 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 import { PositionProofLink } from "./position-check";
 
-export function RetryImport({ href, retryAfter }: { href: string; retryAfter?: number }) {
+// The link that looks again. Its name says what it does: an import that failed is retried; a paused series is checked for a
+// new market.
+export function RetryImport({ href, retryAfter, label = "Retry market import", pendingLabel = "Retrying market import…" }: {
+  href: string;
+  retryAfter?: number;
+  label?: string;
+  pendingLabel?: string;
+}) {
   const router = useRouter();
   const [expiresAt] = useState(() => performance.now() + 300_000);
   const [pending, startTransition] = useTransition();
@@ -47,6 +54,6 @@ export function RetryImport({ href, retryAfter }: { href: string; retryAfter?: n
     event.preventDefault();
     retry();
   }}>
-    {pending ? "Retrying market import…" : "Retry market import"}
+    {pending ? pendingLabel : label}
   </PositionProofLink>;
 }

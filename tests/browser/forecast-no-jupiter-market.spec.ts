@@ -15,18 +15,21 @@ const latest = 1796297400;              // 11:30–11:45 UTC on 2026-12-03
 const requested = latest + 1_800;       // 12:00–12:15 UTC: this window and the one before it have no market
 const polymarket = (opensAt: number) => `https://polymarket.com/event/btc-updown-15m-${opensAt}`;
 const sentence = "Jupiter Forecast has published no BTC 15-minute market since the window that opened at " +
-  "11:30 UTC on December 3 (checked at 12:01 UTC).";
+  "11:30 UTC on December 3 (checked at 12:01 UTC on December 3).";
 const old = "Jupiter Forecast has no finalized BTC 15-minute market for this window yet.";
 const comparison = "Open the latest comparison, 11:30–11:45 UTC on December 3 ↗";
 const comparisonPath = `/compare?market=${encodeURIComponent(polymarket(latest))}`;
 expect(windows.some(window => window.opensAt === latest)).toBe(true);
 
-// The recorded pause of the series, 2026-12-05: under the alert the page also says why there is no comparison and where the
-// series stopped. For any other pause only the first sentence stands.
+// The recorded pause of the series, 2026-12-05: under the alert the page also says why there is no comparison and how it knows,
+// and where the series stopped. For any other pause the first two sentences stand alone.
 const recorded = 1_796_452_200;      // 06:30–06:45 UTC on 2026-12-05, the last window of the December 5 journal
-const why = "A comparison needs a market from both venues for the same window.";
-const recordedNote = `${why} Jupiter Forecast's BTC 15-minute series ran without a gap from July 22, 2026 to December 5, 2026, ` +
-  "13,049 windows, and the window named above is where it stopped. Where the series stopped ↗ · Watch a recorded window from close to verified payouts ↗";
+const why = "A comparison needs a market from both venues for the same window. Aftline read Jupiter Forecast's issuer program on " +
+  "Solana: its latest BTC 15-minute market is the window named above.";
+const recordedNote = "A comparison needs a market from both venues for the same window. Aftline read Jupiter Forecast's issuer " +
+  "program on Solana: its latest BTC 15-minute market is the window named above, where a series that had run without a gap from " +
+  "July 22, 2026 to December 5, 2026 — 13,049 windows — stopped for the first time. Where the series stopped, on the evidence " +
+  "page ↗ · Watch a recorded window from close to verified payouts ↗";
 const note = (page: Page) => page.getByTestId("series-pause-note");
 
 const test = browserTest.extend<{ pinnedServer: { base: string; mode: string; listings: string } }>({
@@ -91,7 +94,7 @@ async function openRecordedPause(page: Page, base: string, mode: string) {
 
 async function expectTheFinding(alert: Locator) {
   await expect(alert).toContainText(sentence);
-  await expect(alert.getByRole("link", { name: "Retry market import" }))
+  await expect(alert.getByRole("link", { name: "Check for a new market" }))
     .toHaveAttribute("href", `/compare?${new URLSearchParams({ market: polymarket(requested) })}`);
   await expect(alert.getByRole("link", { name: "Open verified example ↗" })).toHaveAttribute("href", "/compare");
   const comparisonLink = alert.getByRole("link", { name: comparison });
@@ -158,7 +161,7 @@ for (const script of [true, false]) {
         const page = await context.newPage();
         const alert = await openRecordedPause(page, base, mode);
         await expect(alert).toContainText("Jupiter Forecast has published no BTC 15-minute market since the window that opened at " +
-          "06:30 UTC on December 5 (checked at 07:01 UTC).");
+          "06:30 UTC on December 5 (checked at 07:01 UTC on December 5).");
         await expect(alert.getByRole("link", { name: "Open the latest comparison, 06:30–06:45 UTC on December 5 ↗" }))
           .toHaveAttribute("href", `/compare?${new URLSearchParams({ market: polymarket(recorded) })}`);
         await expect(note(page)).toHaveText(recordedNote);

@@ -232,6 +232,8 @@ const day = (seconds: number) => new Date(seconds * 1_000)
 // The day with its year, for the run of a series that began months before.
 const dayWithYear = (seconds: number) => new Date(seconds * 1_000)
   .toLocaleDateString("en-US", { timeZone: "UTC", month: "long", day: "numeric", year: "numeric" });
+// A paused series is no failed import: the link that looks again is named for what it does.
+const pausedSeriesRetry = { label: "Check for a new market", pendingLabel: "Checking for a new market…" };
 
 // What each share link contains, in one line that reads the same with and without JavaScript.
 function linkGuide(subject: "receipt" | "proof" | "market", comparison: "none" | "comparison" | "recheck") {
@@ -529,21 +531,25 @@ export default async function ComparePage({ searchParams }: {
           <Link prefetch={false} href={shareUrl(canonicalImportUrl({ opensAt: latestOpensAt }))}>
             Open the latest comparison, {time(latestOpensAt)}–{time(latestOpensAt + 900)} UTC on {day(latestOpensAt)} ↗</Link>{" · "}
         </>}{canRetry && <>
-          <RetryImport href={retryImportAction} retryAfter={importRetryAfter} />{" · "}
+          <RetryImport href={retryImportAction} retryAfter={importRetryAfter}
+            {...(latestOpensAt === undefined ? {} : pausedSeriesRetry)} />{" · "}
         </>}{receiptRecoveryMarket && <>
           <PositionProofLink href={shareUrl(receiptRecoveryMarket)}>Open this market ↗</PositionProofLink>{" · "}
         </>}<Link href="/compare">Open verified example ↗</Link>
       </div>}
     </MarketImportForm>
-    {/* Under the alert of a paused series: why there is no comparison, and, for the pause the evidence page records, where
-        the series stopped and a recorded window to follow. The alert's links stay the first thing on the screen. */}
+    {/* Under the alert of a paused series: why there is no comparison and how Aftline knows, and, for the pause the evidence
+        page records, where the series stopped and a recorded window to follow. The alert's links stay the first thing on the
+        screen. */}
     {latestOpensAt !== undefined && <div className="notice subtle" data-testid="series-pause-note">
       <strong>A comparison needs a market from both venues for the same window.</strong>
+      {` Aftline read Jupiter Forecast's issuer program on Solana: its latest BTC 15-minute market is the window named above` +
+        (latestOpensAt === seriesLastOpensAt
+          ? `, where a series that had run without a gap from ${dayWithYear(seriesFirstOpensAt)} to ${dayWithYear(seriesLastOpensAt)} — ` +
+            `${seriesWindows.toLocaleString("en-US")} windows — stopped for the first time. `
+          : ". ")}
       {latestOpensAt === seriesLastOpensAt && <>
-        {` Jupiter Forecast's BTC 15-minute series ran without a gap from ${dayWithYear(seriesFirstOpensAt)} to ` +
-          `${dayWithYear(seriesLastOpensAt)}, ${seriesWindows.toLocaleString("en-US")} windows, and the window named above is ` +
-          `where it stopped. `}
-        <Link prefetch={false} href="/evidence#last-windows-before-the-pause">Where the series stopped ↗</Link>
+        <Link prefetch={false} href="/evidence#last-windows-before-the-pause">Where the series stopped, on the evidence page ↗</Link>
         {" · "}<Link prefetch={false} href="/walkthrough">Watch a recorded window from close to verified payouts ↗</Link>
       </>}
     </div>}
