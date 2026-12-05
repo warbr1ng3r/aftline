@@ -1,0 +1,68 @@
+/* Styles of the two recording overlays. capture.mjs adds this file to the page with a <style> element and creates
+   #aft-rec-badge and #aft-rec-slide as direct children of <body>. Colours and fonts come from the page's own variables
+   (app/globals.css), so the overlays follow the page after a restyle. Nothing here is part of the page's source. */
+
+/* ---- Badge: a status in the top-right corner of the header, where the page shows "Public chain data". It stays fixed
+   there while the page scrolls, so it has its own border to stay readable over scrolled content (the old video's badge
+   had no border and covered content when the page was scrolled). ---- */
+#aft-rec-badge {
+  position: fixed;
+  top: 17px;
+  right: 80px;
+  z-index: 2147483647;
+  margin: 0;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  font: 700 13px/22px Inter, ui-sans-serif, system-ui, sans-serif;
+  letter-spacing: .09em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: var(--accent);
+  background: var(--surface);
+  pointer-events: none;
+  user-select: none;
+}
+#aft-rec-badge[hidden] { display: none; }
+/* While the badge is shown it takes the place of the page's network label in the same slot. */
+html.aft-rec-badge .topbar .network { visibility: hidden; }
+
+/* ---- Slide: "How Aftline verifies Jupiter", a full-screen layer over the page (layout of the slide in the old video) ---- */
+#aft-rec-slide {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483646;
+  overflow: hidden;
+  color: var(--text);
+  font-family: Inter, ui-sans-serif, system-ui, sans-serif;
+  background: radial-gradient(900px 520px at 78% -12%, rgba(149, 69, 255, .2), transparent 68%), var(--bg);
+}
+#aft-rec-slide[hidden] { display: none; }
+#aft-rec-slide .aft-inner { width: min(1280px, calc(100% - 160px)); margin: 0 auto; padding-bottom: 40px; }
+#aft-rec-slide .aft-brand-bar { display: flex; align-items: center; justify-content: space-between; min-height: 162px; }
+#aft-rec-slide .aft-brand { display: inline-flex; align-items: center; color: var(--text); font-size: 1.06rem; font-weight: 760;
+  letter-spacing: -.04em; white-space: nowrap; text-decoration: none; }
+#aft-rec-slide .aft-brand .brand-mark { display: grid; place-items: center; width: 31px; height: 31px; margin-right: .55rem; border-radius: 7px;
+  font-size: 1.11rem; font-weight: 850; color: #120b20; background: linear-gradient(135deg, var(--sol-green), #62b9ee 48%, var(--sol-purple)); }
+#aft-rec-slide .aft-brand .aft-word { font-size: 1.18rem; }
+#aft-rec-slide .aft-context { font-size: 13px; font-weight: 700; letter-spacing: .09em; text-transform: uppercase; color: var(--accent); }
+#aft-rec-slide h1 { margin: 10px 0 0; font-size: 60px; line-height: 1.05; font-weight: 800; letter-spacing: -.04em; }
+#aft-rec-slide .aft-subtitle { margin: 14px 0 0; font-size: 18px; line-height: 1.4; color: var(--muted); }
+#aft-rec-slide .aft-cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 22px; margin-top: 54px; }
+#aft-rec-slide .aft-card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 20px 24px 22px; min-height: 354px; }
+#aft-rec-slide .aft-card.aft-final { background: var(--success-bg); border-color: rgba(86, 251, 178, .38); }
+#aft-rec-slide .aft-eyebrow { margin: 0; font-size: 13px; font-weight: 780; letter-spacing: .09em; text-transform: uppercase; color: var(--purple); }
+#aft-rec-slide .aft-final .aft-eyebrow { color: var(--accent); }
+#aft-rec-slide h2 { margin: 16px 0 0; font-size: 24px; line-height: 1.2; font-weight: 750; letter-spacing: -.02em; }
+#aft-rec-slide .aft-body { margin: 14px 0 0; font-size: 18px; line-height: 1.42; color: var(--muted); }
+#aft-rec-slide dl { margin: 22px 0 0; padding-top: 18px; border-top: 1px solid var(--border); }
+#aft-rec-slide .aft-final dl { border-top-color: rgba(86, 251, 178, .22); }
+#aft-rec-slide dt { margin: 8px 0 0; font-size: 14px; color: var(--muted); }
+#aft-rec-slide dt:first-child { margin-top: 0; }
+#aft-rec-slide dd { margin: 2px 0 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 18px; color: var(--text); }
+#aft-rec-slide dd.aft-green { color: var(--accent); }
+#aft-rec-slide .aft-footnote { margin: 20px 0 0; font-size: 14px; color: var(--muted); }
+
+/* ---- Set by capture.mjs on <html> for the whole recording: no scrollbar, as in the old video and the poster ---- */
+html.aft-recording { scrollbar-width: none; }
+html.aft-recording ::-webkit-scrollbar { display: none; }

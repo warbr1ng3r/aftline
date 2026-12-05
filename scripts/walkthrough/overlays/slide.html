@@ -1,0 +1,51 @@
+<!-- The slide of the walkthrough, injected by capture.mjs as the overlay #aft-rec-slide. The layout is the one of the
+     old video's slide: brand and context line, title, subtitle, three numbered cards, a footnote. Words between double
+     braces are replaced with values that capture.mjs reads from the page and from the receipt JSON of the window on
+     screen; nothing in this file carries a value of a particular window. The wording is the confirmed one of the walkthrough video of 2026-12-05; change it here and re-record.
+     Colours and fonts come from overlays/overlay.css and the page's own variables. -->
+<div id="aft-rec-slide" hidden>
+  <div class="aft-inner">
+    <div class="aft-brand-bar">
+      <span class="aft-brand"><span class="brand-mark" aria-hidden="true">A</span><span class="aft-word">Aftline</span></span>
+      <span class="aft-context">{{chain}} · {{date}} · {{time}} UTC</span>
+    </div>
+    <h1>How Aftline verifies Jupiter</h1>
+    <p class="aft-subtitle">Two finalized transactions, one market account, and a payout anyone can check.</p>
+    <div class="aft-cards">
+      <section class="aft-card">
+        <p class="aft-eyebrow">01 · Market binding</p>
+        <h2>Read the Jupiter instructions</h2>
+        <p class="aft-body">Both transactions must name the expected instruction for the same market account.</p>
+        <dl>
+          <dt>Market account</dt>
+          <dd>{{market}}</dd>
+          <dt>Closing transaction</dt>
+          <dd>{{closingTransaction}}</dd>
+        </dl>
+      </section>
+      <section class="aft-card">
+        <p class="aft-eyebrow">02 · Oracle evidence</p>
+        <h2>Check the Chainlink reports</h2>
+        <p class="aft-body">A successful verifier call inside each transaction reports the BTC/USD feed at both boundaries.</p>
+        <dl>
+          <dt>Opening observation</dt>
+          <dd class="aft-green">{{open}}</dd>
+          <dt>Closing observation</dt>
+          <dd class="aft-green">{{close}}</dd>
+        </dl>
+      </section>
+      <section class="aft-card aft-final">
+        <p class="aft-eyebrow">03 · Finalized payout</p>
+        <h2>Recompute and match</h2>
+        <p class="aft-body">The closing price {{direction}}. The recalculated outcome must match the payout in Jupiter&rsquo;s finalized account.</p>
+        <dl>
+          <dt>Recalculated and recorded</dt>
+          <dd class="aft-green">{{outcome}}</dd>
+          <dt>{{positionLabel}}</dt>
+          <dd>{{positionValue}}</dd>
+        </dl>
+      </section>
+    </div>
+    <p class="aft-footnote">Prices rounded for display. Aftline compares full-precision values.</p>
+  </div>
+</div>
