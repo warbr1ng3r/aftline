@@ -85,9 +85,10 @@ type Collected = {
 };
 
 // Runs in the page and must not refer to anything outside it. It reads the layout once: every painted text node of
-// the main content, the controls that match the given selectors, and every box that is clipped or outside the viewport.
+// the page, the site header included, the controls that match the given selectors, and every box that is clipped or
+// outside the viewport.
 function collect(selectors: string[]): Collected {
-  const main = document.querySelector("main") ?? document.body;
+  const main = document.body;
   const describe = (element: Element) => element.tagName.toLowerCase() + (element.id ? `#${element.id}` : "") +
     [...element.classList].map((name) => `.${name}`).join("");
   const toBox = ({ left, top, right, bottom }: DOMRect): Box => ({ left, top, right, bottom });
