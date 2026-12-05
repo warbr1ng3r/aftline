@@ -257,7 +257,7 @@ async function expectBorderContrast(page: Page, layout: Collected, selectors: st
 // ---------- pages ----------
 async function openProofLink(page: Page, base: string) {
   await page.goto(base + proofLink);
-  await expect(page.getByText("Matches finalized payout", { exact: true })).toHaveCount(2);
+  await expect(page.getByText("Matches the payout recorded on-chain", { exact: true })).toHaveCount(2);
   await expect(page.getByRole("button", { name: "Jupiter DOWN", exact: true })).toBeEnabled();
 }
 
@@ -330,7 +330,7 @@ test.describe("without JavaScript", () => {
     test(`keeps the native share links a 40 px target at ${viewport.width}x${viewport.height}`, async ({ page, pinnedServer }) => {
       await page.setViewportSize(viewport);
       await page.goto(`${pinnedServer.base}${proofLink}`);
-      await expect(page.getByText("Matches finalized payout", { exact: true })).toHaveCount(2);
+      await expect(page.getByText("Matches the payout recorded on-chain", { exact: true })).toHaveCount(2);
       const layout = await collectLayout(page);
       expectTextSizes(layout, viewport);
       expectTargets(layout, [".forecast-records a", ...shareLinks, "details.position-check > summary"]);

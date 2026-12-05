@@ -35,22 +35,29 @@ test("keeps live and saved proof on the first screen when the video is unavailab
   const window = page.getByRole("region", { name: "Matched UTC window" });
   await expect(window).toContainText("2026-12-03 · 16:15–16:30");
   await expect(page.getByTestId("combined-payout")).toContainText("$0 + $0");
-  await expect(page.getByText("Matches finalized payout", { exact: true })).toHaveCount(2);
+  await expect(page.getByText("Matches the payout recorded on-chain", { exact: true })).toHaveCount(2);
   const payouts = page.getByLabel("Hypothetical position payouts");
   await expect(payouts).toBeInViewport({ ratio: 1 });
   await expect(page.getByRole("button", { name: "Jupiter DOWN", exact: true })).toHaveAttribute("aria-pressed", "true");
-  await expect(payouts.locator("dt")).toHaveText(["Jupiter Forecast DOWN", "Polymarket UP"]);
+  await expect(payouts.locator("dt")).toHaveText(["Your Jupiter Forecast DOWN", "Your Polymarket UP"]);
   await expect(payouts.locator("dd")).toHaveText(["Would pay $0", "Would pay $0"]);
   const exportLink = window.getByRole("link", { name: "Open receipt JSON" });
   await expect(exportLink).toHaveAttribute("href", exactJson);
+  // Like the other ↗ links, the JSON opens in a new tab and leaves the comparison in place.
+  await expect(exportLink).toHaveAttribute("target", "_blank");
   await window.getByRole("link", { name: "Open receipt link", exact: true }).focus();
   await page.keyboard.press("Tab");
   await expect(exportLink).toBeFocused();
-  const exportRequest = page.waitForRequest(request => new URL(request.url()).pathname === "/api/forecast/receipt");
-  await page.keyboard.press("Enter");
-  const request = await exportRequest;
+  const [tab, request] = await Promise.all([
+    page.waitForEvent("popup"),
+    page.context().waitForEvent("request", { predicate: item =>
+      new URL(item.url()).pathname === "/api/forecast/receipt" && item.isNavigationRequest() }),
+    page.keyboard.press("Enter"),
+  ]);
   expect(request.method()).toBe("GET");
-  await expect(page).toHaveURL(request.url());
+  expect(request.frame().page()).toBe(tab);
+  await expect(page).toHaveURL(/\/compare\?side=DOWN#opposing-positions$/);
+  await tab.close();
 });
 
 test("opens the current BTC comparison from the walkthrough by keyboard", async ({ page }) => {
@@ -144,6 +151,7 @@ test("writes the three verification steps as one real ordered list", async ({ pa
     "Recalculate the outcome and check the recorded payout in the finalized market account or the issuer’s settlement event after the account is compacted.",
   ]);
   await expect(list.locator("li")).toHaveCount(3);
+  await expect(list).toHaveCSS("list-style-type", "decimal");
 });
 
 test("opens the exact two walkthrough receipts by keyboard without JavaScript", async ({ page }) => {

@@ -181,9 +181,9 @@ async function checkFeaturedCases(page: Page, hydrated = false) {
     await expect(page.getByRole("button", { name: `Jupiter ${jupiter}`, exact: true })).toHaveAttribute("aria-pressed", "true");
     const payouts = page.getByLabel("Hypothetical position payouts");
     await expect(payouts).toBeVisible();
-    await expect(payouts.locator("dt")).toHaveText([`Jupiter Forecast ${jupiter}`, `Polymarket ${polymarket}`]);
+    await expect(payouts.locator("dt")).toHaveText([`Your Jupiter Forecast ${jupiter}`, `Your Polymarket ${polymarket}`]);
     await expect(payouts.locator("dd")).toHaveText(["Would pay $0", "Would pay $0"]);
-    await expect(page.getByText("0 of 2 positions pay out")).toBeVisible();
+    await expect(page.getByText("0 of your 2 positions pay out")).toBeVisible();
   }
 }
 
@@ -215,7 +215,7 @@ test("rechecks a divergent row and shows the two zero-paying positions without J
   await expect(page).toHaveURL(new URL(expectedRecheck(entry), page.url()).href);
   await expect(page.getByRole("region", { name: "Matched UTC window" })).toContainText("11:30–11:45");
 
-  await expect(page.getByText("Matches finalized payout")).toHaveCount(2);
+  await expect(page.getByText("Matches the payout recorded on-chain")).toHaveCount(2);
   const jupiter = page.getByRole("region", { name: "Jupiter Forecast" });
   const polymarket = page.getByRole("region", { name: "Polymarket" });
   await expect(jupiter.getByRole("link", { name: "Opening price transaction" }))
@@ -229,9 +229,9 @@ test("rechecks a divergent row and shows the two zero-paying positions without J
 
   await expect(page.getByRole("button", { name: "Jupiter UP", exact: true })).toHaveAttribute("aria-pressed", "true");
   const positions = page.getByLabel("Hypothetical position payouts");
-  await expect(positions.locator("dt")).toHaveText(["Jupiter Forecast UP", "Polymarket DOWN"]);
+  await expect(positions.locator("dt")).toHaveText(["Your Jupiter Forecast UP", "Your Polymarket DOWN"]);
   await expect(positions.locator("dd")).toHaveText(["Would pay $0", "Would pay $0"]);
-  await expect(page.getByText("0 of 2 positions pay out")).toBeVisible();
+  await expect(page.getByText("0 of your 2 positions pay out")).toBeVisible();
   await expect(page.getByTestId("combined-payout")).toContainText("$0 + $0");
   await expect(page.getByRole("button", { name: /connect wallet/i })).toHaveCount(0);
 });
