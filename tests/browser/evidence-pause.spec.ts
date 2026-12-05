@@ -153,6 +153,16 @@ test("shows the block below the view of the opposite outcomes, with a download w
   await expect(download(page)).toHaveCount(1);
 });
 
+test("jumps from the journal's intro to the block below the 48 rows", async ({ page }) => {
+  await page.goto("/evidence");
+  const jump = page.getByRole("link", { name: "A second block below holds the last five windows before Jupiter's series paused on December 5." });
+  await expect(jump).toHaveAttribute("href", "#last-windows-before-the-pause");
+  await jump.click();
+  await expect(page).toHaveURL(/#last-windows-before-the-pause$/);
+  // Chromium leaves a fraction of a pixel of the heading outside the viewport after the jump.
+  await expect(block(page).getByRole("heading", { level: 2 })).toBeInViewport({ ratio: 0.99 });
+});
+
 test.describe("the block without JavaScript", () => {
   test.use({ javaScriptEnabled: false });
 

@@ -99,7 +99,7 @@ export default async function BtcSettlementEvidence({ searchParams }: {
       <p>Each row links to original price and settlement transactions from this fixed twelve-hour sample.
         {" "}{retried} windows completed after a retry following a Solana RPC read failure.
         {" "}<a href="/api/evidence/btc-windows" download="aftline-btc-windows.json">Download journal JSON</a>
-        {" A second block below holds the last five windows before Jupiter's series paused on December 5."}
+        {" "}<a href="#last-windows-before-the-pause">A second block below holds the last five windows before Jupiter's series paused on December 5.</a>
       </p>
       <h2>$0 payouts on both positions</h2>
       <div className="home-actions">
@@ -114,7 +114,7 @@ export default async function BtcSettlementEvidence({ searchParams }: {
       </nav>
       <JournalTable label="Verified BTC settlement windows" rows={rows} />
     </div>
-    <section className="evidence-pause" aria-label="Last windows before Jupiter's series paused">
+    <section id="last-windows-before-the-pause" className="evidence-pause" aria-label="Last windows before Jupiter's series paused">
       <h2>Last windows before Jupiter's series paused</h2>
       <p>{day(pauseFirst, true)} · {utcTime(pauseFirst)}–{utcTime(pauseLast + 900)} UTC · {paused.length} consecutive windows with both payouts verified.
         {" "}Jupiter Forecast's issuer program has created no BTC 15-minute market since the window that opened at {utcTime(pauseLast)} UTC on {day(pauseLast)} (its accounts were read at {utcTime(pauseReadAt)} UTC on {day(pauseReadAt)}).</p>
