@@ -59,3 +59,13 @@ test("refuses a signature with a letter outside base 58 before asking any endpoi
   assert.throws(() => parseWorldWindow(market, `${settlement}1`, "1796557500"), { status: 422 });
   assert.deepEqual(reads, []);
 });
+
+test("treats a transaction answered without its slot as incomplete, never as a rejected payout", async t => {
+  t.mock.method(globalThis, "fetch", async (input: unknown, options?: RequestInit) => {
+    const { id, params } = JSON.parse(String(options?.body));
+    const tx = recorded.get(params[0]);
+    return Response.json({ jsonrpc: "2.0", id, result: tx ? { ...tx, slot: undefined } : null });
+  });
+  await assert.rejects(verifyWorldOpening(window), { status: 503 });
+  await assert.rejects(verifyWorldPayout(window, 477764963n, settlement), { status: 503 });
+});

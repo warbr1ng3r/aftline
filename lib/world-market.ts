@@ -50,6 +50,7 @@ function readTransaction(id: Signature) {
   return fromRpc(rpcs, async rpc => {
     const tx = await rpc.getTransaction(id, { commitment: "finalized", encoding: "jsonParsed", maxSupportedTransactionVersion: 0 }).send(request());
     if (tx && (tx.transaction?.signatures?.[0] !== id || !tx.meta || typeof tx.blockTime !== "bigint" ||
+      typeof tx.slot !== "bigint" ||
       tx.meta.err === undefined || !Array.isArray(tx.transaction?.message?.instructions) ||
       !Array.isArray(tx.transaction?.message?.accountKeys))) {
       throw new ReviewError(503, "The finalized World transaction data is incomplete.");
