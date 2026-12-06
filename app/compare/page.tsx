@@ -3,7 +3,7 @@ import type { Metadata } from "next";
 import { unstable_cache } from "next/cache";
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { importForecastPair, parseForecastLink, PolymarketCatalogUnavailable, requireProof, resolvePolymarketIdLink, type ForecastPair } from "@/lib/forecast-market";
+import { importForecastPair, JupiterMarketUnavailable, parseForecastLink, PolymarketCatalogUnavailable, requireProof, resolvePolymarketIdLink, type ForecastPair } from "@/lib/forecast-market";
 import { foreignExamples, replayJupiter, replayPinnedPolymarketForCompare, replayPolymarket, verifyPolymarketWindow } from "@/lib/forecast-receipt";
 import { forecastReference, reverseForecastReference } from "@/lib/forecast-reference";
 import { readSharedReceipt } from "@/lib/forecast-share";
@@ -295,8 +295,9 @@ export default async function ComparePage({ searchParams }: {
     if (sharedReceipt && !link) throw new ReviewError(400, "Shared receipt rejected. Its market link is missing.");
     const marketById = link === undefined ? undefined : await resolvePolymarketIdLink(link);
     const input = marketById ?? (link === undefined ? { market: reference.pair.jupiter.market } : parseForecastLink(link));
+    // The live entry can pick a window just before it closes. Keep that exact window eligible through the next slot.
     if ("opensAt" in input && !marketById && !recheck && !sharedReceipt && jupiter === undefined && polymarket === undefined &&
-      input.opensAt <= importStartedAt && importStartedAt < input.opensAt + 900) liveWindow = input.opensAt;
+      input.opensAt <= importStartedAt && importStartedAt < input.opensAt + 1_800) liveWindow = input.opensAt;
     importUrl = link === undefined ? undefined : canonicalImportUrl(input);
     journalEntry = journal.find(entry => (recheck || link === undefined || importStartedAt >= entry.opensAt + 900) &&
       ("market" in input ? entry.jupiter.market === input.market : entry.opensAt === input.opensAt));
@@ -332,7 +333,7 @@ export default async function ComparePage({ searchParams }: {
   } catch (failure) {
     error = failure instanceof ReviewError ? failure.message : "The market pair could not be loaded. Try again shortly.";
     latestOpensAt = failure instanceof ReviewError ? failure.latestOpensAt : undefined;
-    if (latestOpensAt !== undefined && liveWindow !== undefined) {
+    if (failure instanceof JupiterMarketUnavailable && liveWindow !== undefined) {
       const alternate = await discoverWorldPair(liveWindow).catch(() => undefined);
       if (alternate) {
         const path = worldComparisonPath(alternate.window, alternate.polymarket.condition);

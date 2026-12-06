@@ -157,6 +157,32 @@ function jupiterGapReply(mode, url, options) {
     ? [{ pubkey: gap(mode).market, account: { data: [gap(mode).row.toString("base64"), "base64"] } }] : [] });
 }
 
+// Replay a finalized World listing while the Jupiter index is missing the same window.
+const worldListing = require("../../fixtures/world-adversarial-listing.json");
+const worldProgram = worldListing.listing[0].account.owner;
+function worldWhileJupiterUnavailable(mode, url, options) {
+  if (url.hostname === "gamma-api.polymarket.com" && mode === "jupiter-gap-world-conflict") {
+    return Response.json({ slug: "btc-updown-15m-0" });
+  }
+  const { id, method, params } = JSON.parse(String(options?.body ?? "{}"));
+  const reply = result => Response.json({ jsonrpc: "2.0", id, result });
+  if (method === "getProgramAccounts") {
+    if (params[0] === worldProgram) return reply(worldListing.listing);
+    if (mode === "jupiter-gap-world-index-down") return new Response(null, { status: 503 });
+    if (params[1].dataSlice.offset === 8 && params[1].filters[0].dataSize === 676) {
+      const { market, row } = gap("jupiter-gap");
+      row.writeBigUInt64LE(BigInt(worldListing.opensAt - 900), 1);
+      row.writeBigUInt64LE(BigInt(worldListing.opensAt), 54);
+      return reply([{ pubkey: market, account: { data: [row.toString("base64"), "base64"] } }]);
+    }
+  }
+  if (method === "getMultipleAccounts") return reply(worldListing.mints);
+  if (method === "getSignaturesForAddress" && params[0] === worldListing.market) return reply(worldListing.history);
+  if (method === "getTransaction" && params[0] === worldListing.creation.transaction.signatures[0]) {
+    return reply(worldListing.creation);
+  }
+}
+
 let crossedClose = false;
 Date.now = () => {
   const mode = readMode();
@@ -188,6 +214,10 @@ globalThis.fetch = async (input, options) => {
     return new Response(null, { status: 503 });
   }
   if (mode.startsWith("jupiter-gap")) {
+    if (mode.startsWith("jupiter-gap-world")) {
+      const reply = worldWhileJupiterUnavailable(mode, url, options);
+      if (reply) return reply;
+    }
     const reply = jupiterGapReply(mode, url, options);
     if (reply) return reply;
   }

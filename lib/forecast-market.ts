@@ -30,6 +30,8 @@ export type ForecastPair = {
   polymarket: { condition: string; slug: string };
 };
 
+export class JupiterMarketUnavailable extends ReviewError {}
+
 export class PolymarketCatalogUnavailable extends ReviewError {
   readonly condition?: string;
   readonly compacted?: true;
@@ -462,7 +464,7 @@ async function findJupiterMarket(opensAt: number): Promise<ForecastPair["jupiter
   if (unavailable) {
     const guidance = completed === 0 && closed
       ? " Paste the Jupiter Forecast market link for the same window." : "";
-    throw new ReviewError(503, `Jupiter Forecast market lookup is temporarily unavailable.${guidance}`, retryAfter);
+    throw new JupiterMarketUnavailable(503, `Jupiter Forecast market lookup is temporarily unavailable.${guidance}`, retryAfter);
   }
   // What the issuer published last, for a window that has none. Measured on 2026-12-05: 345–357 open BTC/USD accounts
   // answer in 69–143 ms. A closed market is compacted about 24 hours after its opening, so a market of the last day is
@@ -535,7 +537,7 @@ async function findJupiterMarket(opensAt: number): Promise<ForecastPair["jupiter
   // A market can arrive a little after its window opens, and one window without a market is no pause yet: the
   // requested window and the one before it must both have none. A later market means the series publishes again.
   if (published === undefined || published.latest === undefined || published.latest > opensAt - 1_800) {
-    throw new ReviewError(missingMarketStatus(opensAt), "Jupiter Forecast has no finalized BTC 15-minute market for this window yet.");
+    throw new JupiterMarketUnavailable(missingMarketStatus(opensAt), "Jupiter Forecast has no finalized BTC 15-minute market for this window yet.");
   }
   const latest = published.latest;
   const clock = (seconds: number) => new Date(seconds * 1_000).toISOString().slice(11, 16);
@@ -544,7 +546,7 @@ async function findJupiterMarket(opensAt: number): Promise<ForecastPair["jupiter
   // The check is the read that produced the finding, never a later moment; its day is named, so that a reader can tell
   // how fresh the finding is when a pause lasts over midnight.
   const checked = Math.floor(published.at / 1_000);
-  throw new ReviewError(missingMarketStatus(opensAt), `Jupiter Forecast has published no BTC 15-minute market since the ` +
+  throw new JupiterMarketUnavailable(missingMarketStatus(opensAt), `Jupiter Forecast has published no BTC 15-minute market since the ` +
     `window that opened at ${clock(latest)} UTC on ${day(latest)} (checked at ${clock(checked)} UTC on ${day(checked)}).`,
   undefined, latest);
 }

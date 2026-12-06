@@ -7,6 +7,7 @@ import { join, resolve } from "node:path";
 import { expect, test as browserTest, type Locator, type Page } from "@playwright/test";
 import windows from "../../app/evidence/btc-windows.json" with { type: "json" };
 import december5 from "../../app/evidence/btc-windows-2026-12-05.json" with { type: "json" };
+import worldListing from "../fixtures/world-adversarial-listing.json" with { type: "json" };
 
 // Jupiter Forecast has published nothing for the requested window. The fixture's clock is one minute after that
 // window opened, on 2026-12-03, and its listing of the issuer's accounts carries the 11:30–11:45 UTC market of that
@@ -165,6 +166,31 @@ test("keeps the old sentence when the issuer's listings carry no valid market", 
   // The open listing, then the walk over eight slices of the compacted accounts, none of which lists anything here.
   expect((await readFile(listings, "utf8")).trim().split("\n")).toEqual(["676", ...Array<string>(8).fill("35")]);
 });
+
+for (const state of ["gap", "index-down", "rollover", "conflict"] as const) {
+  test(`checks the verified World listing at the live entry during a Jupiter ${state}`, async ({ request, pinnedServer }) => {
+    const { base, mode } = pinnedServer;
+    const { market, opensAt, creation } = worldListing;
+    await writeFile(mode, state === "index-down" || state === "conflict" ? `jupiter-gap-world-${state}` : "jupiter-gap-world");
+    await writeFile(`${mode}.clock`, String((opensAt + (state === "rollover" ? 899 : 60)) * 1_000));
+    const live = await request.get(`${base}/compare?live=1`, { maxRedirects: 0 });
+    const importPath = live.headers().location;
+    expect(new URL(importPath, base).searchParams.get("market")).toBe(polymarket(opensAt));
+    if (state === "rollover") await writeFile(`${mode}.clock`, String((opensAt + 901) * 1_000));
+    const response = await request.get(new URL(importPath, base).href, { maxRedirects: 0 });
+    if (state === "conflict") {
+      expect(response.status()).toBe(200);
+      expect(await response.text()).toContain("The Polymarket contract could not be matched by exact window");
+    } else {
+      expect(response.status()).toBe(307);
+      const world = new URL(response.headers().location, base);
+      expect(world.pathname).toBe("/compare/world");
+      expect(world.searchParams.get("world")).toBe(market);
+      expect(world.searchParams.get("opening")).toBe(creation.transaction.signatures[0]);
+      expect(world.searchParams.get("window")).toBe(String(opensAt));
+    }
+  });
+}
 
 for (const script of [true, false]) {
   test(`checks the current window after the clock rolls over${script ? "" : " without JavaScript"}`,
