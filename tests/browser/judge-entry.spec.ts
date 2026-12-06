@@ -82,8 +82,15 @@ test("opens live and verified BTC evidence directly from the landing with a keyb
     await expect(next).toBeFocused();
   }
   await openByKeyboard(page, live);
-  await expect(page).toHaveURL(/\/compare\?market=/);
-  expect(new URL(page.url()).searchParams.get("market")).toMatch(/^https:\/\/polymarket\.com\/event\/btc-updown-15m-\d+$/);
+  await expect(page).toHaveURL(/\/compare(?:\/world)?\?/);
+  const liveComparison = new URL(page.url());
+  if (liveComparison.pathname === "/compare/world") {
+    expect(liveComparison.searchParams.get("window")).toMatch(/^\d{10}$/);
+    expect(liveComparison.searchParams.get("condition")).toMatch(/^0x[0-9a-f]{64}$/);
+    await expect(page.getByRole("heading", { name: "World and Polymarket" })).toBeVisible();
+  } else {
+    expect(liveComparison.searchParams.get("market")).toMatch(/^https:\/\/polymarket\.com\/event\/btc-updown-15m-\d+$/);
+  }
 
   await page.goto("/");
   await openByKeyboard(page, sample);
