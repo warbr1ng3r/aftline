@@ -34,9 +34,15 @@ function isWorldSignature(value: unknown): value is Signature {
   }
 }
 
-export function worldComparisonPath(window: WorldWindow, condition: string, records?: { settlement: string; payout: string; report: string }) {
-  return `/compare/world?${new URLSearchParams({ world: window.market, opening: window.opening,
-    window: String(window.opensAt), condition, ...records })}`;
+// The records a card link pins. Each one is kept on its own, so that a link which pins one record stays the same card.
+export type WorldPinnedRecords = { settlement?: string; report?: string; payout?: string };
+
+export function worldComparisonPath(window: WorldWindow, condition: string, records?: WorldPinnedRecords) {
+  const params = new URLSearchParams({ world: window.market, opening: window.opening, window: String(window.opensAt), condition });
+  for (const name of ["settlement", "report", "payout"] as const) {
+    if (records?.[name]) params.set(name, records[name]);
+  }
+  return `/compare/world?${params}`;
 }
 
 export function parseWorldWindow(market: unknown, opening: unknown, start: unknown): WorldWindow {

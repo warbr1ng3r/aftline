@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
-import { parseWorldWindow, verifyWorldOpening, verifyWorldPayout } from "../lib/world-market";
+import { parseWorldWindow, verifyWorldOpening, verifyWorldPayout, worldComparisonPath, type WorldPinnedRecords } from "../lib/world-market";
 import fixture from "./fixtures/world-receipt.json" with { type: "json" };
 
 const market = "B9Ftaa5UHp1HA2kZoZegHR3FeAxmXdTTPRRZ89mwjSiV";
@@ -68,4 +68,16 @@ test("treats a transaction answered without its slot as incomplete, never as a r
   });
   await assert.rejects(verifyWorldOpening(window), { status: 503 });
   await assert.rejects(verifyWorldPayout(window, 477764963n, settlement), { status: 503 });
+});
+
+test("keeps each record a card link pins on its own", () => {
+  const condition = "0x01c1fe45a882c77c1588c1f13d50e8eb11000000000000000000000000000000";
+  const keys = (records?: WorldPinnedRecords) =>
+    [...new URL(worldComparisonPath(window, condition, records), "https://aftline.example").searchParams.keys()];
+  assert.deepEqual(keys(), ["world", "opening", "window", "condition"]);
+  assert.deepEqual(keys({ settlement }), ["world", "opening", "window", "condition", "settlement"]);
+  assert.deepEqual(keys({ payout: "0xpayout" }), ["world", "opening", "window", "condition", "payout"]);
+  assert.deepEqual(keys({ settlement, report: undefined }), ["world", "opening", "window", "condition", "settlement"]);
+  assert.deepEqual(keys({ settlement, report: "0xreport", payout: "0xpayout" }),
+    ["world", "opening", "window", "condition", "settlement", "report", "payout"]);
 });
