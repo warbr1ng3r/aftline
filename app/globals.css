@@ -139,6 +139,7 @@ input::placeholder { color: var(--muted); }
   border-radius: 12px;
   background: var(--surface);
 }
+.pitch-video { width: min(100%, calc(65svh * 1.6)); margin-inline: auto; }
 .walkthrough-proof + .walkthrough-proof { margin-top: 1rem; }
 .walkthrough-proof ol { padding-left: 1.45rem; line-height: 1.55; list-style: decimal; }
 .walkthrough-proof li + li { margin-top: .45rem; }

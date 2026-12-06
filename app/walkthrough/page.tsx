@@ -34,7 +34,7 @@ export default async function WalkthroughPage({ searchParams }: { searchParams: 
   const pitch = (await searchParams).v === "102-example";
   const media = pitch ? "/pitch-102" : "/walkthrough";
   const player = <video
-    className="walkthrough-video"
+    className={pitch ? "walkthrough-video pitch-video" : "walkthrough-video"}
     aria-label={pitch ? "Aftline $102 pitch" : "Aftline product walkthrough"}
     controls
     playsInline
