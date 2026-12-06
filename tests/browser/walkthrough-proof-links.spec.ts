@@ -5,6 +5,20 @@ test.use({ javaScriptEnabled: false, viewport: { width: 320, height: 800 } });
 
 const predictAction = "Replay the PREDICT pre-sign check";
 
+test("serves the $102 pitch and its captions without JavaScript", async ({ page }) => {
+  await page.goto("/walkthrough?v=102-example");
+  const video = page.getByLabel("Aftline $102 pitch", { exact: true });
+  await expect(video).toBeInViewport({ ratio: 1 });
+  await expect(video.locator("source")).toHaveAttribute("src", "/pitch-102.mp4");
+  await expect(video.locator("track[kind=captions][srclang=en]")).toHaveAttribute("src", "/pitch-102.en.vtt");
+  const clip = await page.request.head("/pitch-102.mp4");
+  expect(clip.ok()).toBe(true);
+  expect(clip.headers()["content-type"]).toMatch(/^video\/mp4/);
+  const captions = await page.request.get("/pitch-102.en.vtt");
+  expect(captions.ok()).toBe(true);
+  expect(await captions.text()).toContain("Jupiter DOWN. Polymarket UP.");
+});
+
 test("keeps live and saved proof on the first screen when the video is unavailable", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 568 });
   await page.route("**/walkthrough.mp4", route => route.fulfill({ status: 503 }));

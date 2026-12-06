@@ -64,6 +64,16 @@ a probe only).
 A single scene can be recorded again into the same directory with `--scene <id>`; `--scale <n>` overrides the device
 scale factor of the storyboard.
 
+## Record the $102 pitch
+
+After building the app, use an absolute output directory. The proof slide reads the saved comparison’s receipt JSON,
+so recording it requires access to the finalized Solana and Polygon records. The pitch plays at `/walkthrough?v=102-example`.
+
+    fnm exec --using 26.14.0 -- node scripts/walkthrough/narrate.mjs scripts/walkthrough/pitch-102.narration.json <out>/narration --max-seconds 45
+    fnm exec --using 26.14.0 -- node scripts/walkthrough/capture.mjs scripts/walkthrough/pitch-102.storyboard.json <out>/capture --timeline <out>/narration/timeline.json
+    fnm exec --using 26.14.0 -- node scripts/walkthrough/assemble.mjs <out>/capture <out>/narration <out>/pitch --name pitch-102
+    cp <out>/pitch/pitch-102.mp4 <out>/pitch/pitch-102.jpg <out>/pitch/pitch-102.en.vtt public/
+
 ## What is recorded
 
 | Scene | Page | Badge | Frames |

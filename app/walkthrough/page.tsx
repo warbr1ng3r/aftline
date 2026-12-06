@@ -30,13 +30,29 @@ const tradeSignature = "5j2yDSN99amTMZ83C5CtF1UsVRbsFUMhFFbXr4mavmooRwbMEQTYFTxW
 const payoutSignature = "Ws2TciA6YCyJPqG539tME2pJG4oaLxmdS7uHQp3akt4V3vUPm33k9mNVYSyvfzeWvTxFBcUZXBzzEgiFmarK1Lz";
 const explorer = (signature: string) => `https://explorer.solana.com/tx/${signature}?cluster=devnet`;
 
-export default function WalkthroughPage() {
+export default async function WalkthroughPage({ searchParams }: { searchParams: Promise<{ v?: string | string[] }> }) {
+  const pitch = (await searchParams).v === "102-example";
+  const media = pitch ? "/pitch-102" : "/walkthrough";
+  const player = <video
+    className="walkthrough-video"
+    aria-label={pitch ? "Aftline $102 pitch" : "Aftline product walkthrough"}
+    controls
+    playsInline
+    preload="metadata"
+    poster={`${media}.jpg`}
+  >
+    <source src={`${media}.mp4`} type="video/mp4" />
+    <track kind="captions" src={`${media}.en.vtt`} srcLang="en" label="English" default />
+    <a href={`${media}.mp4`}>{pitch ? "Open the pitch video" : "Open the walkthrough video"}</a>
+  </video>;
   return (
     <main className="shell receipt-shell">
       <div className="intro">
-        <h1>From live window to verified payout</h1>
-        <p>Follow a live BTC window through finalization or open a verified receipt where both opposing positions would pay $0.</p>
+        <h1>{pitch ? "The $102 hedge example" : "From live window to verified payout"}</h1>
+        <p>{pitch ? "See how two opposing BTC positions could both pay $0 and how Aftline verifies Jupiter on Solana."
+          : "Follow a live BTC window through finalization or open a verified receipt where both opposing positions would pay $0."}</p>
       </div>
+      {pitch && player}
       <div className="home-actions">
         <a className="primary action-link" href="/compare?live=1">Open live BTC window</a>
         <Link className="secondary action-link" href={`/compare?side=${forecastReference.polymarket.outcome}#opposing-positions`}>
@@ -45,18 +61,7 @@ export default function WalkthroughPage() {
         <Link className="secondary action-link" href={recordedWindow}>Open the recorded live window</Link>
         <Link className="secondary action-link" href="/try">Replay the PREDICT pre-sign check</Link>
       </div>
-      <video
-        className="walkthrough-video"
-        aria-label="Aftline product walkthrough"
-        controls
-        playsInline
-        preload="metadata"
-        poster="/walkthrough.jpg"
-      >
-        <source src="/walkthrough.mp4" type="video/mp4" />
-        <track kind="captions" src="/walkthrough.en.vtt" srcLang="en" label="English" default />
-        <a href="/walkthrough.mp4">Open the walkthrough video</a>
-      </video>
+      {!pitch && player}
       <div className="home-actions">
         <Link className="secondary action-link" href="/evidence">Open all 48 verified windows</Link>
       </div>

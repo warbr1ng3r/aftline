@@ -1,0 +1,25 @@
+WEBVTT
+
+00:00:00.280 --> 00:00:03.125
+Try Aftline’s $102 example.
+
+00:00:03.255 --> 00:00:05.257
+Jupiter DOWN. Polymarket UP.
+
+00:00:05.387 --> 00:00:07.655
+Both hypothetical positions pay $0.
+
+00:00:08.360 --> 00:00:12.850
+Aftline reads Jupiter’s finalized opening and closing transactions on Solana.
+
+00:00:12.980 --> 00:00:15.561
+Both instructions must belong to the same market.
+
+00:00:16.293 --> 00:00:19.274
+Aftline checks the Chainlink price at both boundaries.
+
+00:00:19.404 --> 00:00:24.856
+Here the price rose. The recalculated UP outcome matches Jupiter’s finalized payout ratio.
+
+00:00:25.560 --> 00:00:30.023
+Open the receipt to inspect the same Solana and Polygon records without a wallet.

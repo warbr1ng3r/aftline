@@ -1,0 +1,22 @@
+{
+  "id": "pitch-102",
+  "voice": "Samantha",
+  "scenes": [
+    { "id": "example", "sentences": [
+      { "caption": "Try Aftline’s $102 example.", "say": "Try Aftline's one hundred and two dollar example." },
+      "Jupiter DOWN. Polymarket UP.",
+      { "caption": "Both hypothetical positions pay $0.", "say": "Both hypothetical positions pay zero." }
+    ] },
+    { "id": "jupiter", "sentences": [
+      "Aftline reads Jupiter’s finalized opening and closing transactions on Solana.",
+      "Both instructions must belong to the same market."
+    ] },
+    { "id": "proof", "sentences": [
+      "Aftline checks the Chainlink price at both boundaries.",
+      "Here the price rose. The recalculated UP outcome matches Jupiter’s finalized payout ratio."
+    ] },
+    { "id": "receipt", "hold": 1.2, "sentences": [
+      "Open the receipt to inspect the same Solana and Polygon records without a wallet."
+    ] }
+  ]
+}

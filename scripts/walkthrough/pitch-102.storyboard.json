@@ -1,0 +1,46 @@
+{
+  "id": "pitch-102",
+  "mode": "healthy",
+  "fps": 30,
+  "width": 1440,
+  "height": 900,
+  "scale": 2,
+  "stills": [
+    { "scene": "example", "at": 0.6, "name": "poster" },
+    { "scene": "example", "at": 5.0, "name": "example-result" },
+    { "scene": "jupiter", "at": 3.0, "name": "jupiter" },
+    { "scene": "proof", "at": 3.0, "name": "proof" }
+  ],
+  "scenes": [
+    {
+      "id": "example",
+      "navigate": "/compare",
+      "setup": [ { "expect": { "text": "Payouts verified" } } ],
+      "steps": [
+        { "hold": true, "duration": 2.4 },
+        { "click": { "role": "link", "name": "Try $102 example", "exact": true } },
+        { "expect": { "selector": ".risk-verified" } },
+        { "scroll": { "selector": "#opposing-positions", "offset": -52 }, "duration": 0.3 },
+        { "hold": true, "fill": true }
+      ]
+    },
+    {
+      "id": "jupiter",
+      "navigate": "/compare?side=DOWN&amounts=example#jupiter-proof",
+      "setup": [ { "expect": { "text": "Payouts verified" } }, { "scroll": { "selector": "#jupiter-proof", "offset": -60 } } ],
+      "steps": [ { "hold": true, "fill": true } ]
+    },
+    {
+      "id": "proof",
+      "navigate": "/compare?side=DOWN",
+      "setup": [ { "expect": { "text": "Payouts verified" } } ],
+      "steps": [ { "slide": { "receipt": "page" }, "fill": true } ]
+    },
+    {
+      "id": "receipt",
+      "navigate": "/compare",
+      "setup": [ { "expect": { "text": "Payouts verified" } } ],
+      "steps": [ { "hold": true, "fill": true } ]
+    }
+  ]
+}
