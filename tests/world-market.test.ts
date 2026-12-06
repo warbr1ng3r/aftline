@@ -48,3 +48,14 @@ test("classifies a complete Solana outage as unavailable", async t => {
   await assert.rejects(verifyWorldPayout(window, 477764963n, settlement), { status: 503 });
   assert.deepEqual(new Set(reads), new Set(unavailable));
 });
+
+test("refuses a signature with a letter outside base 58 before asking any endpoint", async t => {
+  const reads = transactionProviders(t);
+  const outside = (text: string) => `0${text.slice(1)}`;
+  await assert.rejects(verifyWorldPayout(window, 477764963n, outside(settlement)),
+    { status: 422, message: "Enter a valid World settlement transaction signature." });
+  assert.throws(() => parseWorldWindow(market, outside(opening), "1796557500"),
+    { status: 422, message: "The World market link is incomplete." });
+  assert.throws(() => parseWorldWindow(market, `${settlement}1`, "1796557500"), { status: 422 });
+  assert.deepEqual(reads, []);
+});

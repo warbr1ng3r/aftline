@@ -1,6 +1,6 @@
 import {
   address, createSolanaRpc, getAddressDecoder, getBase58Decoder, getBase58Encoder,
-  isAddress, isSignature, signature, type Address, type Signature, type Base58EncodedBytes,
+  isAddress, isSignature, type Address, type Signature, type Base58EncodedBytes,
 } from "@solana/kit";
 import { fromRpc, readPolymarket, requireProof, solanaRpcs } from "./forecast-market";
 import { ReviewError } from "./review-error";
@@ -23,13 +23,24 @@ const memcmp = (offset: bigint, bytes: string) => ({ memcmp: { offset, bytes: by
 
 export type WorldWindow = { market: Address; opening: Signature; opensAt: number; closesAt: number };
 
+// The kit's `isSignature` throws on a letter outside base 58 instead of answering false; that library error would
+// reach the page as a temporary outage with a retry that can never succeed.
+function isWorldSignature(value: unknown): value is Signature {
+  if (typeof value !== "string") return false;
+  try {
+    return isSignature(value);
+  } catch {
+    return false;
+  }
+}
+
 export function worldComparisonPath(window: WorldWindow, condition: string, records?: { settlement: string; payout: string; report: string }) {
   return `/compare/world?${new URLSearchParams({ world: window.market, opening: window.opening,
     window: String(window.opensAt), condition, ...records })}`;
 }
 
 export function parseWorldWindow(market: unknown, opening: unknown, start: unknown): WorldWindow {
-  requireProof(typeof market === "string" && isAddress(market) && typeof opening === "string" && isSignature(opening) &&
+  requireProof(typeof market === "string" && isAddress(market) && isWorldSignature(opening) &&
     typeof start === "string" && /^\d{10}$/.test(start) && Number(start) % duration === 0, "The World market link is incomplete.");
   const opensAt = Number(start);
   return { market, opening, opensAt, closesAt: opensAt + duration };
@@ -149,8 +160,8 @@ export async function verifyWorldPayout(window: WorldWindow, openingSlot: bigint
   }
 
   if (pinned !== undefined) {
-    requireProof(isSignature(pinned), "Enter a valid World settlement transaction signature.");
-    return check(signature(pinned));
+    requireProof(isWorldSignature(pinned), "Enter a valid World settlement transaction signature.");
+    return check(pinned);
   }
   const rows = await history(window.market);
   const candidates = rows.filter(row => row.err === null && row.blockTime != null && row.blockTime >= BigInt(window.closesAt)).reverse();
