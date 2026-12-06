@@ -204,6 +204,7 @@ function Rules({ ruleSource }: { ruleSource: string }) {
 function shareUrl(link?: string, options: {
   reverse?: boolean;
   recheck?: boolean;
+  live?: boolean;
   jupiter?: string;
   polymarket?: string;
   receipt?: string;
@@ -213,6 +214,7 @@ function shareUrl(link?: string, options: {
   if (link) params.set("market", link);
   if (options.reverse) params.set("example", "reverse");
   if (options.recheck) params.set("recheck", "1");
+  if (options.live) params.set("live", "1");
   if (options.jupiter !== undefined) params.set("jupiter", options.jupiter);
   if (options.polymarket !== undefined) params.set("polymarket", options.polymarket);
   if (options.receipt) params.set("receipt", options.receipt);
@@ -264,8 +266,10 @@ export default async function ComparePage({ searchParams }: {
 }) {
   const query = await searchParams;
   const importStartedAt = Math.floor(Date.now() / 1_000);
-  if (query.live === "1") {
-    redirect(shareUrl(`https://polymarket.com/event/btc-updown-15m-${importStartedAt - importStartedAt % 900}`));
+  const live = query.live === "1";
+  if (live) {
+    const currentMarket = canonicalImportUrl({ opensAt: importStartedAt - importStartedAt % 900 });
+    if (query.market !== currentMarket) redirect(shareUrl(currentMarket, { live }));
   }
   const link = typeof query.market === "string" ? query.market.trim().slice(0, 360) : undefined;
   const reverse = query.market === undefined && query.example === "reverse";
@@ -295,9 +299,8 @@ export default async function ComparePage({ searchParams }: {
     if (sharedReceipt && !link) throw new ReviewError(400, "Shared receipt rejected. Its market link is missing.");
     const marketById = link === undefined ? undefined : await resolvePolymarketIdLink(link);
     const input = marketById ?? (link === undefined ? { market: reference.pair.jupiter.market } : parseForecastLink(link));
-    // The live entry can pick a window just before it closes. Keep that exact window eligible through the next slot.
     if ("opensAt" in input && !marketById && !recheck && !sharedReceipt && jupiter === undefined && polymarket === undefined &&
-      input.opensAt <= importStartedAt && importStartedAt < input.opensAt + 1_800) liveWindow = input.opensAt;
+      input.opensAt <= importStartedAt && importStartedAt < input.opensAt + 900) liveWindow = input.opensAt;
     importUrl = link === undefined ? undefined : canonicalImportUrl(input);
     journalEntry = journal.find(entry => (recheck || link === undefined || importStartedAt >= entry.opensAt + 900) &&
       ("market" in input ? entry.jupiter.market === input.market : entry.opensAt === input.opensAt));
@@ -354,6 +357,8 @@ export default async function ComparePage({ searchParams }: {
   }
   if (worldPath) redirect(worldPath);
   if (canonicalIdLink) redirect(shareUrl(canonicalIdLink, { recheck, jupiter, polymarket, receipt: sharedReceipt?.token, side }));
+  // Once matched, keep this window's address through payout refreshes, even after the clock rolls over.
+  if (pair && live) redirect(shareUrl(importUrl, { recheck, jupiter, polymarket, receipt: sharedReceipt?.token, side }));
   const scope = pair;
   const testing = query.jupiter !== undefined || query.polymarket !== undefined;
   const knownPayout = sharedReceipt?.payout ?? (link === undefined ? reference.polygonPayout : journalEntry?.polymarket.settlementTransaction);
@@ -396,7 +401,7 @@ export default async function ComparePage({ searchParams }: {
   const recheckLink = shareUrl(link, { reverse, recheck: true });
   const retryReceipt = testing || !(sol.rejected || poly.rejected) ? sharedReceipt?.token : undefined;
   const retryLink = shareUrl(link, { reverse, recheck, receipt: retryReceipt });
-  const retryImportLink = shareUrl(link, { reverse, recheck, jupiter, polymarket, receipt: sharedReceipt?.token });
+  const retryImportLink = shareUrl(link, { reverse, recheck, live, jupiter, polymarket, receipt: sharedReceipt?.token });
   const retryImportAction = side ? retryImportLink.replace("/compare", "/compare/refresh") : retryImportLink;
   const windowRefreshLink = closed ? retryLink : retryImportLink;
   const waiting = !outcomes && (!closed || !testing) && !rule.conflict && !sol.rejected && !poly.rejected;

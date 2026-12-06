@@ -167,16 +167,15 @@ test("keeps the old sentence when the issuer's listings carry no valid market", 
   expect((await readFile(listings, "utf8")).trim().split("\n")).toEqual(["676", ...Array<string>(8).fill("35")]);
 });
 
-for (const state of ["gap", "index-down", "rollover", "conflict"] as const) {
+for (const state of ["gap", "index-down", "conflict"] as const) {
   test(`checks the verified World listing at the live entry during a Jupiter ${state}`, async ({ request, pinnedServer }) => {
     const { base, mode } = pinnedServer;
     const { market, opensAt, creation } = worldListing;
-    await writeFile(mode, state === "index-down" || state === "conflict" ? `jupiter-gap-world-${state}` : "jupiter-gap-world");
-    await writeFile(`${mode}.clock`, String((opensAt + (state === "rollover" ? 899 : 60)) * 1_000));
+    await writeFile(mode, state === "gap" ? "jupiter-gap-world" : `jupiter-gap-world-${state}`);
+    await writeFile(`${mode}.clock`, String((opensAt + 60) * 1_000));
     const live = await request.get(`${base}/compare?live=1`, { maxRedirects: 0 });
     const importPath = live.headers().location;
     expect(new URL(importPath, base).searchParams.get("market")).toBe(polymarket(opensAt));
-    if (state === "rollover") await writeFile(`${mode}.clock`, String((opensAt + 901) * 1_000));
     const response = await request.get(new URL(importPath, base).href, { maxRedirects: 0 });
     if (state === "conflict") {
       expect(response.status()).toBe(200);
@@ -192,6 +191,32 @@ for (const state of ["gap", "index-down", "rollover", "conflict"] as const) {
   });
 }
 
+test("advances a delayed live redirect to the new window and keeps a pasted link on the old window", async ({ request, pinnedServer }) => {
+  const { base, mode } = pinnedServer;
+  const { opensAt, market } = worldListing;
+  await writeFile(mode, "jupiter-gap-world");
+  await writeFile(`${mode}.clock`, String((opensAt - 1) * 1_000));
+  const selected = await request.get(`${base}/compare?live=1`, { maxRedirects: 0 });
+  const old = new URL(selected.headers().location, base);
+  expect(old.searchParams.get("market")).toBe(polymarket(opensAt - 900));
+  await writeFile(`${mode}.clock`, String((opensAt + 1) * 1_000));
+
+  const rolled = await request.get(old.href, { maxRedirects: 0 });
+  expect(rolled.status()).toBe(307);
+  const current = new URL(rolled.headers().location, base);
+  expect(current.searchParams.get("market")).toBe(polymarket(opensAt));
+  const matched = await request.get(current.href, { maxRedirects: 0 });
+  expect(matched.status()).toBe(307);
+  const world = new URL(matched.headers().location, base);
+  expect(world.searchParams.get("world")).toBe(market);
+  expect(world.searchParams.get("window")).toBe(String(opensAt));
+
+  old.searchParams.delete("live");
+  const pasted = await request.get(old.href, { maxRedirects: 0 });
+  expect(pasted.status()).toBe(200);
+  expect(await pasted.text()).toContain("Jupiter Forecast has no finalized BTC 15-minute market for this window yet.");
+});
+
 for (const script of [true, false]) {
   test(`checks the current window after the clock rolls over${script ? "" : " without JavaScript"}`,
     async ({ browser, pinnedServer }) => {
@@ -200,12 +225,12 @@ for (const script of [true, false]) {
       try {
         const page = await context.newPage();
         await page.goto(`${base}/compare?live=1`);
-        await expect(page).toHaveURL(new URL(`/compare?${new URLSearchParams({ market: polymarket(requested) })}`, base).href);
+        await expect(page).toHaveURL(new URL(`/compare?${new URLSearchParams({ market: polymarket(requested), live: "1" })}`, base).href);
         const check = page.getByRole("link", { name: "Check for a new market" });
         await expect(check).toBeVisible();
         await writeFile(`${mode}.clock`, String((requested + 960) * 1_000));
         await check.click();
-        await expect(page).toHaveURL(new URL(`/compare?${new URLSearchParams({ market: polymarket(requested + 900) })}`, base).href);
+        await expect(page).toHaveURL(new URL(`/compare?${new URLSearchParams({ market: polymarket(requested + 900), live: "1" })}`, base).href);
         const alert = page.getByRole("region", { name: "Import a market pair" }).getByRole("alert");
         await expect(alert).toContainText("checked at 12:16 UTC on December 3");
       } finally {

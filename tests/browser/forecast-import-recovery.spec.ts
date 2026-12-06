@@ -581,7 +581,7 @@ test("imports the same live pair once the catalog publishes while its tab is hid
     await expect(match).toContainText("Live window");
     await expect(page.getByRole("region", { name: "Jupiter Forecast" }).getByRole("link", { name: /Open market/ })).toHaveAttribute("href", jupiter);
     await expect(page.getByRole("region", { name: "Polymarket" }).getByRole("link", { name: /Open market/ })).toHaveAttribute("href", market);
-    expect(page.url()).toBe(initialUrl);
+    await expect(page).toHaveURL(`${base}/compare?${new URLSearchParams({ market })}`);
   } finally {
     resume.resolve();
   }
