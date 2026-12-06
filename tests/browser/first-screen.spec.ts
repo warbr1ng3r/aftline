@@ -80,7 +80,7 @@ const importMarket = `https://polymarket.com/event/${capture.receipt.polymarket.
 const pinnedLink = (query: Record<string, string> = {}) =>
   `/compare?${new URLSearchParams({ market: pinnedMarket, receipt: pinnedReceipt, ...query })}`;
 const hypothetical = "Hypothetical positions: nothing is traded and no wallet is connected.";
-const check = "Both venue payouts were recalculated from the opening and closing prices in finalized Solana and Polygon records and match what each venue paid out.";
+const check = "Both venue payouts were recalculated from the opening and closing prices in finalized Solana and Polygon records and match each venue’s recorded payout ratio.";
 const reference = windows.find(window => window.opensAt === 1796314500)!;
 const referenceLink = `/compare?${new URLSearchParams({
   market: `https://jup.ag/prediction/BISON-${reference.jupiter.market}`,

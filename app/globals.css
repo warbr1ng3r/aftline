@@ -372,6 +372,18 @@ legend { font-size: .875rem; font-weight: 650; margin-bottom: .45rem; }
 .position-check strong { color: var(--text); }
 .position-check .facts > div { grid-template-columns: minmax(min-content, 1fr) minmax(0, 1fr); }
 .position-check .position-result strong { color: var(--accent); }
+.position-risk { margin-top: 1rem; padding-top: .8rem; border-top: 1px solid var(--border); }
+.position-risk h3 { margin: 0; font-size: .9375rem; }
+.position-risk .text-button { min-height: 2.5rem; }
+.risk-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.5rem), 1fr)); gap: .55rem; }
+.risk-fields label { display: grid; gap: .3rem; min-width: 0; color: var(--muted); font-size: .875rem; }
+.risk-fields input { width: 100%; min-width: 0; min-height: 2.5rem; padding: .5rem; font-size: 1rem; }
+.risk-scenarios { width: 100%; margin-top: .7rem; border-collapse: collapse; font-size: .875rem; font-variant-numeric: tabular-nums; }
+.risk-scenarios th, .risk-scenarios td { border-top: 1px solid var(--border); padding: .45rem .22rem; overflow-wrap: anywhere; text-align: right; }
+.risk-scenarios th:first-child { text-align: left; }
+.risk-scenarios thead { color: var(--muted); }
+.risk-verified { color: var(--accent); background: var(--success-bg); }
+.risk-proof { display: block; font-weight: 500; }
 .combined-amount { display: block; margin-top: .55rem; color: var(--purple); font-variant-numeric: tabular-nums; font-size: clamp(1.48rem, 3vw, 2.3rem); line-height: 1.2; }
 .venue-grid { gap: .7rem; margin: .7rem 0; }
 .venue-chain { font-size: .75rem; letter-spacing: .075em; font-weight: 700; }

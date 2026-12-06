@@ -72,6 +72,10 @@ test("holds one refresh during a slow settlement read and recovers with position
     const position = page.getByRole("button", { name: "Jupiter UP", exact: true });
     await position.click();
     await expect(position).toHaveAttribute("aria-pressed", "true");
+    const risk = page.getByRole("region", { name: "Position risk" });
+    await risk.getByRole("button", { name: "Try example amounts" }).click();
+    const observed = risk.getByRole("row").filter({ hasText: "Verified outcome" });
+    await expect(observed).toHaveCount(0);
 
     await page.clock.runFor(12_000);
     await expect.poll(() => refreshes).toBe(1);
@@ -85,6 +89,7 @@ test("holds one refresh during a slow settlement read and recovers with position
     expect(await liveRegion.textContent()).toBe("Payouts verified");
     await expect(page.getByText("Matches the payout recorded on-chain")).toHaveCount(2);
     await expect(position).toHaveAttribute("aria-pressed", "true");
+    await expect(observed.getByRole("cell")).toHaveText(["$200.00", "+$98.00"]);
   } finally {
     slowRead.resolve();
   }

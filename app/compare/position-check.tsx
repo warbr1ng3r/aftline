@@ -3,6 +3,7 @@
 import { useSearchParams } from "next/navigation";
 import { type ComponentProps, useEffect, useRef, useState } from "react";
 import { CopyLink } from "../receipts/_components/copy-link";
+import { PositionRisk } from "./position-risk";
 
 type Side = "UP" | "DOWN";
 export type PositionProof = Side | "pending" | "unavailable" | "rejected";
@@ -112,7 +113,10 @@ export function PositionCheck({ market, proofs, sharedSide, comparisonPath, rech
   }
 
   const polymarket = jupiter === "UP" ? "DOWN" : "UP";
-  const wins = Number(jupiterProof === jupiter) + Number(polymarketProof === polymarket);
+  const jupiterPays = Number(jupiterProof === jupiter);
+  const polymarketPays = Number(polymarketProof === polymarket);
+  const wins = jupiterPays + polymarketPays;
+  const verifiedScenario = bothVerified ? jupiterPays + 2 * polymarketPays : undefined;
   const sharePath = comparisonPath && `${comparisonPath}${comparisonPath.includes("?") ? "&" : "?"}side=${jupiter}#${positionAnchor}`;
   const [comparisonRoute, comparisonQuery] = comparisonPath?.split("?") ?? [];
   const nativeAction = comparisonRoute && `${comparisonRoute}#${positionAnchor}`;
@@ -150,6 +154,7 @@ export function PositionCheck({ market, proofs, sharedSide, comparisonPath, rech
       {bothVerified && <p className="position-result"><strong>{wins} of your 2 positions pay out</strong> in the verified result.</p>}
     </div>
     {!proofs && <p><a className="text-button" href="#rule-comparison">See settlement rules ↑</a></p>}
+    {ready && <PositionRisk market={market} verified={verifiedScenario} />}
     {sharePath && (ready || sharedSide) && <div className="receipt-share">
       <CopyLink path={sharePath} subject={recheckSharedPositions ? "recheck" : "comparison"} nativeFallback={Boolean(sharedSide)} />
     </div>}

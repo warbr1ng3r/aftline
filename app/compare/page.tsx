@@ -425,7 +425,7 @@ export default async function ComparePage({ searchParams }: {
     {/* What "verified" checked, named in the first words; a narrow screen drops the detail in between. */}
     <p className="strip-note forecast-note" data-testid="verified-gloss">{!different && "The outcomes agree in this window. The price inputs differ. "}
       Both <span className="verdict-detail">venue </span>payouts were recalculated from <span className="verdict-detail">the opening and closing prices in </span>finalized Solana and Polygon records
-      <span className="verdict-detail"> and match what each venue paid out</span>.</p>
+      <span className="verdict-detail"> and match each venue’s recorded payout ratio</span>.</p>
   </div> : mode === "Awaiting proof" || mode === "Proof rejected" ? <div className="strip-verdict">
     <p className="strip-note forecast-note" data-testid="status-gloss">{mode === "Proof rejected"
       ? "The pair is not verified: a transaction failed its check. The reason is on the venue card below."
