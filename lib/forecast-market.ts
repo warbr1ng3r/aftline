@@ -604,7 +604,7 @@ async function fetchPolymarketListing(opensAt: number): Promise<PolymarketCatalo
   return { listing: await readPolymarketListing(response) };
 }
 
-async function readPolymarket(opensAt: number, compacted?: true) {
+export async function readPolymarket(opensAt: number, compacted?: true) {
   let pending = pendingPolymarketListings.get(opensAt);
   if (!pending) {
     pending = fetchPolymarketListing(opensAt).finally(() => pendingPolymarketListings.delete(opensAt));

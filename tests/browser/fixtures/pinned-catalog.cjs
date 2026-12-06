@@ -147,6 +147,7 @@ function jupiterGapReply(mode, url, options) {
     return undefined;
   }
   const { id, params } = request;
+  if (params[0] === "prediCtPZCttYMvm2W3PtxmMxLmT1dtN7riU6Cxh6tM") return Response.json({ jsonrpc: "2.0", id, result: [] });
   const filters = params[1].filters;
   if (filters.some(filter => filter.memcmp?.offset === 9)) return Response.json({ jsonrpc: "2.0", id, result: [] });
   if (params[1].dataSlice.offset !== 8) return undefined;

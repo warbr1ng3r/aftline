@@ -45,7 +45,7 @@ function syncProofPosition(form: HTMLFormElement | null) {
 export function PositionProofForm({ children, refreshHref, ...props }: ComponentProps<"form"> & { refreshHref?: string }) {
   const side = positionSide(useSearchParams());
   const [pathname, query] = refreshHref?.split("?") ?? [];
-  const action = pathname && side ? "/compare/refresh" : pathname || props.action;
+  const action = pathname === "/compare" && side ? "/compare/refresh" : pathname || props.action;
   return <form {...props} action={action} ref={syncProofPosition}>
     {[...new URLSearchParams(query)].map(([name, value]) => <input key={name} type="hidden" name={name} value={value} />)}
     {side && <input type="hidden" name="side" value={side} />}
@@ -58,12 +58,13 @@ export function PositionProofLink({ href, ...props }: ComponentProps<"a"> & { hr
   return <a {...props} href={side ? `${href}${href.includes("?") ? "&" : "?"}side=${side}` : href} />;
 }
 
-export function PositionCheck({ market, proofs, sharedSide, comparisonPath, recheckSharedPositions }: {
+export function PositionCheck({ market, proofs, sharedSide, comparisonPath, recheckSharedPositions, venue = "Jupiter Forecast" }: {
   market: string;
   proofs?: { jupiter: PositionProof; polymarket: PositionProof };
   sharedSide?: Side;
   comparisonPath?: string;
   recheckSharedPositions?: boolean;
+  venue?: "Jupiter Forecast" | "World";
 }) {
   const storageKey = `aftline:forecast-side:${market}`;
   const jupiterProof = proofs?.jupiter;
@@ -71,7 +72,8 @@ export function PositionCheck({ market, proofs, sharedSide, comparisonPath, rech
   const jupiterVerified = isSide(jupiterProof);
   const polymarketVerified = isSide(polymarketProof);
   const bothVerified = jupiterVerified && polymarketVerified;
-  const verifiedVenue = jupiterVerified ? "Jupiter Forecast" : "Polymarket";
+  const primary = venue === "World" ? "World" : "Jupiter";
+  const verifiedVenue = jupiterVerified ? venue : "Polymarket";
   const defaultSide = bothVerified && jupiterProof !== polymarketProof ? polymarketProof : "DOWN";
   const [jupiter, setJupiter] = useState<Side>(sharedSide ?? defaultSide);
   const [expanded, setExpanded] = useState(Boolean(sharedSide) || !bothVerified);
@@ -126,7 +128,7 @@ export function PositionCheck({ market, proofs, sharedSide, comparisonPath, rech
     <summary id={positionAnchor}>Check opposing positions</summary>
     <form action={nativeAction} method="get">
       {[...new URLSearchParams(comparisonQuery)].map(([name, value]) => <input key={name} type="hidden" name={name} value={value} />)}
-      <div className="choices" role="group" aria-label="Select your Jupiter Forecast side">
+      <div className="choices" role="group" aria-label={`Select your ${venue} side`}>
         {(["UP", "DOWN"] as const).map(side => <button key={side}
           type="submit" name="side" value={side} className={side === jupiter ? "choice selected" : "choice"}
           disabled={!ready && !nativeAction} aria-pressed={side === jupiter} onClick={event => {
@@ -134,27 +136,27 @@ export function PositionCheck({ market, proofs, sharedSide, comparisonPath, rech
             event.preventDefault();
             choose(side);
           }}>
-          Jupiter {side}
+          {primary} {side}
         </button>)}
       </div>
     </form>
     <div aria-live="polite">
       <p>The hypothetical Polymarket position is <strong>{polymarket}</strong>.</p>
-      <p>Both pay zero if Jupiter settles <strong>{polymarket}</strong> and Polymarket settles <strong>{jupiter}</strong>.</p>
+      <p>Both pay zero if {primary} settles <strong>{polymarket}</strong> and Polymarket settles <strong>{jupiter}</strong>.</p>
       {jupiterVerified !== polymarketVerified && <p>
-        <a className="text-button" href={jupiterVerified ? "#jupiter-proof" : "#polymarket-proof"}
+        <a className="text-button" href={jupiterVerified ? `#${primary.toLowerCase()}-proof` : "#polymarket-proof"}
           aria-label={`${verifiedVenue} settlement verified. View on-chain evidence`}>
           {verifiedVenue} settlement verified. <span aria-hidden="true">↓</span>
         </a>
       </p>}
       {proofs && <dl className="facts" aria-label="Hypothetical position payouts">
-        <div><dt>Your Jupiter Forecast {jupiter}</dt><dd>{payoutLabel(proofs.jupiter, jupiter)}</dd></div>
+        <div><dt>Your {venue} {jupiter}</dt><dd>{payoutLabel(proofs.jupiter, jupiter)}</dd></div>
         <div><dt>Your Polymarket {polymarket}</dt><dd>{payoutLabel(proofs.polymarket, polymarket)}</dd></div>
       </dl>}
       {bothVerified && <p className="position-result"><strong>{wins} of your 2 positions pay out</strong> in the verified result.</p>}
     </div>
     {!proofs && <p><a className="text-button" href="#rule-comparison">See settlement rules ↑</a></p>}
-    {ready && <PositionRisk market={market} verified={verifiedScenario} />}
+    {ready && <PositionRisk market={market} primary={primary} verified={verifiedScenario} />}
     {sharePath && (ready || sharedSide) && <div className="receipt-share">
       <CopyLink path={sharePath} subject={recheckSharedPositions ? "recheck" : "comparison"} nativeFallback={Boolean(sharedSide)} />
     </div>}

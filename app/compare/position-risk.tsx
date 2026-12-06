@@ -3,12 +3,12 @@
 import { useEffect, useState } from "react";
 import { positionDollars, positionRisk, type PositionAmounts } from "@/lib/position-risk";
 
-const fields = ["Jupiter shares", "Jupiter cost (USD)", "Polymarket shares", "Polymarket cost (USD)"];
-const outcomes = ["Neither pays", "Jupiter only", "Polymarket only", "Both pay"];
 const example: PositionAmounts = ["100", "55", "100", "47"];
 
-export function PositionRisk({ market, verified }: { market: string; verified?: number }) {
+export function PositionRisk({ market, primary, verified }: { market: string; primary: "Jupiter" | "World"; verified?: number }) {
   const key = `aftline:position-risk:${market}`;
+  const fields = [`${primary} shares`, `${primary} cost (USD)`, "Polymarket shares", "Polymarket cost (USD)"];
+  const outcomes = ["Neither pays", `${primary} only`, "Polymarket only", "Both pay"];
   const [amounts, setAmounts] = useState<PositionAmounts>(["", "", "", ""]);
   useEffect(() => {
     try {

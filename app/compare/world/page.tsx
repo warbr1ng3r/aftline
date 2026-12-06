@@ -1,0 +1,127 @@
+import type { Metadata } from "next";
+import { requireProof } from "@/lib/forecast-market";
+import { replayPolymarket, verifyPolymarketWindow } from "@/lib/forecast-receipt";
+import { ReviewError } from "@/lib/review-error";
+import { parseWorldWindow, verifyWorldOpening, verifyWorldPayout, worldComparisonPath } from "@/lib/world-market";
+import { CopyLink } from "../../receipts/_components/copy-link";
+import { PositionCheck, type PositionProof } from "../position-check";
+import { WindowClock } from "../window-clock";
+
+export const metadata: Metadata = {
+  title: "World and Polymarket BTC settlements · Aftline",
+  description: "Compare the same BTC window on World and Polymarket and verify the payout ratios from Solana and Polygon.",
+};
+
+async function check<T>(read: () => Promise<T>) {
+  try {
+    return { value: await read() };
+  } catch (error) {
+    return { error: error instanceof ReviewError ? error : new ReviewError(503, "The chain records are temporarily unavailable.") };
+  }
+}
+
+function proof(outcome: "UP" | "DOWN" | undefined, error?: ReviewError): PositionProof {
+  return outcome ?? (error ? error.status < 500 ? "rejected" : "unavailable" : "pending");
+}
+
+function EvidenceStatus({ error, closed }: { error?: ReviewError; closed: boolean }) {
+  return error ? <p className="notice subtle" role="alert">{error.message}</p> : <p className="forecast-note">
+    {closed ? "Waiting for a finalized payout transaction." : "Payout verification begins after the window closes."}
+  </p>;
+}
+
+const explorer = "https://explorer.solana.com/tx/";
+const time = (seconds: number) => new Date(seconds * 1_000).toISOString().slice(11, 16);
+const ratio = (bps: number) => `${(bps / 100).toLocaleString("en-US", { maximumFractionDigits: 2 })}%`;
+
+export default async function WorldCompare({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  const query = await searchParams;
+  const header = <header className="terminal-intro compare-intro">
+    <div><p className="eyebrow">MARKET COMPARISON</p><h1>World and Polymarket</h1>
+      <p className="forecast-note">Hypothetical positions. Compare payouts without a wallet.</p></div>
+    <a className="secondary action-link" href="/compare?live=1">Open current BTC window ↗</a>
+  </header>;
+  const input = await check(async () => {
+    const window = parseWorldWindow(query.world, query.opening, query.window);
+    const condition = query.condition;
+    requireProof(typeof condition === "string" && /^0x[0-9a-f]{64}$/.test(condition), "The Polymarket condition is invalid.");
+    for (const key of ["settlement", "payout", "report"] as const) {
+      requireProof(query[key] === undefined || typeof query[key] === "string", "Use one proof transaction per field.");
+    }
+    return { window, condition, identity: await verifyWorldOpening(window) };
+  });
+  if (!input.value) return <main className="shell terminal compare-shell">{header}
+    <p className="notice error" role="alert">{input.error?.message}</p>
+    <a href="/compare">Open the saved Jupiter comparison ↗</a>
+  </main>;
+  const { window, condition, identity } = input.value;
+  const now = Math.floor(Date.now() / 1_000);
+  const closed = now >= window.closesAt;
+  const pair = { opensAt: window.opensAt, closesAt: window.closesAt,
+    polymarket: { condition, slug: `btc-updown-15m-${window.opensAt}` } };
+  const [world, polygon] = await Promise.all([
+    check(() => closed ? verifyWorldPayout(window, identity.slot, query.settlement as string | undefined) : Promise.resolve(null)),
+    check(async () => {
+      const evidence = closed ? await replayPolymarket(pair, query.payout as string | undefined, query.report as string | undefined) : null;
+      if (!evidence) await verifyPolymarketWindow(pair);
+      return evidence;
+    }),
+  ]);
+  const verified = Boolean(world.value && polygon.value);
+  const rejected = Boolean((world.error?.status ?? 503) < 500 || (polygon.error?.status ?? 503) < 500);
+  const partial = world.value != null && world.value.outcome === undefined;
+  const mode = verified ? "Payouts verified" : rejected ? "Proof rejected" : closed ? "Awaiting proof"
+    : polygon.error ? "Checking the pair" : now < window.opensAt ? "Scheduled" : "Live window";
+  const path = worldComparisonPath(window, condition, world.value && polygon.value ? {
+    settlement: world.value.signature, report: polygon.value.records[0].url.split("/").at(-1)!,
+    payout: polygon.value.records[1].url.split("/").at(-1)!,
+  } : undefined);
+  const side = query.side === "UP" || query.side === "DOWN" ? query.side : undefined;
+
+  return <main className="shell terminal compare-shell">{header}
+    <section className="panel market-strip" aria-label="Matched UTC window">
+      <div className="market-identity"><span className="btc-mark" aria-hidden="true">₿</span><div><h2>BTC / USD</h2><span>Up or Down · 15 minutes</span></div></div>
+      <div className="strip-data"><span>Window · UTC</span><strong data-testid="window-time">{new Date(window.opensAt * 1_000).toISOString().slice(0, 10)} · {time(window.opensAt)}–{time(window.closesAt)}</strong></div>
+      <div className="strip-data"><span>Settlement status</span><strong role="status" className={verified || mode === "Live window" ? "live-status" : "pending-status"}>{mode}</strong></div>
+      {world.value && polygon.value && <div className="strip-verdict">
+        <p className="outcome-sentence">World settled {world.value.outcome ?? "with a split payout"} and Polymarket settled {polygon.value.outcome}.</p>
+        <p className="forecast-note">The payout ratios were checked against finalized Solana and Polygon transactions.</p>
+      </div>}
+      <div className="strip-tools"><WindowClock opensAt={window.opensAt} closesAt={window.closesAt} serverTime={now}
+        waiting={!verified && !rejected} retryAfter={Math.max(world.error?.retryAfter ?? 0, polygon.error?.retryAfter ?? 0)}
+        ruleRetryAfter={!closed && polygon.error ? 30 : undefined} manualRetryHref={!verified && !rejected ? path : undefined} />
+        <CopyLink path={path} subject={verified ? "receipt" : "market"} nativeFallback />
+      </div>
+    </section>
+    <div className="terminal-rules">
+      <section className="panel rule-panel" aria-labelledby="rule-comparison">
+        <h2 id="rule-comparison">Settlement rules</h2>
+        <p className="rule-note">World’s BTC contract pays Up if the price closes at or above its opening price. Aftline checks the payout ratio signed by World’s resolver on Solana.</p>
+        <p className="rule-note">Polymarket compares Chainlink’s trailing 60-second BTC/USD average at both boundaries. Aftline checks the price report and payout on Polygon.</p>
+      </section>
+      {!partial && (closed || !polygon.error) && <section className="panel implication">
+        <h2>Position comparison</h2>
+        <PositionCheck market={window.market} venue="World" sharedSide={side} comparisonPath={path}
+          proofs={closed ? { jupiter: proof(world.value?.outcome, world.error), polymarket: proof(polygon.value?.outcome, polygon.error) } : undefined} />
+      </section>}
+    </div>
+    <div className="review-grid venue-grid">
+      <section id="world-proof" className="panel forecast-venue" aria-label="World">
+        <span className="venue-chain">SOLANA MAINNET</span><h2>World</h2>
+        {world.value ? <p className="proof-confirmed">Recorded payout ratios · Up {ratio(world.value.upBps)} · Down {ratio(10_000 - world.value.upBps)}</p>
+          : <EvidenceStatus error={world.error} closed={closed} />}
+        <ul className="forecast-records"><li><a href={explorer + window.opening} target="_blank" rel="noreferrer">Market creation transaction ↗</a></li>
+          {world.value && <li><a href={explorer + world.value.signature} target="_blank" rel="noreferrer">World settlement transaction ↗</a></li>}
+        </ul>
+      </section>
+      <section id="polymarket-proof" className="panel forecast-venue" aria-label="Polymarket">
+        <span className="venue-chain">POLYGON MAINNET</span><h2>Polymarket</h2>
+        {polygon.value ? <><p className="proof-confirmed">Recorded payout ratios · {polygon.value.outcome} 100%</p>
+          <ul className="forecast-records">{polygon.value.records.map(record => <li key={record.url}><a href={record.url} target="_blank" rel="noreferrer">{record.label} ↗</a></li>)}</ul></>
+          : <EvidenceStatus error={polygon.error} closed={closed} />}
+        <a className="venue-link" href={`https://polymarket.com/event/${pair.polymarket.slug}`} target="_blank" rel="noreferrer">Open Polymarket ↗</a>
+      </section>
+    </div>
+    <p className="reference-note"><a href="/compare">Open the saved Jupiter comparison ↗</a></p>
+  </main>;
+}

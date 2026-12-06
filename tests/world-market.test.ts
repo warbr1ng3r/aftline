@@ -1,0 +1,50 @@
+import assert from "node:assert/strict";
+import { test, type TestContext } from "node:test";
+import { parseWorldWindow, verifyWorldOpening, verifyWorldPayout } from "../lib/world-market";
+import fixture from "./fixtures/world-receipt.json" with { type: "json" };
+
+const market = "B9Ftaa5UHp1HA2kZoZegHR3FeAxmXdTTPRRZ89mwjSiV";
+const opening = fixture.opening.transaction.signatures[0];
+const settlement = fixture.payout.transaction.signatures[0];
+const foreign = fixture.foreign.transaction.signatures[0];
+const window = parseWorldWindow(market, opening, "1796557500");
+const recorded = new Map(Object.values(fixture).map(tx => [tx.transaction.signatures[0], tx]));
+
+function transactionProviders(t: TestContext, unavailable: string[] = []) {
+  const reads: string[] = [];
+  t.mock.method(globalThis, "fetch", async (input: unknown, options?: RequestInit) => {
+    const host = new URL(String(input)).hostname;
+    const { id, method, params } = JSON.parse(String(options?.body));
+    assert.equal(method, "getTransaction");
+    assert.equal(params[1].commitment ?? "finalized", "finalized");
+    reads.push(host);
+    if (unavailable.includes(host)) return new Response(null, { status: 503 });
+    return Response.json({ jsonrpc: "2.0", id, result: recorded.get(params[0]) ?? null });
+  });
+  return reads;
+}
+
+test("verifies a finalized World birth and payout for the exact BTC window", async t => {
+  transactionProviders(t);
+  const identity = await verifyWorldOpening(window);
+  assert.equal(identity.slot, 477764963n);
+  assert.deepEqual(await verifyWorldPayout(window, identity.slot, settlement), { signature: settlement, outcome: "DOWN", upBps: 0 });
+  await assert.rejects(verifyWorldOpening({ ...window, opensAt: window.opensAt + 900, closesAt: window.closesAt + 900 }),
+    /does not match this BTC window/);
+  await assert.rejects(verifyWorldPayout(window, identity.slot, foreign), /not the finalized settlement for this World market/);
+});
+
+test("reads both World records from the reserve when the primary Solana RPC fails", async t => {
+  const reads = transactionProviders(t, ["api.mainnet-beta.solana.com"]);
+  const identity = await verifyWorldOpening(window);
+  assert.equal((await verifyWorldPayout(window, identity.slot, settlement))?.outcome, "DOWN");
+  assert.deepEqual(reads, ["api.mainnet-beta.solana.com", "solana-rpc.publicnode.com", "api.mainnet-beta.solana.com", "solana-rpc.publicnode.com"]);
+});
+
+test("classifies a complete Solana outage as unavailable", async t => {
+  const unavailable = ["api.mainnet-beta.solana.com", "api.mainnet.solana.com", "solana-rpc.publicnode.com"];
+  const reads = transactionProviders(t, unavailable);
+  await assert.rejects(verifyWorldOpening(window), { status: 503 });
+  await assert.rejects(verifyWorldPayout(window, 477764963n, settlement), { status: 503 });
+  assert.deepEqual(new Set(reads), new Set(unavailable));
+});

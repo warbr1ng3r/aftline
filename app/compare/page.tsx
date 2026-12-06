@@ -9,6 +9,7 @@ import { forecastReference, reverseForecastReference } from "@/lib/forecast-refe
 import { readSharedReceipt } from "@/lib/forecast-share";
 import { retryMessage } from "@/lib/retry-after";
 import { ReviewError } from "@/lib/review-error";
+import { discoverWorldPair, worldComparisonPath } from "@/lib/world-market";
 import december3 from "../evidence/btc-windows.json";
 import december5 from "../evidence/btc-windows-2026-12-05.json";
 import { journalReceiptHref, journalReceiptToken } from "../evidence/journal-receipt";
@@ -286,12 +287,16 @@ export default async function ComparePage({ searchParams }: {
   let importRetryAfter: number | undefined;
   let catalogRetryAfter = 0;
   let receiptRecoveryMarket: string | undefined;
+  let liveWindow: number | undefined;
+  let worldPath: string | undefined;
   try {
     if (Array.isArray(query.market)) throw new ReviewError(400, "Import one market link at a time.");
     sharedReceipt = readSharedReceipt(query.receipt);
     if (sharedReceipt && !link) throw new ReviewError(400, "Shared receipt rejected. Its market link is missing.");
     const marketById = link === undefined ? undefined : await resolvePolymarketIdLink(link);
     const input = marketById ?? (link === undefined ? { market: reference.pair.jupiter.market } : parseForecastLink(link));
+    if ("opensAt" in input && !marketById && !recheck && !sharedReceipt && jupiter === undefined && polymarket === undefined &&
+      input.opensAt <= importStartedAt && importStartedAt < input.opensAt + 900) liveWindow = input.opensAt;
     importUrl = link === undefined ? undefined : canonicalImportUrl(input);
     journalEntry = journal.find(entry => (recheck || link === undefined || importStartedAt >= entry.opensAt + 900) &&
       ("market" in input ? entry.jupiter.market === input.market : entry.opensAt === input.opensAt));
@@ -327,6 +332,13 @@ export default async function ComparePage({ searchParams }: {
   } catch (failure) {
     error = failure instanceof ReviewError ? failure.message : "The market pair could not be loaded. Try again shortly.";
     latestOpensAt = failure instanceof ReviewError ? failure.latestOpensAt : undefined;
+    if (latestOpensAt !== undefined && liveWindow !== undefined) {
+      const alternate = await discoverWorldPair(liveWindow).catch(() => undefined);
+      if (alternate) {
+        const path = worldComparisonPath(alternate.window, alternate.polymarket.condition);
+        worldPath = side ? `${path}&side=${side}` : path;
+      }
+    }
     canRetry = !(failure instanceof ReviewError) || failure.status >= 500;
     const retryAfter = failure instanceof ReviewError ? failure.retryAfter : undefined;
     importRetryAfter = canRetry ? Math.max(catalogRetryAfter, retryAfter ?? 0) : retryAfter;
@@ -339,6 +351,7 @@ export default async function ComparePage({ searchParams }: {
       }
     }
   }
+  if (worldPath) redirect(worldPath);
   if (canonicalIdLink) redirect(shareUrl(canonicalIdLink, { recheck, jupiter, polymarket, receipt: sharedReceipt?.token, side }));
   const scope = pair;
   const testing = query.jupiter !== undefined || query.polymarket !== undefined;
