@@ -1,0 +1,145 @@
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, test as browserTest, type Request } from "@playwright/test";
+import card from "../fixtures/world-live-window.json" with { type: "json" };
+
+// The World–Polymarket card of the 14:45–15:00 UTC window on 2026-12-06, settled DOWN on both venues. Its live link
+// names the window alone and finds the World settlement in the market's finalized history; the archived card pins it.
+const archived = new URLSearchParams(card.link);
+const live = new URLSearchParams((["world", "opening", "window", "condition"] as const).map(name => [name, card.link[name]]));
+const primary = "api.mainnet-beta.solana.com";
+const reserve = "solana-rpc.publicnode.com";
+
+async function localPort() {
+  const listener = createServer().listen(0, "127.0.0.1");
+  await once(listener, "listening");
+  const address = listener.address();
+  if (!address || typeof address === "string") throw new Error("No local port available");
+  listener.close();
+  await once(listener, "close");
+  return address.port;
+}
+
+const test = browserTest.extend<{ outageServer: { base: string; mode: string; calls: string } }>({
+  outageServer: async ({ request }, use) => {
+    const port = await localPort();
+    const directory = await mkdtemp(join(tmpdir(), "aftline-world-outage-"));
+    const mode = join(directory, "mode");
+    const base = `http://127.0.0.1:${port}`;
+    const server = spawn(process.execPath, [
+      "--require", "./tests/browser/fixtures/world-outage.cjs",
+      "node_modules/next/dist/bin/next", "start", "-H", "127.0.0.1", "-p", String(port),
+    ], { env: { ...process.env, AFTLINE_WORLD_OUTAGE_FILE: mode }, stdio: "inherit" });
+    const closed = once(server, "close");
+    try {
+      await expect.poll(async () => (await request.get(base).catch(() => undefined))?.ok()).toBe(true);
+      await use({ base, mode, calls: `${mode}.calls` });
+    } finally {
+      server.kill();
+      await closed;
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+});
+
+test.skip(Boolean(process.env.SETTLEMENT_E2E_URL), "Requires an isolated server for the RPC outages");
+
+test("keeps the World payout while every Polygon RPC is down, then verifies both through the page's own refresh", async ({ page, outageServer }) => {
+  const { base, mode } = outageServer;
+  const strip = page.getByRole("region", { name: "Matched UTC window" });
+  const status = strip.getByRole("status");
+  const sentence = strip.locator(".outcome-sentence");
+  const world = page.getByRole("region", { name: "World", exact: true });
+  const polymarket = page.getByRole("region", { name: "Polymarket", exact: true });
+  const alert = page.getByRole("main").getByRole("alert");
+  const payouts = page.getByLabel("Hypothetical position payouts");
+  const refresh = page.getByRole("button", { name: "Refresh finalized proofs ↗" });
+  const verified = page.locator(".risk-verified");
+  const rechecks: Request[] = [];
+  page.on("request", request => {
+    if (request.headers().rsc === "1" && new URL(request.url()).pathname === "/compare/world") rechecks.push(request);
+  });
+
+  // The first recovery lets the replay cache record the Polygon replies. The second failure comes after that, so it also
+  // shows that a simulated outage takes effect ahead of that cache.
+  for (const failure of ["503", "error"]) {
+    await writeFile(mode, `polygon-all-${failure}`);
+    await page.goto(`${base}/compare/world?${archived}`);
+    await expect(status).toHaveText("Awaiting proof");
+    await expect(alert).toHaveText("Polygon evidence is temporarily unavailable from the public RPC endpoints.");
+    await expect(world.locator(".proof-confirmed")).toHaveText("Recorded payout ratios · Up 0% · Down 100%");
+    await expect(polymarket.locator(".proof-confirmed")).toHaveCount(0);
+    await expect(sentence).toHaveCount(0);
+    await expect(payouts.locator("dd")).toHaveText(["Would pay out", "Payout proof unavailable"]);
+    // The share control is a link until the page runs its scripts. The two buttons below need those scripts.
+    await expect(strip.getByRole("button", { name: "Copy market link" })).toBeVisible();
+    await page.getByRole("button", { name: "Try example amounts" }).click();
+    await expect(page.locator(".risk-scenarios tbody tr")).toHaveCount(4);
+    await expect(verified).toHaveCount(0);
+
+    await rm(mode);
+    rechecks.length = 0;
+    await refresh.click();
+    await expect(status).toHaveText("Payouts verified");
+    await expect(sentence).toHaveText("World settled DOWN and Polymarket settled DOWN.");
+    await expect(polymarket.locator(".proof-confirmed")).toHaveText("Recorded payout ratios · DOWN 100%");
+    await expect(alert).toHaveCount(0);
+    await expect(refresh).toHaveCount(0);
+    await expect(payouts.locator("dd")).toHaveText(["Would pay out", "Would pay $0"]);
+    await expect(verified).toContainText("World only");
+    // One check, of the same pinned records. Next adds its own _rsc parameter to the request.
+    expect(rechecks.map(request => {
+      const params = new URL(request.url()).searchParams;
+      params.delete("_rsc");
+      return params.toString();
+    })).toEqual([archived.toString()]);
+  }
+});
+
+test("verifies the live link through the reserve Solana RPC while the primary one fails", async ({ page, outageServer }) => {
+  const { base, mode, calls } = outageServer;
+  const strip = page.getByRole("region", { name: "Matched UTC window" });
+  const world = page.getByRole("region", { name: "World", exact: true });
+  const polymarket = page.getByRole("region", { name: "Polymarket", exact: true });
+
+  for (const failure of ["503", "429", "error", "silent"]) {
+    await writeFile(mode, `solana-primary-${failure}`);
+    await rm(calls, { force: true });
+    await page.goto(`${base}/compare/world?${live}`);
+    await expect(strip.getByRole("status")).toHaveText("Payouts verified");
+    await expect(strip.locator(".outcome-sentence")).toHaveText("World settled DOWN and Polymarket settled DOWN.");
+    await expect(world.locator(".proof-confirmed")).toHaveText("Recorded payout ratios · Up 0% · Down 100%");
+    await expect(polymarket.locator(".proof-confirmed")).toHaveText("Recorded payout ratios · DOWN 100%");
+    await expect(page.getByRole("main").getByRole("alert")).toHaveCount(0);
+    // The fault was in effect: each failed read moved to the reserve at once, one reserve read per failed read, and the
+    // third RPC stayed unasked.
+    const asked = (await readFile(calls, "utf8")).split("\n");
+    const count = (host: string, method: string, outcome: string) =>
+      asked.filter(line => line === `${host} ${method} ${outcome}`).length;
+    for (const method of ["getTransaction", "getSignaturesForAddress"]) {
+      expect(count(primary, method, failure)).toBeGreaterThan(0);
+      expect(count(primary, method, failure)).toBe(count(reserve, method, "healthy"));
+    }
+    expect(asked.filter(line => line.startsWith("api.mainnet.solana.com"))).toEqual([]);
+  }
+});
+
+test("shows an error page without the comparison while every Solana RPC is down", async ({ page, outageServer }) => {
+  const { base, mode } = outageServer;
+
+  // A 429 would add its retry hint to the alert.
+  for (const failure of ["503", "error", "silent"]) {
+    await writeFile(mode, `solana-all-${failure}`);
+    await page.goto(`${base}/compare/world?${archived}`);
+    await expect(page.getByRole("main").getByRole("alert"))
+      .toHaveText("Solana evidence is temporarily unavailable from the public RPC endpoints.");
+    await expect(page.getByRole("region", { name: "Matched UTC window" })).toHaveCount(0);
+    await expect(page.getByText("Payouts verified")).toHaveCount(0);
+    await expect(page.locator(".risk-verified")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Try example amounts" })).toHaveCount(0);
+  }
+});

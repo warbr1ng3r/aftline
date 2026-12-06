@@ -1,0 +1,18 @@
+{
+  "link": {
+    "world": "6ExJ5WqNXsF51DjZoBycmiMC7fxn85rkTqyzxVHWoXsj",
+    "opening": "38ShapQLvzS2pTXSZMWmkfPqKmVTyYtErXvPUaiJHVhS6vHWZreUwqWpn5eSjr6tXZc5W9MxM4GCGiSgWwkFawGa",
+    "window": "1796568300",
+    "condition": "0x01e13b7224b13cfc15650585b63f627151000000000000000000000000000000",
+    "settlement": "5b78kBG6KarmSufVG6p9mea38gav1xRqnbPLx9NmuZr1aZMQyq7wvUHy3TK9J9td1WBp8MiiKXdXFvScxwfepAZQ",
+    "report": "0xe3032b9dbaf0dbf7317b7d994136e004fc13534d1790a65497d15b3a87983d74",
+    "payout": "0x22dcdec93476a28c322b6401a2970e9f7db06846ad8e6ff8d51079710eca4227"
+  },
+  "nextWindow": {
+    "window": "1796569200",
+    "opening": "5TkUNBXW1C9bVT6fThxbVivDmtxpaQmYop98g78RyzCg3X17LFBtWXH3aynztA1yUdSaacdyrp83QFtphsoV5FQs",
+    "settlement": "36M9u6FyxAzvjMLbFpMKDVRmNnixtb1GLqgqy69PtDRNQpSzLPQ2ok7eAJy9cJHvMWcUg17GGCYmjJtZqZcb9eW1",
+    "payout": "0x154bc2031bee9508bc496efb47548c801f311364571d9415ec682fe3d84574cb"
+  },
+  "laterTransaction": "5Hbfn2Ub2jJV9VJVFWjfiMGKEj9zQZoJEYJ3KXBEHvA7gwjyZNathVvih46gpyDUujf7zLS1szqaK5riQNFSFPWb"
+}
