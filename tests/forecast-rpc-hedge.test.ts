@@ -334,3 +334,53 @@ test("asks a reserve for the report log only once the first Polygon RPC has fail
         { outcome: polymarket.outcome, records: polymarket.proofs });
     }
   });
+
+// The primary Polygon RPC of a free plan refuses an eth_getLogs range of more than 100 blocks with HTTP 400 (measured
+// on 2026-12-06: 101 blocks answered, 102 refused). With the reserve down too, a card that pins no report would wait
+// forever; the search then asks the primary in slices. Read through the import with the payout transaction supplied,
+// so that only the report search runs; every other read answers at once from the capture.
+test("finds the report log through a Polygon RPC that refuses wide ranges while the other one is down", async t => {
+  const { window, polymarket } = capture.receipt;
+  const primary = "polygon.drpc.org";
+  const reserve = "polygon-bor-rpc.publicnode.com";
+  const binary = "0x1000008dd9001b968442c1000017eae6e0da00ba";
+  const [,, report, payout] = new URL(capture.path, "http://localhost").searchParams.get("receipt")!.split(",");
+  const key = (method: string, value: unknown) => JSON.stringify([method, value]);
+  const records = new Map(capture.captured.map(entry => [key(entry.method, entry.param), entry.result]));
+  const logsOf = (id: string): { blockNumber: string }[] => {
+    const receipt = records.get(key("eth_getTransactionReceipt", id));
+    assert(receipt && typeof receipt === "object" && "logs" in receipt && Array.isArray(receipt.logs));
+    const { logs, blockNumber } = receipt as { logs: object[]; blockNumber: string };
+    // The capture holds the logs as a transaction receipt lists them; an answer to a log query adds its block.
+    return logs.map(log => ({ ...log, blockNumber }));
+  };
+  const spans: bigint[] = [];
+  t.mock.method(globalThis, "fetch", async (input: unknown, init?: RequestInit) => {
+    const { hostname } = new URL(String(input));
+    if (hostname === "data-api.polymarket.com") return Response.json({ data: [] });
+    assert(hostname === primary || hostname === reserve, `Unexpected ${hostname}`);
+    if (hostname === reserve) return new Response(null, { status: 503 });
+    const { id, method, params } = JSON.parse(String(init?.body));
+    const reply = (result: unknown) => Response.json({ jsonrpc: "2.0", id, result });
+    const [target] = params;
+    if (method === "eth_getLogs") {
+      const span = BigInt(target.toBlock) - BigInt(target.fromBlock);
+      spans.push(span);
+      if (span > 99n) return new Response(null, { status: 400 });
+      // The endpoint answers each slice with the logs of that slice alone.
+      const blockOf = (log: { blockNumber: string }) => BigInt(log.blockNumber);
+      return reply(logsOf(target.address === binary ? payout : report)
+        .filter(log => BigInt(target.fromBlock) <= blockOf(log) && blockOf(log) <= BigInt(target.toBlock)));
+    }
+    if (method === "eth_call" && target.to === binary) return reply(`0x${"0".repeat(63)}1`);
+    const record = records.get(key(method, target));
+    assert.notEqual(record, undefined, `Unexpected ${hostname} ${method}`);
+    return reply(record);
+  });
+
+  const evidence = await replayPolymarket({ ...window, polymarket }, payout);
+  assert(evidence, "the import finds the report");
+  assert.deepEqual({ outcome: evidence.outcome, records: evidence.records },
+    { outcome: polymarket.outcome, records: polymarket.proofs });
+  assert.deepEqual(spans, [128n, 63n, 63n, 0n], "the refused range of 129 blocks is asked as three slices");
+});

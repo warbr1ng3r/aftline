@@ -619,11 +619,28 @@ async function findPolygonEvent(contract: string, event: string, condition: stri
     return !hasAbiWords(log.transactionHash, 1);
   }
 
-  const logs = await read<PolygonLog[]>("eth_getLogs", [{
-    address: contract, topics: [event, condition], fromBlock: hexBlock(from), toBlock: hexBlock(to),
-  }], unavailable);
+  async function ask(fromBlock: bigint, toBlock: bigint) {
+    const logs = await read<unknown>("eth_getLogs", [{
+      address: contract, topics: [event, condition], fromBlock: hexBlock(fromBlock), toBlock: hexBlock(toBlock),
+    }], unavailable);
+    return Array.isArray(logs) ? logs : [];
+  }
+
+  let logs: unknown[];
+  try {
+    logs = await ask(from, to);
+  } catch (error) {
+    // A free public endpoint refuses a range of more than 100 blocks. When no endpoint answered the whole range, ask
+    // for it in slices of 64 and read the slices as one range.
+    if (!(error instanceof ReviewError) || error.status !== 503 || error.retryAfter !== undefined || to - from < 64n) throw error;
+    logs = [];
+    for (let start = from; start <= to; start += 64n) {
+      logs.push(...await ask(start, start + 63n < to ? start + 63n : to));
+    }
+  }
   if (unavailable(logs)) throw new ReviewError(503, "The matching finalized Polygon transaction is still being indexed.");
-  return logs[0].transactionHash;
+  const [log] = logs as PolygonLog[];
+  return log.transactionHash;
 }
 
 type PolygonPayoutIndex = { block?: bigint; retryAfter?: number };
