@@ -58,12 +58,13 @@ export function PositionProofLink({ href, ...props }: ComponentProps<"a"> & { hr
   return <a {...props} href={side ? `${href}${href.includes("?") ? "&" : "?"}side=${side}` : href} />;
 }
 
-export function PositionCheck({ market, proofs, sharedSide, comparisonPath, recheckSharedPositions, venue = "Jupiter Forecast" }: {
+export function PositionCheck({ market, proofs, sharedSide, comparisonPath, recheckSharedPositions, exampleAmounts, venue = "Jupiter Forecast" }: {
   market: string;
   proofs?: { jupiter: PositionProof; polymarket: PositionProof };
   sharedSide?: Side;
   comparisonPath?: string;
   recheckSharedPositions?: boolean;
+  exampleAmounts?: boolean;
   venue?: "Jupiter Forecast" | "World";
 }) {
   const storageKey = `aftline:forecast-side:${market}`;
@@ -156,7 +157,8 @@ export function PositionCheck({ market, proofs, sharedSide, comparisonPath, rech
       {bothVerified && <p className="position-result"><strong>{wins} of your 2 positions pay out</strong> in the verified result.</p>}
     </div>
     {!proofs && <p><a className="text-button" href="#rule-comparison">See settlement rules ↑</a></p>}
-    {ready && <PositionRisk market={market} primary={primary} verified={verifiedScenario} />}
+    {(ready || exampleAmounts) && <PositionRisk key={exampleAmounts ? "example" : "custom"}
+      market={market} primary={primary} verified={verifiedScenario} exampleAmounts={exampleAmounts} readOnly={!ready} />}
     {sharePath && (ready || sharedSide) && <div className="receipt-share">
       <CopyLink path={sharePath} subject={recheckSharedPositions ? "recheck" : "comparison"} nativeFallback={Boolean(sharedSide)} />
     </div>}

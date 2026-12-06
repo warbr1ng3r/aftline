@@ -209,6 +209,7 @@ function shareUrl(link?: string, options: {
   polymarket?: string;
   receipt?: string;
   side?: "UP" | "DOWN";
+  exampleAmounts?: boolean;
 } = {}) {
   const params = new URLSearchParams();
   if (link) params.set("market", link);
@@ -219,6 +220,7 @@ function shareUrl(link?: string, options: {
   if (options.polymarket !== undefined) params.set("polymarket", options.polymarket);
   if (options.receipt) params.set("receipt", options.receipt);
   if (options.side) params.set("side", options.side);
+  if (options.exampleAmounts) params.set("amounts", "example");
   return params.size ? `/compare?${params}` : "/compare";
 }
 
@@ -262,6 +264,7 @@ export default async function ComparePage({ searchParams }: {
     live?: string | string[];
     side?: string | string[];
     receipt?: string | string[];
+    amounts?: string | string[];
   }>;
 }) {
   const query = await searchParams;
@@ -394,6 +397,9 @@ export default async function ComparePage({ searchParams }: {
   const outcomes = shouldVerifyPayouts && sol.evidence && poly.evidence
     ? { jupiter: sol.evidence.outcome, polymarket: poly.evidence.outcome } : undefined;
   const different = outcomes && outcomes.jupiter !== outcomes.polymarket;
+  const exampleAmounts = showingReference && different && query.amounts === "example" && side === outcomes.polymarket;
+  const examplePath = showingReference && different && !exampleAmounts
+    ? `${shareUrl(undefined, { reverse, side: outcomes.polymarket, exampleAmounts: true })}#position-risk` : undefined;
   const mode = !scope ? "Pair unavailable" : rule.conflict ? "Pair contested" : outcomes ? "Payouts verified" :
     sol.rejected || poly.rejected ? "Proof rejected" : closed ? "Awaiting proof" :
     now < scope.opensAt ? "Scheduled" : "Live window";
@@ -493,7 +499,7 @@ export default async function ComparePage({ searchParams }: {
           <h2>Position comparison</h2>
           <PositionCheck key={scope.jupiter.market} market={scope.jupiter.market}
             proofs={closed ? { jupiter: positionProof(sol), polymarket: positionProof(poly) } : undefined}
-            sharedSide={side} comparisonPath={comparisonPath}
+            sharedSide={side} comparisonPath={comparisonPath} exampleAmounts={exampleAmounts}
             recheckSharedPositions={sharedReceipt !== undefined && retryReceipt === undefined} />
         </section>
       </div>}
@@ -584,7 +590,10 @@ export default async function ComparePage({ searchParams }: {
           Hypothetical positions: nothing is traded and no wallet is connected.
         </p>
       </div>
-      <a href="/compare?live=1" className="secondary action-link">Open live window ↗</a>
+      <div className="home-actions">
+        {examplePath && <a href={examplePath} className="primary action-link">Try $102 example</a>}
+        <a href="/compare?live=1" className="secondary action-link">Open live window ↗</a>
+      </div>
     </header>
     {resultFirst && summary}
     {!resultFirst && importSection}

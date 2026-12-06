@@ -5,12 +5,19 @@ import { positionDollars, positionRisk, type PositionAmounts } from "@/lib/posit
 
 const example: PositionAmounts = ["100", "55", "100", "47"];
 
-export function PositionRisk({ market, primary, verified }: { market: string; primary: "Jupiter" | "World"; verified?: number }) {
+export function PositionRisk({ market, primary, verified, exampleAmounts, readOnly }: {
+  market: string;
+  primary: "Jupiter" | "World";
+  verified?: number;
+  exampleAmounts?: boolean;
+  readOnly: boolean;
+}) {
   const key = `aftline:position-risk:${market}`;
   const fields = [`${primary} shares`, `${primary} cost (USD)`, "Polymarket shares", "Polymarket cost (USD)"];
   const outcomes = ["Neither pays", `${primary} only`, "Polymarket only", "Both pay"];
-  const [amounts, setAmounts] = useState<PositionAmounts>(["", "", "", ""]);
+  const [amounts, setAmounts] = useState<PositionAmounts>(exampleAmounts ? example : ["", "", "", ""]);
   useEffect(() => {
+    if (exampleAmounts) return;
     try {
       const saved: unknown = JSON.parse(sessionStorage.getItem(key) ?? "null");
       if (Array.isArray(saved) && saved.length === 4 && saved.every(value => typeof value === "string")) {
@@ -19,7 +26,7 @@ export function PositionRisk({ market, primary, verified }: { market: string; pr
     } catch {
       // The calculator also works with storage disabled.
     }
-  }, [key]);
+  }, [key, exampleAmounts]);
 
   function update(next: PositionAmounts) {
     setAmounts(next);
@@ -31,14 +38,14 @@ export function PositionRisk({ market, primary, verified }: { market: string; pr
   }
 
   const scenarios = positionRisk(amounts);
-  return <section className="position-risk" aria-label="Position risk">
+  return <section id="position-risk" tabIndex={-1} className="position-risk" aria-label="Position risk">
     <h3>How much is at risk?</h3>
     <p>Enter shares and total entry costs before fees. Amounts stay in this tab.</p>
-    <button className="text-button" type="button" onClick={() => update(example)}>Try example amounts</button>
+    {!readOnly && <button className="text-button" type="button" onClick={() => update(example)}>Try example amounts</button>}
     <div className="risk-fields">
       {fields.map((label, index) => <label key={label}>
         {label}
-        <input type="text" inputMode="decimal" value={amounts[index]} maxLength={15}
+        <input type="text" inputMode="decimal" value={amounts[index]} maxLength={15} readOnly={readOnly}
           autoComplete="off" onChange={event => {
             const next: PositionAmounts = [...amounts];
             next[index] = event.currentTarget.value.replace(",", ".");

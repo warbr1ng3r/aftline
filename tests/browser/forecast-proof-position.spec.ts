@@ -3,6 +3,24 @@ import windows from "../../app/evidence/btc-windows.json" with { type: "json" };
 
 test.use({ viewport: { width: 320, height: 800 } });
 
+for (const javaScriptEnabled of [true, false]) {
+  test(`opens the $102 example from the first screen with JavaScript ${javaScriptEnabled ? "on" : "off"}`, async ({ browser, baseURL }) => {
+    const context = await browser.newContext({ baseURL, javaScriptEnabled, viewport: { width: 390, height: 844 } });
+    try {
+      const page = await context.newPage();
+      await page.goto("/compare");
+      const entry = page.getByRole("link", { name: "Try $102 example", exact: true });
+      await expect(entry).toBeInViewport({ ratio: 1 });
+      await entry.click();
+      const risk = page.getByRole("region", { name: "Position risk" });
+      await expect(risk.getByRole("row").filter({ hasText: "Verified outcome" }).getByRole("cell")).toHaveText(["$0.00", "−$102.00"]);
+      await expect(risk.getByRole("heading")).toBeInViewport({ ratio: 1 });
+    } finally {
+      await context.close();
+    }
+  });
+}
+
 test("prices all four position scenarios and verifies only the outcome supported by both chains", async ({ browser, page }) => {
   await page.goto("/compare?side=DOWN");
   const risk = page.getByRole("region", { name: "Position risk" });
