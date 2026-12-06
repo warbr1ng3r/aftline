@@ -143,3 +143,20 @@ test("shows an error page without the comparison while every Solana RPC is down"
     await expect(page.getByRole("button", { name: "Try example amounts" })).toHaveCount(0);
   }
 });
+
+test("keeps the pinned records when the page's own refresh is submitted without JavaScript", async ({ browser, outageServer }) => {
+  const { base, mode } = outageServer;
+  await writeFile(mode, "polygon-all-503");
+  // Without scripts the refresh is a plain form, and nothing else can change the page: the mark below shows that the
+  // form was submitted. It must ask for the same archived card, not for the live link.
+  const context = await browser.newContext({ javaScriptEnabled: false });
+  const page = await context.newPage();
+  const status = page.getByRole("region", { name: "Matched UTC window" }).getByRole("status");
+  await page.goto(`${base}/compare/world?${archived}`);
+  await expect(status).toHaveText("Awaiting proof");
+  await rm(mode);
+  await page.getByRole("button", { name: "Refresh finalized proofs ↗" }).click();
+  await expect(status).toHaveText("Payouts verified");
+  expect(Object.fromEntries(new URL(page.url()).searchParams)).toEqual(Object.fromEntries(archived));
+  await context.close();
+});

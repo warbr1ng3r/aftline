@@ -72,10 +72,14 @@ export default async function WorldCompare({ searchParams }: { searchParams: Pro
   const partial = world.value != null && world.value.outcome === undefined;
   const mode = verified ? "Payouts verified" : rejected ? "Proof rejected" : closed ? "Awaiting proof"
     : polygon.error ? "Checking the pair" : now < window.opensAt ? "Scheduled" : "Live window";
+  // While the card waits, a link that already pins its three records keeps them, so the page's own refresh form — also
+  // the one a browser without JavaScript submits — asks for the same card and not for the live link.
+  const pinned = typeof query.settlement === "string" && typeof query.report === "string" && typeof query.payout === "string"
+    ? { settlement: query.settlement, report: query.report, payout: query.payout } : undefined;
   const path = worldComparisonPath(window, condition, world.value && polygon.value ? {
     settlement: world.value.signature, report: polygon.value.records[0].url.split("/").at(-1)!,
     payout: polygon.value.records[1].url.split("/").at(-1)!,
-  } : undefined);
+  } : pinned);
   const side = query.side === "UP" || query.side === "DOWN" ? query.side : undefined;
 
   return <main className="shell terminal compare-shell">{header}
