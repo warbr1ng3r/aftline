@@ -1,19 +1,50 @@
 # Aftline
 
-Compare how Jupiter Forecast and Polymarket settle the same 15-minute Bitcoin window. Aftline checks the finalized Solana and Polygon payouts and publishes a receipt anyone can verify. On PREDICT devnet, operators can also review outcomes before signing.
+Aftline compares how venues settle the same 15-minute Bitcoin window and shows what a pair of opposing positions on them would have paid. It verifies each payout from finalized Solana and Polygon records and publishes a receipt anyone can re-check in a browser without a wallet. On PREDICT devnet, operators can also review outcomes before signing.
 
-## Start
+## Four links for a judge
 
-Use Node.js 26 and pnpm 12.25.1 from `packageManager`. With Corepack installed, `corepack enable` exposes the configured pnpm version. The app uses the public Solana devnet endpoint by default.
+Nothing on these pages needs a login or a wallet. Positions are hypothetical: nothing is traded.
 
-```sh
-pnpm install --frozen-lockfile
-pnpm dev
-```
+1. **Main demo:** [compare a settled window](https://settlement-check-tau.vercel.app/compare) · [the $102 example](https://settlement-check-tau.vercel.app/compare?amounts=example&side=DOWN#position-risk)
+2. **Pitch, 31 seconds:** [watch it](https://settlement-check-tau.vercel.app/walkthrough?v=102-example)
+3. **Evidence:** [48 verified windows](https://settlement-check-tau.vercel.app/evidence) · [the 6 opposite outcomes](https://settlement-check-tau.vercel.app/evidence?view=opposite) · [journal JSON](https://settlement-check-tau.vercel.app/api/evidence/btc-windows)
+4. **Live entry:** [the window that is open now](https://settlement-check-tau.vercel.app/compare?live=1)
 
-Open [the local app](http://localhost:3000). Import a PREDICT account address, numeric market ID, devnet Explorer link, or PREDICT market URL. You can also paste the [Solscan account link](https://solscan.io/account/Cz6QLAmeFr1v8scVA4zi1G8gHngkx6Vs3mdQEEhr1wtU?cluster=devnet) from the PREDICT market panel. The public receipt for the supported Pyth resolver verifies the earlier rule, the Pyth update, and the final PREDICT outcome. **Test this rule** lets you try an early timestamp or a different feed alongside the accepted update. [Finalized Pyth receipt on devnet](https://settlement-check-tau.vercel.app/receipts/2BNTeX9zC2nB8HqcLbGMq71J3HfS8aKGZxiAxNuPk8F6BbkUFgfuMGQTK6hgQpsenV2w7xhFK8Ty2d4tByt7W7Zf)
+**Main demo.** The page opens on the December 3, 2026, 16:15–16:30 UTC window with the status **Payouts verified**. It says "Jupiter Forecast settled UP and Polymarket settled DOWN." and shows that Jupiter DOWN + Polymarket UP would both pay **$0 + $0**.
 
-[Try a real market](https://settlement-check-tau.vercel.app/try) replays the outcome check for three finalized devnet markets. The replay evaluates the committed rule against the evidence included in the original settlement memo. The linked receipt independently checks that evidence against Solana or Coinbase.
+The two venues used different price inputs. Jupiter's Chainlink spot price rose from $54,313.63 to $54,329.13, so Jupiter paid UP. Polymarket's trailing 60-second average fell from $54,325.50 to $54,311.93, so Polymarket paid DOWN. The four original records of this window: [opening price](https://explorer.solana.com/tx/3Lv6baa9yqRGufiuUUaAq5FMSA769vUMK2counBPUXhNx1jW81u4AHjiLfaAQVfywqaDGc239qjPD9EHKgfXxtyr) and [closing price and outcome](https://explorer.solana.com/tx/2ocDJbT2cEWkTUPHEtk5pdguY6yPF3zM3mHXeXXKBMg7uxuyEiaQuBFA47fvbHcXFAaxR9b3aaE9TjZNPrExtj2R) on Solana; [price report](https://polygon.blockscout.com/tx/0x5ee361e979ac85932b1258633ad5583939c820126f53e0f743e7d42864a41c94) and [payout](https://polygon.blockscout.com/tx/0x0e6972e14fa2e4858e4bc11bfc1c5a9da8d9ecac6c4884a970d5f671288f9ac5) on Polygon.
+
+The $102 example adds amounts: 100 shares on each venue, bought for $55 and $47. Under "How much is at risk?" the row "Neither pays" is marked as the verified outcome, with a payout of $0.00 and a net result of −$102.00 before fees.
+
+**Pitch.** A 31-second video of the $102 example. It shows how Aftline reads Jupiter’s finalized opening and closing transactions on Solana, checks the Chainlink price at both boundaries and matches the recalculated outcome to Jupiter’s finalized payout ratio.
+
+**Evidence.** 48 consecutive BTC 15-minute windows of December 3, 2026, from 08:15 to 20:15 UTC, Jupiter Forecast against Polymarket. Each row links the four original transactions of its window, 192 in all, and both payouts were verified in every window. Six windows settled in opposite directions, three in each. In each of the six, one pair of opposing positions paid $0 on both venues. **Recheck** verifies a window again from its original transactions.
+
+**Live entry.** The comparison of the BTC 15-minute window that is open now. While Jupiter Forecast publishes no market, the pair is World and Polymarket. The status reads "Live window" until the close, then "Awaiting proof" until both payouts are verified, then "Payouts verified".
+
+## How a payout is verified
+
+A comparison reports "Payouts verified" only when both venues have passed. A transaction from another market is rejected.
+
+**World: a signed payout record (Solana mainnet).** World’s BTC contract pays Up if the price closes at or above its opening price. World’s program creates and settles the market on Solana. Aftline reads the finalized creation transaction and checks its own instruction bytes: they must create this market account for exactly this window, with its opening and closing time, and name the two BTC outcomes. It then reads the finalized settlement transaction. That transaction must be signed by World’s resolver, come after the creation and not before the close, and carry the `determine_outcome` instruction for this market. Aftline reads the payout ratio from that instruction, in basis points, and reports it. The BTC price behind it is not recomputed.
+
+**Jupiter Forecast: recalculation from on-chain prices (Solana mainnet).** Jupiter’s issuer program opens and resolves the market with two instructions. Aftline reads both finalized transactions and matches the instructions to the market account. In each, it checks the successful Chainlink verifier call, the BTC/USD feed and the time boundary of the report, then takes the price the report observed. From the opening and the closing price it recalculates the outcome: UP when the close is at or above the open. It then matches that outcome to the payout Jupiter recorded, in the finalized market account or, after Jupiter compacts that account, in the issuer’s settlement event.
+
+**Polymarket: the report and the payout vector (Polygon mainnet).** Polymarket’s reporter stores the window it will price for a condition: the asset, the duration, the start and the end. Aftline reads the finalized price report transaction and checks that its event answers this exact question, recomputing the question id from the asset, the duration and the opening time. From the event it takes the opening and the closing observation of Chainlink’s trailing 60-second BTC/USD average and recalculates the outcome. It then reads the finalized payout transaction, which must follow within 128 blocks, and checks that the payout vector for the same condition equals the outcome calculated from the report.
+
+## World and Polymarket cards
+
+While Jupiter Forecast publishes no BTC 15-minute market, the live entry opens the same window on World and Polymarket. A card link names the World market, its creation transaction, the window and the Polymarket condition. Once both payouts are verified, the copied receipt link also pins the four original transactions, and the page verifies from those alone. So a card keeps its own window after that window closes, while the live entry moves on to the next one. A card opens without a wallet and without JavaScript.
+
+- [Card of the 22:00–22:15 UTC window of December 6, 2026](https://settlement-check-tau.vercel.app/compare/world?world=HiRsEDyDW561Bi1gcb6vSGzQfGum4veYLkQpTySHuwYS&opening=5DtLrm9NT9CmGkMMC4vDqrfViV6YZszxaL8cJKwWJydrdrUfvvos4YZttg3X8N5Mj24mmKjYdJL84oLAgqGb6xGe&window=1796594400&condition=0x015c01a5ba40e28a2a2781e49599a0d3cf000000000000000000000000000000&settlement=35HUrpyLmwW4FArLp9kHmyzoGbpHpLWvmT1xiNkHJTcPLAbuzqvGwN3rJH3Mb5kxvG3J7Z6hLaMS6yzxACr9Jm95&report=0x5fe2480e4f7129a29fc754e353683359924bd6b59dd3d63e34446b6a2a68ad01&payout=0x376f6c4a0591f66d60f42734f993aec1d1b48738c54de32dafdf6b8c711bc2c4): "World settled DOWN and Polymarket settled DOWN." [World settlement](https://explorer.solana.com/tx/35HUrpyLmwW4FArLp9kHmyzoGbpHpLWvmT1xiNkHJTcPLAbuzqvGwN3rJH3Mb5kxvG3J7Z6hLaMS6yzxACr9Jm95) · [Polygon price report](https://polygon.blockscout.com/tx/0x5fe2480e4f7129a29fc754e353683359924bd6b59dd3d63e34446b6a2a68ad01) · [Polygon payout](https://polygon.blockscout.com/tx/0x376f6c4a0591f66d60f42734f993aec1d1b48738c54de32dafdf6b8c711bc2c4)
+- [Card of the 11:45–12:00 UTC window of December 6, 2026](https://settlement-check-tau.vercel.app/compare/world?world=B9Ftaa5UHp1HA2kZoZegHR3FeAxmXdTTPRRZ89mwjSiV&opening=5Wo8yZJ3DSwmRbzjkmimRaYKRy5BgoMEv8KDo1euKDNQGGDU3xZaEJ3aXjmnNzPysmgH5CBizbeCdrUAHUimJLjC&window=1796557500&condition=0x012fda4b3bfa994082a6cab60227ddfaf1000000000000000000000000000000&settlement=5w58g2hp3oTH1FBknDA9y8GpvJgXaDPu36i7dzDtAUi8VpUtZBKeWXgMP7JK3teYQjX4Nk3daXXo9E1zRoW8ze9L&report=0xb23633c403970658de2af775919ccc4baec056a56f26f684e624c1e976241243&payout=0xf0753041584a88987bc034f762cb86d902ba4379886bda2cd009d26bb64ec0e6): "World settled DOWN and Polymarket settled DOWN." World’s resolver recorded Up 0% and Down 100% at 12:00:01 UTC; Polymarket paid DOWN 100% at 12:00:22 UTC. [World market creation](https://explorer.solana.com/tx/5Wo8yZJ3DSwmRbzjkmimRaYKRy5BgoMEv8KDo1euKDNQGGDU3xZaEJ3aXjmnNzPysmgH5CBizbeCdrUAHUimJLjC) · [World settlement](https://explorer.solana.com/tx/5w58g2hp3oTH1FBknDA9y8GpvJgXaDPu36i7dzDtAUi8VpUtZBKeWXgMP7JK3teYQjX4Nk3daXXo9E1zRoW8ze9L) · [Polygon price report](https://polygon.blockscout.com/tx/0xb23633c403970658de2af775919ccc4baec056a56f26f684e624c1e976241243) · [Polygon payout](https://polygon.blockscout.com/tx/0xf0753041584a88987bc034f762cb86d902ba4379886bda2cd009d26bb64ec0e6)
+
+Six windows of December 6 were each followed in one tab from before the close to "Payouts verified": the windows that opened at 14:45, 15:00, 15:15, 16:30, 16:45 and 17:15 UTC. In each, the page showed "Payouts verified" 28.6 to 43.1 seconds after the close.
+
+The Polygon links here open Blockscout. The links on the pages open Polygonscan for the same transactions; Polygonscan answers an automated browser with a security check.
+
+## BTC settlement comparison
 
 [Open the live BTC window](https://settlement-check-tau.vercel.app/compare?live=1) or paste a Jupiter Forecast or international Polymarket BTC 15-minute link in the comparison. Under **Check opposing positions**, enter shares and entry costs to compare payouts and net results before fees across all four outcomes. **Try example amounts** loads a hypothetical $102 position pair on the [saved zero-payout case](https://settlement-check-tau.vercel.app/compare?side=DOWN#opposing-positions). Amounts stay in the current tab. Once both payouts verify, the calculator highlights the observed outcome. With JavaScript disabled, use **Refresh window status** after the window closes to check the market proofs. The transaction checks reject evidence from another market.
 
@@ -35,6 +66,23 @@ When Jupiter compacts a closed market account, Aftline recalculates both prices 
 
 [Watch the walkthrough](https://settlement-check-tau.vercel.app/walkthrough) to follow a replay of a recorded BTC window closing and its payouts being verified in the same tab. The video also explains what verified means, how Aftline checks Jupiter's Solana transactions and finalized market account, the rejection of a transaction from another market, the December 3, 2026, 16:15–16:30 UTC reference window where Jupiter settled UP and Polymarket settled DOWN so that Jupiter DOWN and Polymarket UP both pay $0, and the evidence journal. The [recording scripts](scripts/walkthrough/README.md) rebuild the video, its poster and its captions from a build.
 
+## Run locally
+
+Use Node.js 26 and pnpm 12.25.1 from `packageManager`. With Corepack installed, `corepack enable` exposes the configured pnpm version. The app uses the public Solana devnet endpoint by default.
+
+```sh
+pnpm install --frozen-lockfile
+pnpm dev
+```
+
+Open [the local app](http://localhost:3000). Import a PREDICT account address, numeric market ID, devnet Explorer link, or PREDICT market URL. You can also paste the [Solscan account link](https://solscan.io/account/Cz6QLAmeFr1v8scVA4zi1G8gHngkx6Vs3mdQEEhr1wtU?cluster=devnet) from the PREDICT market panel. The public receipt for the supported Pyth resolver verifies the earlier rule, the Pyth update, and the final PREDICT outcome. **Test this rule** lets you try an early timestamp or a different feed alongside the accepted update. [Finalized Pyth receipt on devnet](https://settlement-check-tau.vercel.app/receipts/2BNTeX9zC2nB8HqcLbGMq71J3HfS8aKGZxiAxNuPk8F6BbkUFgfuMGQTK6hgQpsenV2w7xhFK8Ty2d4tByt7W7Zf)
+
+Set the optional values from [the environment example](.env.example) in `.env.local` for the web app. Keep custom RPC credentials on the server.
+
+## PREDICT devnet tools
+
+[Try a real market](https://settlement-check-tau.vercel.app/try) replays the outcome check for three finalized devnet markets. The replay evaluates the committed rule against the evidence included in the original settlement memo. The linked receipt independently checks that evidence against Solana or Coinbase.
+
 **Audit a settled market** accepts an address, market ID, or devnet link. The audit shows the outcome from the finalized PREDICT account, separately recalculates supported rules, and identifies the evidence memo when it finds the resolve transaction in recent history. If either check is temporarily unavailable, **Recheck this market** repeats both checks on the same address. The signed receipt contains the evidence recorded at resolution.
 
 The [deliberate devnet mismatch](https://settlement-check-tau.vercel.app/audit?market=123TEzCivYhQo7yjdRbijB2Jk1ZMsaxbNsm3TUeJthAg) shows a successful native PREDICT settlement with `YES`, while the committed Coinbase rule yields `NO`. This was an unseeded test market.
@@ -44,8 +92,6 @@ The [deliberate devnet mismatch](https://settlement-check-tau.vercel.app/audit?m
 A separate test trader spent 1 mUSDC to buy 1.839660 NO tokens through PREDICT. Aftline blocked YES, verified the $65.17 closing price, and finalized NO. The trader claimed 1.839660 mUSDC through PREDICT, confirmed by the finalized collateral balance change.
 
 [Market creation](https://explorer.solana.com/tx/4iusnTrRp9DPe3hkWYAQ99iuwgPnwKzYhi8mg6VUqVcoCj1P6SQ2p2BSqtdGxKdQaL892uDfHXX3w2FMjw5LT3oF?cluster=devnet) · [PREDICT trade](https://explorer.solana.com/tx/5j2yDSN99amTMZ83C5CtF1UsVRbsFUMhFFbXr4mavmooRwbMEQTYFTxW62omdGuBtr4TLM7Hes476UVabLDxXacR?cluster=devnet) · [Settlement receipt](https://settlement-check-tau.vercel.app/receipts/33txPZLbz2oF33WB8Nn4LW7rsaRTpPM1VZvF2buYTM8QTJpE9VkGZxt2L8RWyc3Gxyiz4JYZbM9qtaCttThGyAze) · [PREDICT payout](https://explorer.solana.com/tx/Ws2TciA6YCyJPqG539tME2pJG4oaLxmdS7uHQp3akt4V3vUPm33k9mNVYSyvfzeWvTxFBcUZXBzzEgiFmarK1Lz?cluster=devnet)
-
-Set the optional values from [the environment example](.env.example) in `.env.local` for the web app. Keep custom RPC credentials on the server.
 
 ## Create and fund a market
 
