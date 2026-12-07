@@ -2,11 +2,11 @@
 
 import { useSearchParams } from "next/navigation";
 import { type ComponentProps, useEffect, useRef, useState } from "react";
+import { payoutRecord, type Legs, type PositionProof, type PositionSides, type Side } from "@/lib/position-risk";
 import { CopyLink } from "../receipts/_components/copy-link";
 import { PositionRisk } from "./position-risk";
 
-type Side = "UP" | "DOWN";
-export type PositionProof = Side | "pending" | "unavailable" | "rejected";
+export type { PositionProof } from "@/lib/position-risk";
 
 const positionAnchor = "opposing-positions";
 
@@ -58,9 +58,11 @@ export function PositionProofLink({ href, ...props }: ComponentProps<"a"> & { hr
   return <a {...props} href={side ? `${href}${href.includes("?") ? "&" : "?"}side=${side}` : href} />;
 }
 
-export function PositionCheck({ market, proofs, sharedSide, comparisonPath, recheckSharedPositions, exampleAmounts, venue = "Jupiter Forecast" }: {
+export function PositionCheck({ market, proofs, records, sharedSide, comparisonPath, recheckSharedPositions, exampleAmounts, venue = "Jupiter Forecast" }: {
   market: string;
   proofs?: { jupiter: PositionProof; polymarket: PositionProof };
+  // The transaction links each venue's own card lists, for the confirmed records beside an actual result.
+  records?: Partial<Legs<readonly { label: string; url: string }[]>>;
   sharedSide?: Side;
   comparisonPath?: string;
   recheckSharedPositions?: boolean;
@@ -119,7 +121,8 @@ export function PositionCheck({ market, proofs, sharedSide, comparisonPath, rech
   const jupiterPays = Number(jupiterProof === jupiter);
   const polymarketPays = Number(polymarketProof === polymarket);
   const wins = jupiterPays + polymarketPays;
-  const verifiedScenario = bothVerified ? jupiterPays + 2 * polymarketPays : undefined;
+  // The sides the reader holds, for the risk card's verdict.
+  const selected: PositionSides = { primary: jupiter, polymarket };
   const sharePath = comparisonPath && `${comparisonPath}${comparisonPath.includes("?") ? "&" : "?"}side=${jupiter}#${positionAnchor}`;
   const [comparisonRoute, comparisonQuery] = comparisonPath?.split("?") ?? [];
   const nativeAction = comparisonRoute && `${comparisonRoute}#${positionAnchor}`;
@@ -158,7 +161,10 @@ export function PositionCheck({ market, proofs, sharedSide, comparisonPath, rech
     </div>
     {!proofs && <p><a className="text-button" href="#rule-comparison">See settlement rules ↑</a></p>}
     {(ready || exampleAmounts) && <PositionRisk key={exampleAmounts ? "example" : "custom"}
-      market={market} primary={primary} verified={verifiedScenario} exampleAmounts={exampleAmounts} readOnly={!ready} />}
+      market={market} primary={primary} selected={selected}
+      proofs={proofs && { primary: proofs.jupiter, polymarket: proofs.polymarket }}
+      links={{ primary: payoutRecord(venue, records?.primary), polymarket: payoutRecord("Polymarket", records?.polymarket) }}
+      exampleAmounts={exampleAmounts} readOnly={!ready} />}
     {sharePath && (ready || sharedSide) && <div className="receipt-share">
       <CopyLink path={sharePath} subject={recheckSharedPositions ? "recheck" : "comparison"} nativeFallback={Boolean(sharedSide)} />
     </div>}

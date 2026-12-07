@@ -499,6 +499,7 @@ export default async function ComparePage({ searchParams }: {
           <h2>Position comparison</h2>
           <PositionCheck key={scope.jupiter.market} market={scope.jupiter.market}
             proofs={closed ? { jupiter: positionProof(sol), polymarket: positionProof(poly) } : undefined}
+            records={{ primary: sol.evidence?.records, polymarket: poly.evidence?.records }}
             sharedSide={side} comparisonPath={comparisonPath} exampleAmounts={exampleAmounts}
             recheckSharedPositions={sharedReceipt !== undefined && retryReceipt === undefined} />
         </section>

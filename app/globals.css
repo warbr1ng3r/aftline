@@ -386,6 +386,15 @@ legend { font-size: .875rem; font-weight: 650; margin-bottom: .45rem; }
 .risk-scenarios thead { color: var(--muted); }
 .risk-verified { color: var(--accent); background: var(--success-bg); }
 .risk-proof { display: block; font-weight: 500; }
+/* The verdict above the table: what could still be lost before the close, or the result once both payouts are verified. */
+.risk-summary { margin-top: .8rem; padding: .65rem .75rem; border: 1px solid var(--border); border-radius: 6px; background: var(--field); color: var(--text); font-size: 1rem; line-height: 1.45; overflow-wrap: break-word; }
+.risk-summary p { margin: 0; color: var(--text); font-size: 1rem; }
+.risk-summary p + p { margin-top: .3rem; }
+.risk-summary .risk-status, .risk-summary .risk-records { color: var(--muted); font-size: .9375rem; }
+.risk-summary .risk-amount { font-variant-numeric: tabular-nums; }
+.risk-summary .risk-negative { color: var(--error); }
+.risk-summary .risk-gain { color: var(--accent); }
+.risk-summary.risk-actual { border-color: #2c6a50; background: var(--success-bg); }
 .combined-amount { display: block; margin-top: .55rem; color: var(--purple); font-variant-numeric: tabular-nums; font-size: clamp(1.48rem, 3vw, 2.3rem); line-height: 1.2; }
 .venue-grid { gap: .7rem; margin: .7rem 0; }
 .venue-chain { font-size: .75rem; letter-spacing: .075em; font-weight: 700; }

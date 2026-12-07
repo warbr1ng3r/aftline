@@ -107,7 +107,9 @@ export default async function WorldCompare({ searchParams }: { searchParams: Pro
       {!partial && (closed || !polygon.error) && <section className="panel implication">
         <h2>Position comparison</h2>
         <PositionCheck market={window.market} venue="World" sharedSide={side} comparisonPath={path}
-          proofs={closed ? { jupiter: proof(world.value?.outcome, world.error), polymarket: proof(polygon.value?.outcome, polygon.error) } : undefined} />
+          proofs={closed ? { jupiter: proof(world.value?.outcome, world.error), polymarket: proof(polygon.value?.outcome, polygon.error) } : undefined}
+          records={{ primary: world.value ? [{ label: "World settlement transaction", url: explorer + world.value.signature }] : undefined,
+            polymarket: polygon.value?.records }} />
       </section>}
     </div>
     <div className="review-grid venue-grid">
