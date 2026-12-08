@@ -223,9 +223,9 @@ test("rechecks a divergent row and shows the two zero-paying positions without J
   await expect(jupiter.getByRole("link", { name: "Closing price and outcome transaction" }))
     .toHaveAttribute("href", `https://explorer.solana.com/tx/${entry.jupiter.settlementTransaction}`);
   await expect(polymarket.getByRole("link", { name: "Price report transaction" }))
-    .toHaveAttribute("href", `https://polygonscan.com/tx/${entry.polymarket.reportTransaction}`);
+    .toHaveAttribute("href", `https://polygon.blockscout.com/tx/${entry.polymarket.reportTransaction}`);
   await expect(polymarket.getByRole("link", { name: "Payout transaction" }))
-    .toHaveAttribute("href", `https://polygonscan.com/tx/${entry.polymarket.settlementTransaction}`);
+    .toHaveAttribute("href", `https://polygon.blockscout.com/tx/${entry.polymarket.settlementTransaction}`);
 
   await expect(page.getByRole("button", { name: "Jupiter UP", exact: true })).toHaveAttribute("aria-pressed", "true");
   const positions = page.getByLabel("Hypothetical position payouts");

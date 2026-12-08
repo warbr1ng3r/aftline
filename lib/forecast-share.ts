@@ -1,6 +1,9 @@
 import { isSignature } from "@solana/kit";
 import { ReviewError } from "./review-error";
 
+export const forecastRiskExamplePath = "/compare?amounts=example&side=DOWN#position-risk";
+export const polygonTransactionExplorer = "https://polygon.blockscout.com/tx/";
+
 export function readSharedReceipt(value: string | string[] | undefined) {
   if (value === undefined) return;
   const hashes = typeof value === "string" && value.length <= 311 ? value.split(",") : [];

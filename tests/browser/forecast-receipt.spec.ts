@@ -173,8 +173,7 @@ test("keeps receipt prices legible at 200% browser text size", async ({ browserN
 
 test("opens the saved BTC receipt, compares positions, and rejects another market’s transactions", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 800 });
-  await page.goto("/");
-  await page.getByRole("link", { name: "Compare BTC settlements" }).click();
+  await page.goto("/compare");
   await expect(page.getByRole("heading", { name: "BTC settlement terminal" })).toBeVisible();
 
   const jupiter = page.getByRole("region", { name: "Jupiter Forecast" });

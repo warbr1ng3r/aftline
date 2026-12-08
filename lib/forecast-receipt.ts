@@ -8,6 +8,7 @@ import {
   forecastConfig as config, forecastIssuer as issuer, fromRpc, readJupiterMarket,
   requireProof, solanaRpcs, spotFeed, type ForecastPair,
 } from "./forecast-market";
+import { polygonTransactionExplorer } from "./forecast-share";
 import { ReviewError } from "./review-error";
 import { retryMessage, serviceRetryAfter } from "./retry-after";
 
@@ -966,8 +967,8 @@ async function replayPolymarketReceipt(pair: PolymarketPair, { reportTransaction
   return {
     outcome, open, close,
     records: [
-      { label: "Price report transaction", url: `https://polygonscan.com/tx/${reportId}` },
-      { label: "Payout transaction", url: `https://polygonscan.com/tx/${payout.transactionHash}` },
+      { label: "Price report transaction", url: polygonTransactionExplorer + reportId },
+      { label: "Payout transaction", url: polygonTransactionExplorer + payout.transactionHash },
     ],
   };
 }

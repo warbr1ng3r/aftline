@@ -64,7 +64,7 @@ for (const javaScriptEnabled of [true, false]) {
         await expect(closingRecord).toHaveAttribute("href", (await closing.getAttribute("href"))!);
         await expect(payoutRecord).toHaveAttribute("href", (await payout.getAttribute("href"))!);
         expect(await closingRecord.getAttribute("href")).toMatch(/^https:\/\/explorer\.solana\.com\/tx\/[1-9A-HJ-NP-Za-km-z]{64,88}$/);
-        expect(await payoutRecord.getAttribute("href")).toMatch(/^https:\/\/polygonscan\.com\/tx\/0x[0-9a-f]{64}$/);
+        expect(await payoutRecord.getAttribute("href")).toMatch(/^https:\/\/polygon\.blockscout\.com\/tx\/0x[0-9a-f]{64}$/);
         for (const [link, label] of [[closingRecord, "Closing price and outcome transaction"], [payoutRecord, "Payout transaction"]] as const) {
           await expect(link).toHaveAttribute("title", label);
           await expect(link).toHaveAttribute("target", "_blank");

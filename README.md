@@ -44,8 +44,6 @@ While Jupiter Forecast publishes no BTC 15-minute market, the live entry opens t
 
 Six windows of December 6 were each followed in one tab from before the close to "Payouts verified": the windows that opened at 14:45, 15:00, 15:15, 16:30, 16:45 and 17:15 UTC. In each, the page showed "Payouts verified" 28.6 to 43.1 seconds after the close.
 
-The Polygon links here open Blockscout. The links on the pages open Polygonscan for the same transactions; Polygonscan answers an automated browser with a security check.
-
 ## BTC settlement comparison
 
 [Open the live BTC window](https://settlement-check-tau.vercel.app/compare?live=1) or paste a Jupiter Forecast or international Polymarket BTC 15-minute link in the comparison. Under **Check opposing positions**, enter shares and entry costs to compare payouts and net results before fees across all four outcomes. **Try example amounts** loads a hypothetical $102 position pair on the [saved zero-payout case](https://settlement-check-tau.vercel.app/compare?side=DOWN#opposing-positions). Amounts stay in the current tab. Once both payouts verify, the calculator highlights the observed outcome and states the actual result above the table. With JavaScript disabled, use **Refresh window status** after the window closes to check the market proofs. The transaction checks reject evidence from another market.

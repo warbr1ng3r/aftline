@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { forecastRiskExamplePath } from "@/lib/forecast-share";
 import { marketAddress, readMarket } from "@/lib/markets";
 import { pythExampleSignature } from "@/lib/pyth-receipt";
 import ReviewDesk from "./review-desk";
@@ -16,13 +17,13 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ m
     <main className="shell">
       <section className="panel home-terminal" aria-labelledby="market-tools">
         <div className="home-terminal-content">
-          <h1 id="market-tools">Compare BTC settlement rules</h1>
-          <p>Match Jupiter Forecast and Polymarket by their UTC window. Verify each payout after close.</p>
+          <h1 id="market-tools">Check the risk of a BTC hedge</h1>
+          <p>Check what opposing BTC positions could lose before the 15-minute window closes. Verify payouts on Solana and Polygon after close.</p>
           <div className="home-actions home-proof-actions">
             <a className="primary action-link" href="/compare?live=1">Open live BTC window</a>
-            <Link className="secondary action-link" href="/compare" prefetch={false}>Compare BTC settlements · $0 + $0</Link>
+            <a className="secondary action-link" href={forecastRiskExamplePath}>Try the $102 example</a>
             <Link className="secondary action-link" href="/evidence?view=opposite" prefetch={false}>Review opposing outcomes</Link>
-            <Link className="secondary action-link" href="/walkthrough" prefetch={false}>Watch proof walkthrough</Link>
+            <Link className="secondary action-link" href="/walkthrough?v=102-example" prefetch={false}>Watch the 31-second pitch</Link>
           </div>
           <form action="/compare" className="input-row">
             <label htmlFor="homepage-market-link" className="sr-only">Market link</label>

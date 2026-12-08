@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { polygonTransactionExplorer } from "@/lib/forecast-share";
 import windows from "./btc-windows.json";
 import paused from "./btc-windows-2026-12-05.json";
 import { journalReceiptHref, type JournalRow } from "./journal-receipt";
@@ -65,8 +66,8 @@ function JournalTable({ label, rows }: { label: string; rows: JournalRow[] }) {
           <td role="cell">
             <span className="evidence-venue" aria-hidden="true">{polymarketVenue}</span>
             <span className={`outcome outcome-${polymarket.outcome.toLowerCase()}`}>{polymarket.outcome}</span>
-            <a href={`https://polygonscan.com/tx/${polymarket.reportTransaction}`} {...journalLink("Price report tx", opensAt, "Polymarket")} />
-            <a href={`https://polygonscan.com/tx/${polymarket.settlementTransaction}`} {...journalLink("Payout tx", opensAt, "Polymarket")} />
+            <a href={polygonTransactionExplorer + polymarket.reportTransaction} {...journalLink("Price report tx", opensAt, "Polymarket")} />
+            <a href={polygonTransactionExplorer + polymarket.settlementTransaction} {...journalLink("Payout tx", opensAt, "Polymarket")} />
           </td>
         </tr>;
       })}

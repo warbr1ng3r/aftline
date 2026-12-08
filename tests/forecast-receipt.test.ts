@@ -1004,7 +1004,7 @@ test("verifies the known Polygon report without querying indexed logs", async t 
 
   const result = await replayPolymarket(pair, settlementTransaction, reportTransaction);
   assert.equal(result?.outcome, "UP");
-  assert.equal(result?.records[0].url, `https://polygonscan.com/tx/${reportTransaction}`);
+  assert.equal(result?.records[0].url, `https://polygon.blockscout.com/tx/${reportTransaction}`);
   const readPinned = (window = pair) => replayPinnedPolymarket(window, settlementTransaction, reportTransaction);
   await t.test("overlaps supplied payout and report reads without masking payout conflicts", async () => {
     receiptReads.length = 0;

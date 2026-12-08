@@ -334,8 +334,8 @@ test("serves only verified pinned settlements as JSON through RPC and catalog ou
       slug: "btc-updown-15m-1796358600",
       outcome: "DOWN", open: "52019.411450341546262528", close: "51851.32574079337889792",
       proofs: [
-        { label: "Price report transaction", url: `https://polygonscan.com/tx/${report}` },
-        { label: "Payout transaction", url: `https://polygonscan.com/tx/${payout}` },
+        { label: "Price report transaction", url: `https://polygon.blockscout.com/tx/${report}` },
+        { label: "Payout transaction", url: `https://polygon.blockscout.com/tx/${payout}` },
       ],
     },
   };
@@ -776,7 +776,7 @@ test("verifies a pinned settlement from real chain records with the catalog offl
   await expect(page.getByText("Matches the payout recorded on-chain", { exact: true })).toHaveCount(2);
   await expect(page.getByRole("button", { name: "Jupiter UP" })).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByRole("link", { name: /Closing price and outcome transaction/ })).toHaveAttribute("href", `https://explorer.solana.com/tx/${closing}`);
-  await expect(page.getByRole("link", { name: /Payout transaction/ })).toHaveAttribute("href", `https://polygonscan.com/tx/${payout}`);
+  await expect(page.getByRole("link", { name: /Payout transaction/ })).toHaveAttribute("href", `https://polygon.blockscout.com/tx/${payout}`);
 
   await page.goto(link({ market }));
   await expect(page.getByText("The Polymarket catalog is temporarily unavailable.")).toBeVisible();
@@ -801,7 +801,7 @@ test("verifies the same pinned settlement when a successful catalog response is 
     await page.goto(link({ market, receipt }));
     await expect(window).toContainText("04:30–04:45");
     await expect(window).toContainText("Payouts verified");
-    await expect(page.getByRole("link", { name: /Payout transaction/ })).toHaveAttribute("href", `https://polygonscan.com/tx/${payout}`);
+    await expect(page.getByRole("link", { name: /Payout transaction/ })).toHaveAttribute("href", `https://polygon.blockscout.com/tx/${payout}`);
   }
   await page.goto(link({ market }));
   await expect(page.getByText("The Polymarket catalog is temporarily unavailable.")).toBeVisible();
@@ -810,7 +810,7 @@ test("verifies the same pinned settlement when a successful catalog response is 
   await writeFile(mode, "healthy");
   await page.goto(link({ market, receipt }));
   await expect(window).toContainText("Payouts verified");
-  await expect(page.getByRole("link", { name: /Payout transaction/ })).toHaveAttribute("href", `https://polygonscan.com/tx/${payout}`);
+  await expect(page.getByRole("link", { name: /Payout transaction/ })).toHaveAttribute("href", `https://polygon.blockscout.com/tx/${payout}`);
 });
 
 test("verifies a closed pinned settlement after the catalog removes its listing", async ({ page, pinnedServer }) => {
@@ -827,7 +827,7 @@ test("verifies a closed pinned settlement after the catalog removes its listing"
   await expect(page.getByRole("button", { name: "Jupiter UP" })).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByText("1 of your 2 positions pay out", { exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: /Closing price and outcome transaction/ })).toHaveAttribute("href", `https://explorer.solana.com/tx/${closing}`);
-  await expect(page.getByRole("link", { name: /Payout transaction/ })).toHaveAttribute("href", `https://polygonscan.com/tx/${payout}`);
+  await expect(page.getByRole("link", { name: /Payout transaction/ })).toHaveAttribute("href", `https://polygon.blockscout.com/tx/${payout}`);
 
   for (const url of [link({ market }), link({ market: `${market}?ref=example`, receipt })]) {
     await page.goto(url);

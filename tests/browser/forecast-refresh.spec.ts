@@ -382,7 +382,7 @@ test("imports both links for a verified journal window with market and history i
     await expect(page.getByRole("link", { name: /Closing price and outcome transaction/ })).toHaveAttribute("href",
       `https://explorer.solana.com/tx/${archived.jupiter.settlementTransaction}`);
     await expect(page.getByRole("link", { name: /Payout transaction/ })).toHaveAttribute("href",
-      `https://polygonscan.com/tx/${archived.polymarket.settlementTransaction}`);
+      `https://polygon.blockscout.com/tx/${archived.polymarket.settlementTransaction}`);
   }
 
   await page.goto(compare({ market: jupiterLink, polymarket: windows[0].polymarket.settlementTransaction }));

@@ -134,7 +134,7 @@ test("recovers an archived payout when the index is missing, unreadable or stale
 
   const proof = await replayPolymarket(pair);
   assert.equal(proof?.outcome, "UP");
-  assert.equal(proof?.records[1].url, `https://polygonscan.com/tx/${settlementTransaction}`);
+  assert.equal(proof?.records[1].url, `https://polygon.blockscout.com/tx/${settlementTransaction}`);
   assert.equal(ranges[0].to, head);
   assert.equal(ranges[0].from, head - 256n);
   assert(stateProbes[0] === head && stateProbes.length < 20);

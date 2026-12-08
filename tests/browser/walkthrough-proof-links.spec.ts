@@ -20,6 +20,11 @@ test("serves the $102 pitch and its captions without JavaScript", async ({ page 
   const captions = await page.request.get("/pitch-102.en.vtt");
   expect(captions.ok()).toBe(true);
   expect(await captions.text()).toContain("Jupiter DOWN. Polymarket UP.");
+  await page.setViewportSize({ width: 320, height: 568 });
+  const example = page.getByRole("link", { name: "Try the $102 example" });
+  await expect(example).toBeInViewport({ ratio: 1 });
+  await example.click();
+  await expect(page.getByTestId("risk-net")).toHaveText("−$102.00");
 });
 
 test("keeps live and saved proof on the first screen when the video is unavailable", async ({ page }) => {

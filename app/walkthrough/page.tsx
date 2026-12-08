@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { forecastReference } from "@/lib/forecast-reference";
+import { forecastRiskExamplePath, polygonTransactionExplorer } from "@/lib/forecast-share";
 
 export const metadata: Metadata = {
   title: "From live window to verified payout · Aftline",
@@ -54,10 +55,11 @@ export default async function WalkthroughPage({ searchParams }: { searchParams: 
       </div>
       {pitch && player}
       <div className="home-actions">
-        <a className="primary action-link" href="/compare?live=1">Open live BTC window</a>
-        <Link className="secondary action-link" href={`/compare?side=${forecastReference.polymarket.outcome}#opposing-positions`}>
+        {pitch && <a className="primary action-link" href={forecastRiskExamplePath}>Try the $102 example</a>}
+        <a className={`${pitch ? "secondary" : "primary"} action-link`} href="/compare?live=1">Open live BTC window</a>
+        {!pitch && <Link className="secondary action-link" href={`/compare?side=${forecastReference.polymarket.outcome}#opposing-positions`}>
           Open the $0 + $0 receipt
-        </Link>
+        </Link>}
         <Link className="secondary action-link" href={recordedWindow}>Open the recorded live window</Link>
         <Link className="secondary action-link" href="/try">Replay the PREDICT pre-sign check</Link>
       </div>
@@ -70,7 +72,7 @@ export default async function WalkthroughPage({ searchParams }: { searchParams: 
         <p>December 3, 2026, 20:30–20:45 UTC. Both markets settled DOWN. The selected Jupiter DOWN and Polymarket UP positions would have paid out on Jupiter only.</p>
         <div className="audit-examples">
           <a href={`https://explorer.solana.com/tx/${recordedProof.jupiterClosing}`} target="_blank" rel="noreferrer">Jupiter closing transaction ↗</a>
-          <a href={`https://polygonscan.com/tx/${recordedProof.polymarketPayout}`} target="_blank" rel="noreferrer">Polymarket payout transaction ↗</a>
+          <a href={polygonTransactionExplorer + recordedProof.polymarketPayout} target="_blank" rel="noreferrer">Polymarket payout transaction ↗</a>
           <a href={receiptJson(recordedProof.market, recordedReceipt)}>Open recorded window receipt JSON</a>
         </div>
       </section>

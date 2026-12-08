@@ -1,6 +1,7 @@
 import { address } from "@solana/kit";
 import { forecastExample, type ForecastPair } from "./forecast-market";
 import type { replayJupiter } from "./forecast-receipt";
+import { polygonTransactionExplorer } from "./forecast-share";
 
 type ReceiptProof = NonNullable<Awaited<ReturnType<typeof replayJupiter>>>;
 type ForecastReference = { pair: ForecastPair; polygonPayout: string; jupiter: ReceiptProof; polymarket: ReceiptProof };
@@ -28,8 +29,8 @@ export const forecastReference = {
     open: 54325502759525960122368n,
     close: 54311925493825970110464n,
     records: [
-      { label: "Price report transaction", url: "https://polygonscan.com/tx/0x5ee361e979ac85932b1258633ad5583939c820126f53e0f743e7d42864a41c94" },
-      { label: "Payout transaction", url: `https://polygonscan.com/tx/${originalPayout}` },
+      { label: "Price report transaction", url: polygonTransactionExplorer + "0x5ee361e979ac85932b1258633ad5583939c820126f53e0f743e7d42864a41c94" },
+      { label: "Payout transaction", url: polygonTransactionExplorer + originalPayout },
     ],
   },
 } satisfies ForecastReference;
@@ -61,8 +62,8 @@ export const reverseForecastReference = {
     open: 52844481886302234476544n,
     close: 52896362073493572943872n,
     records: [
-      { label: "Price report transaction", url: "https://polygonscan.com/tx/0xd19987d85187fe155324aef5b47140c075eefa8157f2f235987121fae1311a28" },
-      { label: "Payout transaction", url: `https://polygonscan.com/tx/${reversePayout}` },
+      { label: "Price report transaction", url: polygonTransactionExplorer + "0xd19987d85187fe155324aef5b47140c075eefa8157f2f235987121fae1311a28" },
+      { label: "Payout transaction", url: polygonTransactionExplorer + reversePayout },
     ],
   },
 } satisfies ForecastReference;

@@ -30,11 +30,11 @@
       "proofs": [
         {
           "label": "Price report transaction",
-          "url": "https://polygonscan.com/tx/0x5f8915e6867b55d5385a06b842b73e3833f5f87a4c5a4c5df2d03f0cc2f0a680"
+          "url": "https://polygon.blockscout.com/tx/0x5f8915e6867b55d5385a06b842b73e3833f5f87a4c5a4c5df2d03f0cc2f0a680"
         },
         {
           "label": "Payout transaction",
-          "url": "https://polygonscan.com/tx/0xb96be1e954d78acc4c52aff308f85876d6c642b41e4c166a55c34088d922ca9c"
+          "url": "https://polygon.blockscout.com/tx/0xb96be1e954d78acc4c52aff308f85876d6c642b41e4c166a55c34088d922ca9c"
         }
       ]
     }

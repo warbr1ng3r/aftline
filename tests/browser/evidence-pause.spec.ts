@@ -57,8 +57,8 @@ async function expectRow(row: Locator, entry: Entry) {
     ["Opening tx", "Jupiter Forecast", `https://explorer.solana.com/tx/${entry.jupiter.openingTransaction}`],
     ["Settlement tx", "Jupiter Forecast", `https://explorer.solana.com/tx/${entry.jupiter.settlementTransaction}`],
     ["Market account", "Jupiter Forecast", `https://explorer.solana.com/address/${entry.jupiter.market}`],
-    ["Price report tx", "Polymarket", `https://polygonscan.com/tx/${entry.polymarket.reportTransaction}`],
-    ["Payout tx", "Polymarket", `https://polygonscan.com/tx/${entry.polymarket.settlementTransaction}`],
+    ["Price report tx", "Polymarket", `https://polygon.blockscout.com/tx/${entry.polymarket.reportTransaction}`],
+    ["Payout tx", "Polymarket", `https://polygon.blockscout.com/tx/${entry.polymarket.settlementTransaction}`],
   ];
   for (const [position, [label, venue, href]] of expected.entries()) {
     await expect(links.nth(position)).toHaveText(`${label} ↗`);

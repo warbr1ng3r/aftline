@@ -31,10 +31,10 @@ test("keeps landing actions and navigation in view at 200% browser text size", a
     await cdp.send("Page.setFontSizes", { fontSizes: { standard: 32 } });
     await page.goto("/");
     const header = page.getByRole("banner");
-    const hero = page.getByRole("region", { name: "Compare BTC settlement rules" });
+    const hero = page.getByRole("region", { name: "Check the risk of a BTC hedge" });
     const links = [
       ...["Aftline", "Compare", "PREDICT", "Audit", "Receipts"].map(name => header.getByRole("link", { name, exact: true })),
-      ...["Open live BTC window", "Compare BTC settlements · $0 + $0", "Review opposing outcomes", "Watch proof walkthrough"]
+      ...["Open live BTC window", "Try the $102 example", "Review opposing outcomes", "Watch the 31-second pitch"]
         .map(name => hero.getByRole("link", { name, exact: true })),
     ];
     expect(await page.evaluate(() => getComputedStyle(document.documentElement).fontSize)).toBe("32px");
@@ -60,11 +60,11 @@ test("keeps landing actions and navigation in view at 200% browser text size", a
 
 test("opens live and verified BTC evidence directly from the landing with a keyboard", async ({ page, request }) => {
   await page.goto("/");
-  const hero = page.getByRole("region", { name: "Compare BTC settlement rules" });
+  const hero = page.getByRole("region", { name: "Check the risk of a BTC hedge" });
   const live = hero.getByRole("link", { name: "Open live BTC window" });
   const journal = hero.getByRole("link", { name: "Review opposing outcomes" });
-  const walkthrough = hero.getByRole("link", { name: "Watch proof walkthrough" });
-  const sample = hero.getByRole("link", { name: /Compare BTC settlements.*\$0 \+ \$0/ });
+  const walkthrough = hero.getByRole("link", { name: "Watch the 31-second pitch" });
+  const sample = hero.getByRole("link", { name: "Try the $102 example" });
   const marketLink = hero.getByRole("textbox", { name: "Market link" });
   await expect(live).toHaveAttribute("href", "/compare?live=1", { timeout: 3_000 });
   await expect(hero.getByRole("button", { name: "Find matching market" })).toBeVisible();
@@ -95,6 +95,7 @@ test("opens live and verified BTC evidence directly from the landing with a keyb
   await page.goto("/");
   await openByKeyboard(page, sample);
   await expect(page.getByTestId("combined-payout")).toContainText("$0 + $0");
+  await expect(page.getByTestId("risk-net")).toHaveText("−$102.00");
   await expect(page.getByText("Matches the payout recorded on-chain")).toHaveCount(2);
 
   await page.goto("/");
@@ -106,12 +107,12 @@ test("opens live and verified BTC evidence directly from the landing with a keyb
 
   await page.goto("/");
   await openByKeyboard(page, walkthrough);
-  await expect(page).toHaveURL(/\/walkthrough$/);
-  const video = page.getByLabel("Aftline product walkthrough");
+  await expect(page).toHaveURL(/\/walkthrough\?v=102-example$/);
+  const video = page.getByLabel("Aftline $102 pitch");
   await expect(video).toBeVisible();
-  await expect(video.locator("source")).toHaveAttribute("src", "/walkthrough.mp4");
-  await expect(video.locator("track")).toHaveAttribute("src", "/walkthrough.en.vtt");
-  const clip = await request.fetch("/walkthrough.mp4", { method: "HEAD" });
+  await expect(video.locator("source")).toHaveAttribute("src", "/pitch-102.mp4");
+  await expect(video.locator("track")).toHaveAttribute("src", "/pitch-102.en.vtt");
+  const clip = await request.fetch("/pitch-102.mp4", { method: "HEAD" });
   expect(clip.ok()).toBe(true);
   expect(clip.headers()["content-type"]).toContain("video/mp4");
   await openByKeyboard(page, page.getByRole("link", { name: "Open the recorded live window" }));
