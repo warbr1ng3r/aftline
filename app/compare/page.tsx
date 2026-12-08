@@ -397,7 +397,8 @@ export default async function ComparePage({ searchParams }: {
   const outcomes = shouldVerifyPayouts && sol.evidence && poly.evidence
     ? { jupiter: sol.evidence.outcome, polymarket: poly.evidence.outcome } : undefined;
   const different = outcomes && outcomes.jupiter !== outcomes.polymarket;
-  const exampleAmounts = showingReference && different && query.amounts === "example" && side === outcomes.polymarket;
+  const exampleAmounts = query.amounts === "example" && !testing && !rule.conflict &&
+    (importUrl !== undefined || Boolean(showingReference && different && side === outcomes.polymarket));
   const examplePath = showingReference && different && !exampleAmounts
     ? `${shareUrl(undefined, { reverse, side: outcomes.polymarket, exampleAmounts: true })}#position-risk` : undefined;
   const mode = !scope ? "Pair unavailable" : rule.conflict ? "Pair contested" : outcomes ? "Payouts verified" :
@@ -406,8 +407,8 @@ export default async function ComparePage({ searchParams }: {
   const cleanLink = shareUrl(link, { reverse });
   const recheckLink = shareUrl(link, { reverse, recheck: true });
   const retryReceipt = testing || !(sol.rejected || poly.rejected) ? sharedReceipt?.token : undefined;
-  const retryLink = shareUrl(link, { reverse, recheck, receipt: retryReceipt });
-  const retryImportLink = shareUrl(link, { reverse, recheck, live, jupiter, polymarket, receipt: sharedReceipt?.token });
+  const retryLink = shareUrl(link, { reverse, recheck, receipt: retryReceipt, exampleAmounts });
+  const retryImportLink = shareUrl(link, { reverse, recheck, live, jupiter, polymarket, receipt: sharedReceipt?.token, exampleAmounts });
   const retryImportAction = side ? retryImportLink.replace("/compare", "/compare/refresh") : retryImportLink;
   const windowRefreshLink = closed ? retryLink : retryImportLink;
   const waiting = !outcomes && (!closed || !testing) && !rule.conflict && !sol.rejected && !poly.rejected;
@@ -423,8 +424,10 @@ export default async function ComparePage({ searchParams }: {
   const copyPath = shareUrl(importedMarket, { reverse, recheck, receipt: importedReceipt });
   const comparisonPath = testing || !scope ? undefined : shareUrl(
     importedMarket,
-    { reverse, recheck: link !== undefined && recheck, receipt: importedReceipt },
+    { reverse, recheck: link !== undefined && recheck, receipt: importedReceipt, exampleAmounts: exampleAmounts && importUrl !== undefined },
   );
+  const liveExamplePath = mode === "Live window" && comparisonPath && !exampleAmounts
+    ? `${shareUrl(importUrl, { side: side ?? "DOWN", exampleAmounts: true })}#position-risk` : undefined;
   // A result on screen comes first: a looked-up market, a shared receipt, a live window and the saved examples of
   // /compare. The evidence follows and the import form comes last, in the DOM and so in the focus order. Without a
   // result, for example after a failed import, the form comes first.
@@ -446,6 +449,9 @@ export default async function ComparePage({ searchParams }: {
         Jupiter {outcomes.polymarket} + Polymarket {outcomes.jupiter}{side !== undefined ? "," : ""} would both pay:
       </p>
       <strong className="combined-amount">$0 + $0</strong>
+      {showingReference && !side && <p className="payout-caption forecast-note">
+        Example net <strong>−$102</strong> before fees
+      </p>}
     </div> : null}
     {/* What "verified" checked, named in the first words; a narrow screen drops the detail in between. */}
     <p className="strip-note forecast-note" data-testid="verified-gloss">{!different && "The outcomes agree in this window. The price inputs differ. "}
@@ -470,6 +476,7 @@ export default async function ComparePage({ searchParams }: {
           <strong role="status" data-testid="settlement-status" className={["Payouts verified", "Live window"].includes(mode) ? "live-status" : "pending-status"}>{mode}</strong></div>
         {verdict}
         <div className="strip-tools">
+          {liveExamplePath && <a className="secondary action-link" href={liveExamplePath}>Try $102 in this window</a>}
           <WindowClock opensAt={scope.opensAt} closesAt={scope.closesAt} serverTime={now}
             waiting={waiting} retryAfter={Math.max(sol.retryAfter ?? 0, poly.retryAfter ?? 0, catalogRetryAfter)}
             ruleRetryAfter={ruleRetryAfter} manualRetryHref={waiting ? windowRefreshLink : undefined} />

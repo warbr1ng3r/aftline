@@ -1,7 +1,7 @@
 export function GET(request: Request) {
   const input = new URL(request.url).searchParams;
   const query = new URLSearchParams();
-  for (const name of ["market", "example", "recheck", "jupiter", "polymarket", "receipt", "side"]) {
+  for (const name of ["market", "example", "recheck", "jupiter", "polymarket", "receipt", "side", "amounts"]) {
     for (const value of input.getAll(name)) query.append(name, value);
   }
   const [side, duplicate] = query.getAll("side");

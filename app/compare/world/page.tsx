@@ -82,6 +82,10 @@ export default async function WorldCompare({ searchParams }: { searchParams: Pro
     payout: polygon.value.records[1].url.split("/").at(-1)!,
   } : { settlement: single(query.settlement), report: single(query.report), payout: single(query.payout) });
   const side = query.side === "UP" || query.side === "DOWN" ? query.side : undefined;
+  const exampleAmounts = query.amounts === "example";
+  const comparisonPath = exampleAmounts ? `${path}&amounts=example` : path;
+  const liveExamplePath = mode === "Live window" && !exampleAmounts
+    ? `${path}&amounts=example&side=${side ?? "DOWN"}#position-risk` : undefined;
 
   return <main className="shell terminal compare-shell">{header}
     <section className="panel market-strip" aria-label="Matched UTC window">
@@ -92,9 +96,11 @@ export default async function WorldCompare({ searchParams }: { searchParams: Pro
         <p className="outcome-sentence">World settled {world.value.outcome ?? "with a split payout"} and Polymarket settled {polygon.value.outcome}.</p>
         <p className="forecast-note">The payout ratios were checked against finalized Solana and Polygon transactions.</p>
       </div>}
-      <div className="strip-tools"><WindowClock opensAt={window.opensAt} closesAt={window.closesAt} serverTime={now}
+      <div className="strip-tools">
+        {liveExamplePath && <a className="secondary action-link" href={liveExamplePath}>Try $102 in this window</a>}
+        <WindowClock opensAt={window.opensAt} closesAt={window.closesAt} serverTime={now}
         waiting={!verified && !rejected} retryAfter={Math.max(world.error?.retryAfter ?? 0, polygon.error?.retryAfter ?? 0)}
-        ruleRetryAfter={!closed && polygon.error ? 30 : undefined} manualRetryHref={!verified && !rejected ? path : undefined} />
+        ruleRetryAfter={!closed && polygon.error ? 30 : undefined} manualRetryHref={!verified && !rejected ? comparisonPath : undefined} />
         <CopyLink path={path} subject={verified ? "receipt" : "market"} nativeFallback />
       </div>
     </section>
@@ -103,10 +109,16 @@ export default async function WorldCompare({ searchParams }: { searchParams: Pro
         <h2 id="rule-comparison">Settlement rules</h2>
         <p className="rule-note">World’s BTC contract pays Up if the price closes at or above its opening price. Aftline checks the payout ratio signed by World’s resolver on Solana.</p>
         <p className="rule-note">Polymarket compares Chainlink’s trailing 60-second BTC/USD average at both boundaries. Aftline checks the price report and payout on Polygon.</p>
+        {!closed && <p className="rule-note">
+          The <a href="https://world.xyz/event/WXBTC15M" target="_blank" rel="noreferrer">current World series rules ↗</a> name the same Chainlink average. Aftline checks each venue’s payout independently.
+        </p>}
       </section>
-      {!partial && (closed || !polygon.error) && <section className="panel implication">
+      {partial ? <section className="panel implication">
+        <h2>World split payout</h2>
+        <p className="rule-note">The recorded World payout was split across both sides. See the verified ratios in the World evidence below.</p>
+      </section> : (closed || !polygon.error) && <section className="panel implication">
         <h2>Position comparison</h2>
-        <PositionCheck market={window.market} venue="World" sharedSide={side} comparisonPath={path}
+        <PositionCheck market={window.market} venue="World" sharedSide={side} comparisonPath={comparisonPath} exampleAmounts={exampleAmounts}
           proofs={closed ? { jupiter: proof(world.value?.outcome, world.error), polymarket: proof(polygon.value?.outcome, polygon.error) } : undefined}
           records={{ primary: world.value ? [{ label: "World settlement transaction", url: explorer + world.value.signature }] : undefined,
             polymarket: polygon.value?.records }} />
@@ -118,6 +130,7 @@ export default async function WorldCompare({ searchParams }: { searchParams: Pro
         {world.value ? <p className="proof-confirmed">Recorded payout ratios · Up {ratio(world.value.upBps)} · Down {ratio(10_000 - world.value.upBps)}</p>
           : <EvidenceStatus error={world.error} closed={closed} />}
         <ul className="forecast-records"><li><a href={explorer + window.opening} target="_blank" rel="noreferrer">Market creation transaction ↗</a></li>
+          <li><a href={`https://m.world.xyz/${identity.yesMint}`} target="_blank" rel="noreferrer">World’s published rule for this window ↗</a></li>
           {world.value && <li><a href={explorer + world.value.signature} target="_blank" rel="noreferrer">World settlement transaction ↗</a></li>}
         </ul>
       </section>

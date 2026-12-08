@@ -3,13 +3,27 @@
 import { Fragment, useEffect, useState } from "react";
 import {
   openSettlements, positionDollars, positionLegs, positionRisk, positionSummary, possibleLoss, proofStatus,
-  scenarioOutcome, type Legs, type PositionAmounts, type PositionProof, type PositionSides, type RiskSummary,
+  scenarioOutcome, settledScenario, type Legs, type PositionAmounts, type PositionProof, type PositionSides, type RiskSummary,
+  type ScenarioRow,
 } from "@/lib/position-risk";
 
 const example: PositionAmounts = ["100", "55", "100", "47"];
 
 // A link to the transaction that recorded a venue's payout, as that venue's own card lists it.
 export type PayoutLink = { name: string; label: string; url: string };
+
+function Agreement({ scenarios, selected }: {
+  scenarios: [ScenarioRow, ScenarioRow, ScenarioRow, ScenarioRow];
+  selected: PositionSides;
+}) {
+  const up = scenarios[settledScenario(selected, { primary: "UP", polymarket: "UP" })];
+  const down = scenarios[settledScenario(selected, { primary: "DOWN", polymarket: "DOWN" })];
+  const result = ({ payout, net }: ScenarioRow) => <>payout <strong>{positionDollars(payout)}</strong>, net <strong>{positionDollars(net, true)}</strong></>;
+  return <p data-testid="risk-agreement">
+    {up.payout === down.payout ? <>If both settle the same way, {result(up)} before fees.</>
+      : <>If both settle UP, {result(up)}. If both settle DOWN, {result(down)}. Both estimates exclude fees.</>}
+  </p>;
+}
 
 // The verdict above the table, in the words of the selected sides. Before both payouts are verified it is a possible
 // outcome: what could be lost and under which settlements. Once both are verified it is the result that happened.
@@ -62,13 +76,12 @@ export function PositionRisk({ market, primary, selected, proofs, links, example
   exampleAmounts?: boolean;
   readOnly: boolean;
 }) {
-  const key = `aftline:position-risk:${market}`;
+  const key = `aftline:position-risk:${market}${exampleAmounts ? ":example" : ""}`;
   const names = { primary, polymarket: "Polymarket" };
   const fields = [`${primary} shares`, `${primary} cost (USD)`, "Polymarket shares", "Polymarket cost (USD)"];
   const outcomes = ["Neither pays", `${primary} only`, "Polymarket only", "Both pay"];
   const [amounts, setAmounts] = useState<PositionAmounts>(exampleAmounts ? example : ["", "", "", ""]);
   useEffect(() => {
-    if (exampleAmounts) return;
     try {
       const saved: unknown = JSON.parse(sessionStorage.getItem(key) ?? "null");
       if (Array.isArray(saved) && saved.length === 4 && saved.every(value => typeof value === "string")) {
@@ -77,7 +90,7 @@ export function PositionRisk({ market, primary, selected, proofs, links, example
     } catch {
       // The calculator also works with storage disabled.
     }
-  }, [key, exampleAmounts]);
+  }, [key]);
 
   function update(next: PositionAmounts) {
     setAmounts(next);
@@ -94,7 +107,8 @@ export function PositionRisk({ market, primary, selected, proofs, links, example
   const verified = summary.state === "actual" ? summary.scenario : undefined;
   return <section id="position-risk" tabIndex={-1} className="position-risk" aria-label="Position risk">
     <h3>How much is at risk?</h3>
-    <p>Enter shares and total entry costs before fees. Amounts stay in this tab.</p>
+    <p>{exampleAmounts ? "Shares and entry costs are prefilled for this example. Results exclude fees." : "Enter shares and total entry costs before fees."} Amounts stay in this tab.</p>
+    {exampleAmounts && primary === "World" && <p>The live BTC series publish the same 60-second Chainlink price rule. These amounts show what each combination of recorded payouts would mean.</p>}
     {!readOnly && <button className="text-button" type="button" onClick={() => update(example)}>Try example amounts</button>}
     <div className="risk-fields">
       {fields.map((label, index) => <label key={label}>
@@ -107,6 +121,7 @@ export function PositionRisk({ market, primary, selected, proofs, links, example
           }} />
       </label>)}
     </div>
+    {!proofs && primary === "World" && scenarios && <Agreement scenarios={scenarios} selected={selected} />}
     {scenarios && summary.state !== "incomplete" && <RiskVerdict summary={summary} selected={selected} names={names} links={links} />}
     {scenarios ? <table className="risk-scenarios" aria-label="Payout and net result before fees">
       <thead><tr><th scope="col">Pays out</th><th scope="col">Payout</th><th scope="col">Net</th></tr></thead>

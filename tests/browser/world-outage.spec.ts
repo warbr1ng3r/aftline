@@ -13,6 +13,7 @@ const archived = new URLSearchParams(card.link);
 const live = new URLSearchParams((["world", "opening", "window", "condition"] as const).map(name => [name, card.link[name]]));
 const primary = "api.mainnet-beta.solana.com";
 const reserve = "solana-rpc.publicnode.com";
+const archive = "api.mainnet.solana.com";
 
 async function localPort() {
   const listener = createServer().listen(0, "127.0.0.1");
@@ -47,6 +48,49 @@ const test = browserTest.extend<{ outageServer: { base: string; mode: string; ca
 });
 
 test.skip(Boolean(process.env.SETTLEMENT_E2E_URL), "Requires an isolated server for the RPC outages");
+
+test("opens a mobile World example in one click and keeps it through close and recovery without JavaScript", async ({ browser, outageServer }) => {
+  const { base, mode } = outageServer;
+  const clock = `${mode}.clock`;
+  await writeFile(clock, String((Number(card.link.window) + 60) * 1_000));
+  const context = await browser.newContext({ javaScriptEnabled: false, viewport: { width: 390, height: 844 } });
+  try {
+    const page = await context.newPage();
+    await page.goto(`${base}/compare/world?${live}`);
+    const status = page.getByRole("region", { name: "Matched UTC window" }).getByRole("status");
+    const window = page.getByTestId("window-time");
+    const originalWindow = await window.textContent();
+    await expect(status).toHaveText("Live window");
+    const example = page.getByRole("link", { name: "Try $102 in this window" });
+    await expect(example).toBeInViewport({ ratio: 1 });
+    await example.click();
+    expect(new URL(page.url()).searchParams.get("side")).toBe("DOWN");
+    await expect(page.getByTestId("risk-agreement")).toHaveText("If both settle the same way, payout $100.00, net −$2.00 before fees.");
+    await expect(page.getByTestId("risk-possible")).toHaveText(
+      "Possible loss $102.00 before fees if World settles UP and Polymarket settles DOWN: both of your positions would pay $0.");
+    await expect(page.getByTestId("risk-possible")).toBeInViewport({ ratio: 1 });
+    await expect(page.getByTestId("risk-actual")).toHaveCount(0);
+
+    await writeFile(mode, "polygon-all-503");
+    await rm(clock);
+    await page.getByRole("button", { name: "Refresh window status ↗" }).click();
+    await expect(window).toHaveText(originalWindow!);
+    await expect(status).toHaveText("Awaiting proof");
+    await expect(page.getByTestId("risk-agreement")).toHaveCount(0);
+    await expect(page.getByTestId("risk-status")).toContainText("The Polymarket payout proof is temporarily unavailable.");
+    await expect(page.getByTestId("risk-actual")).toHaveCount(0);
+
+    await rm(mode);
+    await page.getByRole("button", { name: "Refresh finalized proofs ↗" }).click();
+    await expect(window).toHaveText(originalWindow!);
+    await expect(status).toHaveText("Payouts verified");
+    await expect(page.getByRole("button", { name: "World DOWN", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByTestId("risk-net")).toHaveText("−$2.00");
+    await expect(page.getByTestId("risk-records").getByRole("link")).toHaveCount(2);
+  } finally {
+    await context.close();
+  }
+});
 
 test("keeps the World payout while every Polygon RPC is down, then verifies both through the page's own refresh", async ({ page, outageServer }) => {
   const { base, mode } = outageServer;
@@ -100,13 +144,13 @@ test("keeps the World payout while every Polygon RPC is down, then verifies both
   }
 });
 
-test("verifies the live link through the reserve Solana RPC while the primary one fails", async ({ page, outageServer }) => {
+test("verifies the live link through Solana reserves while the primary RPC fails", async ({ page, outageServer }) => {
   const { base, mode, calls } = outageServer;
   const strip = page.getByRole("region", { name: "Matched UTC window" });
   const world = page.getByRole("region", { name: "World", exact: true });
   const polymarket = page.getByRole("region", { name: "Polymarket", exact: true });
 
-  for (const failure of ["503", "429", "error", "silent"]) {
+  for (const failure of ["503", "429", "error", "silent", "archive"]) {
     await writeFile(mode, `solana-primary-${failure}`);
     await rm(calls, { force: true });
     await page.goto(`${base}/compare/world?${live}`);
@@ -115,16 +159,15 @@ test("verifies the live link through the reserve Solana RPC while the primary on
     await expect(world.locator(".proof-confirmed")).toHaveText("Recorded payout ratios · Up 0% · Down 100%");
     await expect(polymarket.locator(".proof-confirmed")).toHaveText("Recorded payout ratios · DOWN 100%");
     await expect(page.getByRole("main").getByRole("alert")).toHaveCount(0);
-    // The fault was in effect: each failed read moved to the reserve at once, one reserve read per failed read, and the
-    // third RPC stayed unasked.
+    // Each failed read tries the reserve once. The archive is used when the reserve has no copy of an old record.
     const asked = (await readFile(calls, "utf8")).split("\n");
     const count = (host: string, method: string, outcome: string) =>
       asked.filter(line => line === `${host} ${method} ${outcome}`).length;
     for (const method of ["getTransaction", "getSignaturesForAddress"]) {
       expect(count(primary, method, failure)).toBeGreaterThan(0);
       expect(count(primary, method, failure)).toBe(count(reserve, method, "healthy"));
+      expect(count(archive, method, "healthy")).toBe(failure === "archive" ? count(reserve, method, "healthy") : 0);
     }
-    expect(asked.filter(line => line.startsWith("api.mainnet.solana.com"))).toEqual([]);
   }
 });
 

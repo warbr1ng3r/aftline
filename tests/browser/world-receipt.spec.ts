@@ -20,6 +20,11 @@ test("checks the pinned proof from both chains and refuses another World market'
   await expect(result).toContainText("World settled DOWN and Polymarket settled DOWN.");
   await expect(page.getByRole("link", { name: /World settlement transaction/ })).toHaveAttribute("href",
     `https://explorer.solana.com/tx/${params.get("settlement")}`);
+  const creation = records.opening.transaction.message.instructions.find(instruction =>
+    instruction.programId === "prediCtPZCttYMvm2W3PtxmMxLmT1dtN7riU6Cxh6tM" && "accounts" in instruction);
+  expect(creation?.accounts?.[3]).toBeTruthy();
+  await expect(page.getByRole("link", { name: /World’s published rule for this window/ })).toHaveAttribute("href",
+    `https://m.world.xyz/${creation?.accounts?.[3]}`);
   await page.getByRole("button", { name: "Try example amounts" }).click();
   await expect(page.locator(".risk-verified")).toContainText("Polymarket only");
   await expect(page.locator(".risk-verified td")).toHaveText(["$100.00", "−$2.00"]);

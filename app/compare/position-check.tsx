@@ -79,12 +79,12 @@ export function PositionCheck({ market, proofs, records, sharedSide, comparisonP
   const verifiedVenue = jupiterVerified ? venue : "Polymarket";
   const defaultSide = bothVerified && jupiterProof !== polymarketProof ? polymarketProof : "DOWN";
   const [jupiter, setJupiter] = useState<Side>(sharedSide ?? defaultSide);
-  const [expanded, setExpanded] = useState(Boolean(sharedSide) || !bothVerified);
+  const [expanded, setExpanded] = useState(Boolean(sharedSide || exampleAmounts) || !bothVerified);
   const [ready, setReady] = useState(false);
   const details = useRef<HTMLDetailsElement>(null);
 
   useEffect(() => {
-    setExpanded(Boolean(sharedSide) || (details.current?.open ?? false));
+    setExpanded(Boolean(sharedSide || exampleAmounts) || (details.current?.open ?? false));
     setReady(true);
     if (sharedSide) {
       setJupiter(sharedSide);
@@ -99,7 +99,7 @@ export function PositionCheck({ market, proofs, records, sharedSide, comparisonP
     } catch {
       // The comparison remains available when the browser blocks storage.
     }
-  }, [sharedSide, storageKey]);
+  }, [exampleAmounts, sharedSide, storageKey]);
 
   function choose(side: Side) {
     setJupiter(side);

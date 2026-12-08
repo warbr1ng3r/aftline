@@ -137,3 +137,24 @@ test("the amounts and the possible loss survive a reload of the open window, and
     await other.close();
   }
 });
+
+test("the first screen opens an editable example for the same live window", async ({ page, live }) => {
+  await page.setViewportSize(phone);
+  await page.goto(`${live.base}/compare?live=1`);
+  const window = page.getByTestId("window-time");
+  const originalWindow = await window.textContent();
+  const example = page.getByRole("link", { name: "Try $102 in this window" });
+  await expect(example).toBeInViewport({ ratio: 1 });
+  await example.click();
+  expect(new URL(page.url()).searchParams.get("side")).toBe("DOWN");
+  await expect(window).toHaveText(originalWindow!);
+  await expect(page.getByTestId("risk-possible")).toHaveText(worst("$102.00", "Jupiter settles UP and Polymarket settles DOWN"));
+  await expect(page.getByTestId("risk-possible")).toBeInViewport({ ratio: 1 });
+  await expectOnlyPossible(page);
+
+  const cost = page.getByLabel("Jupiter cost (USD)");
+  await cost.fill("20");
+  await page.reload();
+  await expect(cost).toHaveValue("20");
+  await expect(page.getByTestId("risk-loss")).toHaveText("$67.00");
+});
