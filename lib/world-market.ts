@@ -12,6 +12,10 @@ const cash = "CASHx9KJUStyftLFWGvEVf59SGeG9sh5FfcnZMVPCASH";
 const token2022 = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
 const initialize = "2323bdc19b30aacb";
 const determineOutcome = "1871166631956d52";
+const updateMetadata = "aab62bef614ee1ba";
+const btcTwapFeed = Buffer.from("0002ee6757e8822c00d273bc340fc24c9cafe123a4ff2ea1dbdb31944bc7d95f", "hex");
+// World records this feed with 11 decimals. The comparison represents prices with 18.
+export const worldPriceStep = 10n ** 7n;
 const duration = 900;
 const base58 = getBase58Decoder();
 const decodeInstruction = getBase58Encoder();
@@ -68,15 +72,32 @@ function readTransaction(id: Signature) {
 type WorldTransaction = NonNullable<Awaited<ReturnType<typeof readTransaction>>>;
 
 function callsFor(tx: WorldTransaction, tag: string) {
-  return tx.transaction.message.instructions.flatMap(ix => {
+  return tx.transaction.message.instructions.flatMap((ix, index) => {
     if (ix.programId !== program || !("data" in ix) || !/^[1-9A-HJ-NP-Za-km-z]+$/.test(ix.data)) return [];
     const data = Buffer.from(decodeInstruction.encode(ix.data));
-    return data.subarray(0, 8).toString("hex") === tag ? [{ accounts: ix.accounts, data }] : [];
+    return data.subarray(0, 8).toString("hex") === tag ? [{ accounts: ix.accounts, data, index }] : [];
   });
 }
 
 function operatorSigned(tx: WorldTransaction) {
   return tx.transaction.message.accountKeys.some(key => key.pubkey === operator && key.signer);
+}
+
+// The operator's metadata update immediately precedes the payout in the same finalized transaction.
+function recordedPrices(tx: WorldTransaction, payout: ReturnType<typeof callsFor>[number], window: WorldWindow) {
+  const [record, duplicate] = callsFor(tx, updateMetadata).filter(call => call.accounts[1] === window.market);
+  if (!record || duplicate || record.index !== payout.index - 1 || record.accounts.length !== payout.accounts.length ||
+    record.accounts.some((account, index) => account !== payout.accounts[index])) return;
+
+  const { data } = record;
+  if (data.length !== 104 || data.readUInt16LE(8) !== 1 || !data.subarray(10, 42).equals(btcTwapFeed) ||
+    data.readBigUInt64LE(42) !== BigInt(window.opensAt) * 1_000n || data.readBigUInt64LE(50) !== BigInt(window.closesAt) * 1_000n ||
+    data[58] !== 1 || data[67] !== 1 || data.subarray(76).some(byte => byte !== 0)) return;
+
+  const open = data.readBigInt64LE(59);
+  const close = data.readBigInt64LE(68);
+  if (open <= 0n || close <= 0n) return;
+  return { open: open * worldPriceStep, close: close * worldPriceStep, outcome: close >= open ? "UP" as const : "DOWN" as const };
 }
 
 export async function verifyWorldOpening(window: WorldWindow) {
@@ -163,7 +184,9 @@ export async function verifyWorldPayout(window: WorldWindow, openingSlot: bigint
       call.accounts[3] === program && call.data.length === 10, "This transaction is not the finalized settlement for this World market.");
     const upBps = call.data.readUInt16LE(8);
     requireProof(upBps <= 10_000, "The World settlement has an invalid payout ratio.");
-    return { signature: id, upBps, outcome: upBps === 10_000 ? "UP" as const : upBps === 0 ? "DOWN" as const : undefined };
+    const outcome = upBps === 10_000 ? "UP" as const : upBps === 0 ? "DOWN" as const : undefined;
+    const prices = recordedPrices(tx, call, window);
+    return { signature: id, upBps, outcome, ...(prices && { prices }) };
   }
 
   if (pinned !== undefined) {

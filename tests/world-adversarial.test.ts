@@ -31,6 +31,7 @@ const operator = "DDucv2DeUsTsg1rfAcWAnUSUVpqfdHEzxX66ARB2JYVg";
 const cash = "CASHx9KJUStyftLFWGvEVf59SGeG9sh5FfcnZMVPCASH";
 const initialize = "2323bdc19b30aacb";
 const determineOutcome = "1871166631956d52";
+const recordPrices = "aab62bef614ee1ba";
 const condition = `0x${"ab".repeat(32)}`;
 const signatureOf = (tx: Transaction) => tx.transaction.signatures[0];
 const first = parseWorldWindow(at1445.market, signatureOf(at1445.creation), String(at1445.opensAt));
@@ -40,6 +41,7 @@ const creation = first.opening;
 const payout = signatureOf(at1445.settlement);
 const after = signatureOf(at1445.later);
 const openingSlot = BigInt(at1445.creation.slot);
+const downPrices = { open: 46261723060268740000000n, close: 45939710358069470000000n, outcome: "DOWN" };
 
 // kit names its base58 codec after its string type, so its encoder turns base58 text into bytes and its decoder turns bytes back.
 const unpack = (text: string) => Buffer.from(getBase58Encoder().encode(text));
@@ -176,10 +178,11 @@ test("verifyWorldPayout accepts only this market's finalized settlement and a ra
   const state = chain();
   const reads = providers(t, state);
   const outcome = (tx: Transaction) => call(tx, determineOutcome);
-  const down = { signature: payout, outcome: "DOWN", upBps: 0 };
+  const down = { signature: payout, outcome: "DOWN", upBps: 0, prices: downPrices };
   assert.deepEqual(await verifyWorldPayout(first, openingSlot, payout), down);
   assert.deepEqual(await verifyWorldPayout(second, BigInt(at1500.creation.slot), signatureOf(at1500.settlement)),
-    { signature: signatureOf(at1500.settlement), outcome: "UP", upBps: 10_000 });
+    { signature: signatureOf(at1500.settlement), outcome: "UP", upBps: 10_000,
+      prices: { open: 45939710358069470000000n, close: 46079471272691830000000n, outcome: "UP" } });
   for (const [name, pinned] of [["the next window's settlement", signatureOf(at1500.settlement)], ["a later transaction of the market", after],
     ["the market's own creation", creation]] as const)
     await assert.rejects(verifyWorldPayout(first, openingSlot, pinned), notSettlement, name);
@@ -211,7 +214,7 @@ test("verifyWorldPayout accepts only this market's finalized settlement and a ra
   }
   // A split payout is a recorded outcome of its own.
   state.transactions.set(payout, withRatio(at1445.settlement, 5_000));
-  assert.deepEqual(await verifyWorldPayout(first, openingSlot, payout), { signature: payout, outcome: undefined, upBps: 5_000 });
+  assert.deepEqual(await verifyWorldPayout(first, openingSlot, payout), { signature: payout, outcome: undefined, upBps: 5_000, prices: downPrices });
   for (const pinned of ["", first.market])
     await assert.rejects(verifyWorldPayout(first, openingSlot, pinned), rejected(422, "Enter a valid World settlement transaction signature."), JSON.stringify(pinned));
   await assert.rejects(verifyWorldPayout(first, openingSlot, fresh(64, 1)),
@@ -221,11 +224,43 @@ test("verifyWorldPayout accepts only this market's finalized settlement and a ra
   assertFinalized(reads, "getTransaction");
 });
 
+test("attributes World prices only to a supported record for the exact finalized market and window", async t => {
+  const state = chain();
+  providers(t, state);
+  const prices = (tx: Transaction) => call(tx, recordPrices);
+  const invalidRecords = [
+    forged(at1445.settlement, copy => {
+      const metadata = prices(copy);
+      copy.transaction.message.instructions = copy.transaction.message.instructions.filter(instruction => instruction !== metadata);
+    }),
+    withData(at1445.settlement, recordPrices, data => { data[8] = 2; }),
+    withData(at1445.settlement, recordPrices, data => { data[10] ^= 1; }),
+    withData(at1445.settlement, recordPrices, data => { data.writeBigUInt64LE(BigInt(first.closesAt) * 1_000n + 1n, 50); }),
+    withData(at1445.settlement, recordPrices, data => { data.writeBigInt64LE(-1n, 68); }),
+    forged(at1445.settlement, copy => { prices(copy).accounts[1] = second.market; }),
+    forged(at1445.settlement, copy => { prices(copy).accounts[2] = operator; }),
+    forged(at1445.settlement, copy => {
+      const { instructions } = copy.transaction.message;
+      const index = instructions.indexOf(prices(copy));
+      instructions.splice(index, 1);
+      instructions.push(prices(at1445.settlement));
+    }),
+    forged(at1445.settlement, copy => { copy.transaction.message.instructions.unshift(structuredClone(prices(copy))); }),
+  ];
+  for (const tx of invalidRecords) {
+    state.transactions.set(payout, tx);
+    assert.deepEqual(await verifyWorldPayout(first, openingSlot, payout), { signature: payout, outcome: "DOWN", upBps: 0 });
+  }
+  state.transactions.set(payout, withRatio(at1445.settlement, 10_000));
+  assert.deepEqual(await verifyWorldPayout(first, openingSlot, payout),
+    { signature: payout, outcome: "UP", upBps: 10_000, prices: downPrices });
+});
+
 test("verifyWorldPayout searches the market history from the close and reads at most 32 post-close transactions", async t => {
   const state = chain();
   const reads = providers(t, state);
   const transactionReads = () => [...new Set(reads.filter(read => read.method === "getTransaction").map(read => read.params[0]))];
-  const down = { signature: payout, outcome: "DOWN", upBps: 0 };
+  const down = { signature: payout, outcome: "DOWN", upBps: 0, prices: downPrices };
   // Recorded: thirteen successful transactions at or after the close, the payout the oldest. Only the oldest two were
   // recorded; any other answers null, as an RPC does once it prunes a transaction.
   const postClose = at1445.history.filter(row => row.blockTime >= first.closesAt);

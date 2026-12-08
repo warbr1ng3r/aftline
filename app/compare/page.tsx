@@ -6,6 +6,7 @@ import { redirect } from "next/navigation";
 import { importForecastPair, JupiterMarketUnavailable, parseForecastLink, PolymarketCatalogUnavailable, requireProof, resolvePolymarketIdLink, type ForecastPair } from "@/lib/forecast-market";
 import { foreignExamples, replayJupiter, replayPinnedPolymarketForCompare, replayPolymarket, verifyPolymarketWindow } from "@/lib/forecast-receipt";
 import { forecastReference, reverseForecastReference } from "@/lib/forecast-reference";
+import { centsUsd, exactUsd } from "@/lib/forecast-price";
 import { readSharedReceipt } from "@/lib/forecast-share";
 import { retryMessage } from "@/lib/retry-after";
 import { ReviewError } from "@/lib/review-error";
@@ -76,22 +77,6 @@ function canonicalImportUrl(input: ReturnType<typeof parseForecastLink>) {
   return "market" in input
     ? `https://jup.ag/prediction/BISON-${input.market}`
     : `https://polymarket.com/event/btc-updown-15m-${input.opensAt}`;
-}
-
-const usdScale = 10n ** 18n;
-
-// The exact value as a decimal string. It stays in the title attribute and keeps the receipt JSON's digits.
-function exactUsd(amount: bigint) {
-  const dollars = (amount / usdScale).toLocaleString("en-US");
-  const fraction = (amount % usdScale).toString().padStart(18, "0").replace(/0+$/, "");
-  return `$${dollars}${fraction ? `.${fraction}` : ""}`;
-}
-
-// Whole cents, half a cent rounded up, by integer arithmetic on the 18-decimal value: a float would turn an exact
-// half such as 0.145 into 0.1449999… and round it down.
-export function centsUsd(amount: bigint) {
-  const cents = (amount + usdScale / 200n) / (usdScale / 100n);
-  return `$${(cents / 100n).toLocaleString("en-US")}.${(cents % 100n).toString().padStart(2, "0")}`;
 }
 
 function Price({ amount }: { amount: bigint }) {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { centsUsd } from "../app/compare/page";
+import { centsUsd } from "../lib/forecast-price";
 
 const scale = (decimal: string) => {
   const [dollars, fraction = ""] = decimal.split(".");

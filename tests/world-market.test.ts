@@ -28,7 +28,10 @@ test("verifies a finalized World birth and payout for the exact BTC window", asy
   transactionProviders(t);
   const identity = await verifyWorldOpening(window);
   assert.equal(identity.slot, 477764963n);
-  assert.deepEqual(await verifyWorldPayout(window, identity.slot, settlement), { signature: settlement, outcome: "DOWN", upBps: 0 });
+  assert.deepEqual(await verifyWorldPayout(window, identity.slot, settlement), {
+    signature: settlement, outcome: "DOWN", upBps: 0,
+    prices: { open: 45079854840691290000000n, close: 44960304567189810000000n, outcome: "DOWN" },
+  });
   await assert.rejects(verifyWorldOpening({ ...window, opensAt: window.opensAt + 900, closesAt: window.closesAt + 900 }),
     /does not match this BTC window/);
   await assert.rejects(verifyWorldPayout(window, identity.slot, foreign), /not the finalized settlement for this World market/);
